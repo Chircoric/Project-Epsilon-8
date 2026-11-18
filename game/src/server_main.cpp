@@ -17,6 +17,8 @@
 //   --seconds S       se cierra solo pasados S segundos: para pruebas
 //   --ranks archivo   categorias del personal (por defecto, rangos.txt dentro de --world; sin ninguno, solo en memoria)
 //   --no-console      no lee la entrada estandar
+//   --bench N         mide la replica: N clientes en memoria (un tercio juntos, un tercio a 30000 km, un
+//                     tercio a 3 millones), --bench-ticks pasos (600); imprime bytes y ms por paso y se cierra
 //
 // Consola por la entrada estandar (docs/multijugador.md, 4.6): quien escribe en la terminal del servidor
 // es el dueño y puede usar todos los comandos del juego (los de game/Console.cpp: saltar, creativo, nivel,
@@ -60,6 +62,7 @@ struct Options {
     int port = kDefaultPort, players = 8, mode = 2;
     std::uint32_t seed = 20261105;
     bool seedGiven = false, noTutorial = false, noConsole = false;
+    int bench = 0, benchTicks = 600;
     double saveEvery = 120.0, seconds = 0.0;
 };
 
@@ -81,6 +84,8 @@ Options Parse(int argc, char** argv) {
         else if (a == "--seconds" && more) o.seconds = std::atof(argv[++i]);
         else if (a == "--ranks" && more) o.ranks = argv[++i];
         else if (a == "--no-console") o.noConsole = true;
+        else if (a == "--bench" && more) o.bench = std::max(std::atoi(argv[++i]), 1);
+        else if (a == "--bench-ticks" && more) o.benchTicks = std::max(std::atoi(argv[++i]), 1);
         else std::printf("Aviso: no conozco la opcion %s\n", a.c_str());
     }
     return o;
@@ -134,6 +139,65 @@ std::string After(const std::string& line, int n) {
     return start == std::string::npos ? std::string() : line.substr(start);
 }
 
+
+// --bench: clientes falsos en memoria que solo saludan y confirman cada instantanea. Mide lo que cuesta
+// la replica sin red de por medio: bytes por paso y tiempo del servidor (simulacion y envio aparte).
+int RunBench(const Options& options, GameSession& session, GameServer& host, CommandRegistry& commands) {
+    struct Fake {
+        std::shared_ptr<Transport> link;
+    };
+    std::vector<Fake> fakes;
+    for (int i = 0; i < options.bench; ++i) {
+        auto link = MakeMemoryLink();
+        host.Add(link.first);
+        Hello hello;
+        hello.id = "banco-" + std::to_string(i);
+        hello.name = hello.id;
+        hello.join = i == 0 ? JoinAs::Host : JoinAs::OwnShip;
+        link.second->Send(EncodeHello(hello), true);
+        fakes.push_back({link.second});
+    }
+    const auto answer = [&] {
+        Packet packet;
+        for (Fake& f : fakes)
+            while (f.link->Receive(packet))
+                if (TypeOf(packet) == MessageType::SnapshotDelta && packet.size() >= 5) {
+                    Packet ack{static_cast<std::uint8_t>(MessageType::Ack), packet[1], packet[2], packet[3], packet[4]};
+                    f.link->Send(ack, false);
+                }
+    };
+    for (int i = 0; i < 5; ++i) {
+        host.Update(GameSession::kFixedStep);
+        answer();
+    }
+    // Se reparten por el sistema: la burbuja es la misma, la distancia no.
+    for (int v = 0; v < session.VesselCount(); ++v) {
+        const int id = session.VesselAt(v).id;
+        if (v % 3 == 1) RunCommand(commands, Rank::Owner, "nave " + std::to_string(id) + " saltar planeta 30000");
+        if (v % 3 == 2) RunCommand(commands, Rank::Owner, "nave " + std::to_string(id) + " saltar planeta 3000000");
+    }
+    for (int i = 0; i < 60; ++i) {
+        host.Update(GameSession::kFixedStep);
+        answer();
+    }
+    using Clock = std::chrono::steady_clock;
+    const std::size_t bytes0 = host.BytesSent();
+    const double snap0 = host.SnapshotSeconds();
+    double total = 0;
+    for (int i = 0; i < options.benchTicks; ++i) {
+        const auto t0 = Clock::now();
+        host.Update(GameSession::kFixedStep);
+        total += std::chrono::duration<double>(Clock::now() - t0).count();
+        answer();
+    }
+    const double ticks = options.benchTicks;
+    const double snap = host.SnapshotSeconds() - snap0;
+    std::printf("Banco: %d clientes, %d naves, %d burbujas, %d pasos\n", host.Clients(), session.VesselCount(), session.BubbleCount(), options.benchTicks);
+    std::printf("  bytes por paso: %.0f (%.0f por cliente)\n", (host.BytesSent() - bytes0) / ticks, (host.BytesSent() - bytes0) / ticks / std::max(host.Clients(), 1));
+    std::printf("  ms por paso: %.3f en total, %.3f en instantaneas, %.3f simulando\n", 1000.0 * total / ticks, 1000.0 * snap / ticks, 1000.0 * (total - snap) / ticks);
+    std::fflush(stdout);
+    return 0;
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -198,6 +262,7 @@ int main(int argc, char** argv) {
         std::printf("Partida nueva: semilla %u, modo %s\n", options.seed, ModeInfo(session.Mode()).name);
     }
     if (!options.world.empty()) host.SetSaveFolder(options.world);
+    if (options.bench > 0) return RunBench(options, session, host, engine.Commands());
 
     std::string problem;
     if (!host.OpenToNetwork(options.port, options.name, options.players, &problem)) {

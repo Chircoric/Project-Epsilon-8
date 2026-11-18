@@ -108,6 +108,14 @@ bool JoinSnapshot(const SnapshotSections& sections, SnapshotData& out);
 Packet EncodeDelta(std::uint32_t seq, std::uint32_t baseSeq, const SnapshotSections& now, const SnapshotSections* base);
 // La referencia se pide por su numero; si no se tiene, devuelve false con missingBase a true.
 bool DecodeDelta(const Packet& packet, const std::map<std::uint32_t, SnapshotSections>& known, std::uint32_t& seq, SnapshotSections& out, bool& missingBase);
+// Lo mismo, con los bytes compartidos entre clientes (el servidor no copia un trozo por cada uno). who
+// dice de quien es el trozo (la nave de un jugador): un trozo viejo solo vale si sigue siendo del mismo.
+struct SharedSection {
+    std::uint8_t kind = 0;
+    std::int32_t key = 0, who = 0;
+    std::shared_ptr<const Packet> bytes;
+};
+using SharedSections = std::vector<SharedSection>;
 inline constexpr std::uint32_t kNeedFull = 0xFFFFFFFFu;  // en un Ack: no tengo la referencia, mandamela entera
 
 // Como entra un jugador nuevo en la partida.
@@ -167,6 +175,7 @@ public:
     int Clients() const;            // conexiones abiertas que ya han entrado
     std::uint64_t Tick() const { return tick_; }
     std::size_t BytesSent() const { return bytesSent_; }
+    double SnapshotSeconds() const { return snapshotSeconds_; }  // tiempo real gastado preparando y mandando instantaneas
 
 private:
     struct Peer {
@@ -175,12 +184,17 @@ private:
         ShipControls controls;    // su mando, acumulado desde el ultimo paso
         bool gone = false;        // la conexion se ha cerrado y ya se ha avisado a la sesion
         std::uint32_t sent = 0, acked = 0;                    // la ultima instantanea mandada y la ultima que confirmo
-        std::map<std::uint32_t, SnapshotSections> history;    // las mandadas, para usarlas de referencia
+        std::map<std::uint32_t, SharedSections> history;      // las mandadas, para usarlas de referencia
     };
+    // Replica selectiva: lo que ven todos los de una burbuja se prepara una vez por paso (Frame, en
+    // Net.cpp) y cada cliente se lleva sus trozos compartidos, sin copiarlos. De las naves lejanas solo
+    // se refresca cada pocos pasos: entre medias viaja el trozo que el cliente ya confirmo tener.
+    struct Frame;
+    static void BuildFrame(Frame& f);
     void Read(Peer& peer);
     void Greet(Peer& peer, const Hello& hello);
     void Refuse(Peer& peer, const std::string& why);
-    void SendSnapshot(Peer& peer);
+    void SendSnapshot(Peer& peer, const Frame* shared = nullptr);
 
     GameSession& session_;
     std::unique_ptr<NetListener> listener_;
@@ -191,6 +205,7 @@ private:
     double pending_ = 0;
     std::uint64_t tick_ = 0;
     std::size_t bytesSent_ = 0;
+    double snapshotSeconds_ = 0;
 };
 
 // El lado que mira. Convierte la sesion que recibe en una replica y la mantiene al dia.

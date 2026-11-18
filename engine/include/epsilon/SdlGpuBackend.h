@@ -108,6 +108,22 @@ public:
     std::string DriverName() const;
     std::uint64_t PresentedFrames() const { return presentedFrames_; }
     std::uint64_t TextureBytes() const { return textureBytes_; }  // memoria de video en texturas
+    // Descriptores de muestreador del command buffer mas cargado (cota superior) y cuantas veces se
+    // ha partido un fotograma en varios command buffers para no desbordar el monton de SDL.
+    std::uint32_t SamplerPeak() const { return samplerPeak_; }
+    std::uint64_t CommandBufferSplits() const { return commandBufferSplits_; }
+
+    // SDL 3.4 en Direct3D 12 copia los muestreadores de cada dibujo a un monton de 2048 descriptores
+    // por command buffer y solo mira si esta lleno antes de copiar, no si la copia cabe: si quedan 3
+    // libres y el dibujo enlaza 5, escribe fuera del monton y el controlador se cae
+    // (D3D12_INTERNAL_WriteGPUDescriptors, "FIXME: need to error on overflow"). Cada dibujo de malla
+    // con otra textura gasta 5. Contamos por lo alto y, antes de pasarnos, entregamos el command
+    // buffer y seguimos en otro, que empieza con un monton nuevo.
+    static constexpr std::uint32_t kSamplerHeap = 2048;
+    // Lo que no se cuenta uno a uno: cielo, nubes, agujeros negros, bloom, composicion, efectos y el blit.
+    static constexpr std::uint32_t kSamplerReserve = 256;
+    // Lo que se deja libre para la capa de interfaz (ImGui), que enlaza 1 por cada cambio de textura.
+    static constexpr std::uint32_t kOverlaySamplers = 1024;
 
 private:
     enum class DepthMode { None, Ignore, Test, TestAndWrite };
@@ -145,6 +161,11 @@ private:
     void DrawBloom(SDL_GPUCommandBuffer* cmd, const FramePacket& frame);
     void DrawComposite(SDL_GPUCommandBuffer* cmd, const FramePacket& frame);
     void SaveScreenshot(SDL_GPUCommandBuffer* cmd);
+    // Si n descriptores de muestreador mas no caben en el command buffer, devuelve false; si caben,
+    // los apunta y devuelve true.
+    bool SpendSamplers(std::uint32_t n, std::uint32_t limit = kSamplerHeap - kSamplerReserve);
+    // Entrega cmd y devuelve uno nuevo, con la cuenta de muestreadores a cero.
+    SDL_GPUCommandBuffer* NextCommandBuffer(SDL_GPUCommandBuffer* cmd);
 
     struct GpuSprite {
         float x, y, z, pixelRadius;
@@ -263,6 +284,9 @@ private:
     std::string screenshotPath_;
     std::string lastError_;
     std::uint64_t presentedFrames_ = 0;
+    std::uint32_t samplerWrites_ = 0;  // del command buffer en curso
+    std::uint32_t samplerPeak_ = 0;
+    std::uint64_t commandBufferSplits_ = 0;
 };
 
 }  // namespace eps

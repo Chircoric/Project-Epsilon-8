@@ -3,6 +3,7 @@
 #include "game/Net.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <deque>
 #include <optional>
@@ -445,6 +446,39 @@ Packet EncodeDelta(std::uint32_t seq, std::uint32_t baseSeq, const SnapshotSecti
     return std::move(out.data);
 }
 
+namespace {
+
+std::uint64_t SectionId(std::uint8_t kind, std::int32_t key) { return (static_cast<std::uint64_t>(kind) << 32) | static_cast<std::uint32_t>(key); }
+
+// El mismo formato que EncodeDelta, con los trozos compartidos y la referencia buscada por indice.
+Packet EncodeShared(std::uint32_t seq, std::uint32_t baseSeq, const SharedSections& now, const std::map<std::uint64_t, const SharedSection*>* base) {
+    Out out;
+    MessageType type = MessageType::SnapshotDelta;
+    std::uint32_t count = static_cast<std::uint32_t>(now.size());
+    if (!base) baseSeq = 0;
+    out(type); out(seq); out(baseSeq); out(count);
+    for (const SharedSection& s : now) {
+        std::uint8_t kind = s.kind, mode = 0;
+        std::int32_t key = s.key;
+        const SharedSection* old = nullptr;
+        if (base) {
+            const auto it = base->find(SectionId(s.kind, s.key));
+            if (it != base->end()) old = it->second;
+        }
+        if (old && (old->bytes == s.bytes || *old->bytes == *s.bytes)) mode = 2;
+        else if (old && old->bytes->size() == s.bytes->size()) mode = 1;
+        out(kind); out(key); out(mode);
+        if (mode == 0) out(const_cast<Packet&>(*s.bytes));
+        else if (mode == 1) {
+            Packet packed = PackDifference(*s.bytes, *old->bytes);
+            out(packed);
+        }
+    }
+    return std::move(out.data);
+}
+
+}  // namespace
+
 bool DecodeDelta(const Packet& packet, const std::map<std::uint32_t, SnapshotSections>& known, std::uint32_t& seq, SnapshotSections& out, bool& missingBase) {
     missingBase = false;
     out.clear();
@@ -594,13 +628,122 @@ void GameServer::Greet(Peer& peer, const Hello& hello) {
     SendSnapshot(peer);
 }
 
-// Lo que ve ese jugador, respecto a la ultima instantanea que confirmo tener.
-void GameServer::SendSnapshot(Peer& peer) {
-    SnapshotSections now = SplitSnapshot(session_.MakeSnapshot(peer.player));
+// ---- Replica selectiva ----
+// Cada cuantos pasos se refresca un trozo, segun lo lejos que este de la nave del cliente. La suya y las
+// cercanas, en cada paso; a 2 Hz lo que esta a mas de 300000 km, que en pantalla es un punto.
+namespace {
+constexpr double kNearKm = 5000.0, kMidKm = 300000.0;
+constexpr int kMidEvery = 6, kFarEvery = 30, kSlowEvery = 10;  // pasos de 1/60 s
+}  // namespace
+
+// Lo que ven todos los clientes de una burbuja en este paso, ya partido en trozos. La cabecera no va
+// aqui: lleva "me", que es de cada uno.
+struct GameServer::Frame {
+    SnapshotData data;
+    SharedSections sections;
+    std::vector<eps::Vec3d> where;  // la posicion de cada trozo que la tiene (naves y jugadores)
+    std::vector<char> placed;
+    std::vector<std::shared_ptr<const Packet>> outside;  // otra version del trozo para quien no va en esa nave (nulo: la misma)
+};
+
+namespace {
+template <class T>
+std::shared_ptr<const Packet> SharedBytes(const T& value) { return std::make_shared<const Packet>(Bytes(value)); }
+}  // namespace
+
+void GameServer::BuildFrame(Frame& f) {
+    const SnapshotData& d = f.data;
+    const auto add = [&](std::uint8_t kind, std::int32_t key, std::int32_t who, std::shared_ptr<const Packet> bytes, const eps::Vec3d* at) {
+        f.sections.push_back({kind, key, who, std::move(bytes)});
+        f.where.push_back(at ? *at : eps::Vec3d{});
+        f.placed.push_back(at != nullptr);
+        f.outside.emplace_back();
+    };
+    add(kProjectiles, 0, 0, SharedBytes(d.projectiles), nullptr);
+    add(kImpacts, 0, 0, SharedBytes(d.impacts), nullptr);
+    add(kLostPieces, 0, 0, SharedBytes(d.lostPieces), nullptr);
+    add(kWrecks, 0, 0, SharedBytes(d.wrecks), nullptr);
+    add(kCrew, 0, 0, SharedBytes(d.crew), nullptr);
+    add(kStations, 0, 0, SharedBytes(d.stations), nullptr);
+    add(kAnomalies, 0, 0, SharedBytes(d.anomalies), nullptr);
+    add(kSpecies, 0, 0, SharedBytes(d.species), nullptr);
+    for (const Vessel& v : d.vessels) {
+        add(kVessel, v.id, v.id, SharedBytes(v), &v.ship.position);
+        // Para quien no va a bordo, sin los contactos de sensores: solo los usa su tripulacion
+        // (GameSession::Contacts habla de la nave del foco) y cambian en cada paso.
+        Vessel seen = v;
+        seen.contacts.clear();
+        f.outside.back() = SharedBytes(seen);
+    }
+    for (std::size_t p = 0; p < d.players.size(); ++p) {
+        const PlayerWire& w = d.players[p];
+        const eps::Vec3d* at = nullptr;
+        for (const Vessel& v : d.vessels)
+            if (v.id == w.vesselId) at = &v.ship.position;
+        add(kPlayer, static_cast<std::int32_t>(p), w.vesselId, SharedBytes(w), at);
+    }
+}
+
+// Lo que ve ese jugador, respecto a la ultima instantanea que confirmo tener. shared: lo de su burbuja,
+// ya preparado; sin el, se prepara aqui solo para el.
+void GameServer::SendSnapshot(Peer& peer, const Frame* shared) {
+    Frame own;
+    int me = -1;
+    if (shared) {
+        const std::string& id = session_.PlayerAt(peer.player).id;
+        for (std::size_t i = 0; i < shared->data.players.size(); ++i)
+            if (shared->data.players[i].id == id) me = static_cast<int>(i);
+    }
+    if (me < 0) {
+        own.data = session_.MakeSnapshot(peer.player);
+        BuildFrame(own);
+        shared = &own;
+        me = own.data.me;
+    }
+    const SnapshotData& d = shared->data;
+    const int myShip = me >= 0 && me < static_cast<int>(d.players.size()) ? d.players[static_cast<std::size_t>(me)].vesselId : -1;
+    std::optional<eps::Vec3d> myPos;
+    for (const Vessel& v : d.vessels)
+        if (v.id == myShip) myPos = v.ship.position;
+
     const auto base = peer.acked != 0 ? peer.history.find(peer.acked) : peer.history.end();
     const bool have = base != peer.history.end();
+    std::map<std::uint64_t, const SharedSection*> index;
+    if (have)
+        for (const SharedSection& s : base->second) index[SectionId(s.kind, s.key)] = &s;
+
+    SharedSections now;
+    now.reserve(shared->sections.size() + 1);
+    {
+        SnapshotData head;
+        head.seed = d.seed; head.mode = d.mode; head.timeScale = d.timeScale; head.origin = d.origin; head.simTime = d.simTime;
+        head.timeFocus = d.timeFocus; head.steps = d.steps; head.deckKind = d.deckKind; head.nextStation = d.nextStation; head.me = me;
+        Out out;
+        WireHead(out, head);
+        now.push_back({kHead, 0, 0, std::make_shared<const Packet>(std::move(out.data))});
+    }
+    for (std::size_t i = 0; i < shared->sections.size(); ++i) {
+        const SharedSection& s = shared->sections[i];
+        int every = 1;
+        if (s.kind == kAnomalies || s.kind == kSpecies) every = kSlowEvery;
+        else if (shared->placed[i] && s.who != myShip && myPos) {
+            const double km = Length(shared->where[i] - *myPos);
+            every = km < kNearKm ? 1 : km < kMidKm ? kMidEvery : kFarEvery;
+        }
+        // Repartidos por su clave, para que no se refresquen todos en el mismo paso.
+        const bool due = every <= 1 || (tick_ + static_cast<std::uint64_t>(s.key) * 7u) % static_cast<std::uint64_t>(every) == 0;
+        if (!due && have) {
+            const auto old = index.find(SectionId(s.kind, s.key));
+            if (old != index.end() && old->second->who == s.who) {
+                now.push_back(*old->second);  // lo que ya tiene: viaja como "igual"
+                continue;
+            }
+        }
+        if (s.kind == kVessel && s.who != myShip && shared->outside[i]) now.push_back({s.kind, s.key, s.who, shared->outside[i]});
+        else now.push_back(s);
+    }
     const std::uint32_t seq = ++peer.sent;
-    const Packet packet = EncodeDelta(seq, have ? peer.acked : 0, now, have ? &base->second : nullptr);
+    const Packet packet = EncodeShared(seq, have ? peer.acked : 0, now, have ? &index : nullptr);
     peer.history[seq] = std::move(now);
     // Las anteriores a la confirmada ya no sirven; y como mucho se guardan unas pocas.
     while (!peer.history.empty() && (peer.history.begin()->first < peer.acked || peer.history.size() > 64)) {
@@ -691,10 +834,26 @@ bool GameServer::Save(std::string* error) {
 }
 
 void GameServer::SendSnapshots() {
+    const auto start = std::chrono::steady_clock::now();
+    // Una instantanea por burbuja, no una por cliente. Quien tiene la nave fuera del mundo ve cosas que
+    // los demas no (su nave ausente): esos la llevan aparte.
+    std::map<int, Frame> frames;
     for (Peer& peer : peers_) {
-        if (peer.player < 0 || !peer.link->Open()) continue;
-        SendSnapshot(peer);
+        if (peer.player < 0 || peer.player >= session_.PlayerCount() || !peer.link->Open()) continue;
+        const Vessel& ship = session_.VesselAt(session_.PlayerAt(peer.player).vessel);
+        if (ship.phase == GamePhase::Away) {
+            SendSnapshot(peer);
+            continue;
+        }
+        auto it = frames.find(ship.bubble);
+        if (it == frames.end()) {
+            it = frames.emplace(ship.bubble, Frame{}).first;
+            it->second.data = session_.MakeSnapshot(peer.player);
+            BuildFrame(it->second);
+        }
+        SendSnapshot(peer, &it->second);
     }
+    snapshotSeconds_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
 
 int GameServer::Update(double realSeconds, float focalPixels) {
