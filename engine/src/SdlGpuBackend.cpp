@@ -1266,6 +1266,7 @@ void SdlGpuBackend::Render(const FramePacket& f) {
         lastError_ = std::string("SDL_AcquireGPUCommandBuffer: ") + SDL_GetError();
         return;
     }
+    samplerWrites_ = 0;
     UploadGpuData(cmd);
 
     // Sombras de la nave sobre si misma: antes que nada, la nave vista desde su estrella.
@@ -1401,6 +1402,20 @@ void SdlGpuBackend::Render(const FramePacket& f) {
         for (const MeshBatch& b : f.meshBatches) {
             if (b.foreground != foreground || b.mesh >= meshes_.size() || !meshes_[b.mesh].vertices) continue;
             SDL_GPUGraphicsPipeline* wanted = b.doubleSided ? meshTwoSidedPipeline_ : meshPipeline_;
+            if (!SpendSamplers(5)) {
+                // El monton de muestreadores no da para mas: se sigue en otro command buffer, cargando
+                // lo ya pintado. Los uniformes son de cada command buffer y hay que volver a darlos.
+                SDL_EndGPURenderPass(pass);
+                cmd = NextCommandBuffer(cmd);
+                SpendSamplers(5);
+                color.load_op = SDL_GPU_LOADOP_LOAD;
+                color.cycle = false;
+                depth.load_op = SDL_GPU_LOADOP_LOAD;
+                depth.cycle = false;
+                pass = SDL_BeginGPURenderPass(cmd, &color, 1, &depth);
+                SDL_PushGPUFragmentUniformData(cmd, 0, shadowUniforms, sizeof(shadowUniforms));
+                bound = nullptr;
+            }
             if (wanted != bound) {
                 bound = wanted;
                 SDL_BindGPUGraphicsPipeline(pass, bound);
@@ -1470,6 +1485,16 @@ void SdlGpuBackend::Render(const FramePacket& f) {
         bool additiveBound = false, anyBound = false;
         for (const SpriteBatch& b : f.batches) {
             const bool additive = b.blend == BlendMode::Additive;
+            if (!SpendSamplers(2)) {  // como en las mallas: otro command buffer
+                SDL_EndGPURenderPass(pass);
+                cmd = NextCommandBuffer(cmd);
+                SpendSamplers(2);
+                pass = SDL_BeginGPURenderPass(cmd, &color, 1, nullptr);
+                bindSpriteBuffers();
+                SDL_PushGPUVertexUniformData(cmd, 0, &frame, sizeof(frame));
+                SDL_PushGPUFragmentUniformData(cmd, 0, soft, sizeof(soft));
+                anyBound = false;
+            }
             if (!anyBound || additive != additiveBound) {
                 SDL_BindGPUGraphicsPipeline(pass, additive ? softAdditivePipeline_ : softAlphaPipeline_);
                 additiveBound = additive;
@@ -1545,6 +1570,11 @@ void SdlGpuBackend::Render(const FramePacket& f) {
     keep.load_op = SDL_GPU_LOADOP_LOAD;
     keep.store_op = SDL_GPU_STOREOP_STORE;
     if (overlay_) {
+        // La interfaz necesita su parte del monton de muestreadores.
+        if (!SpendSamplers(kOverlaySamplers)) {
+            cmd = NextCommandBuffer(cmd);
+            SpendSamplers(kOverlaySamplers);
+        }
         overlay_->Prepare(cmd);
         SDL_GPURenderPass* overlayPass = SDL_BeginGPURenderPass(cmd, &keep, 1, nullptr);
         overlay_->Draw(cmd, overlayPass);
@@ -1633,6 +1663,22 @@ void SdlGpuBackend::Render(const FramePacket& f) {
 
     if (!screenshotPath_.empty()) SaveScreenshot(cmd);
     else SDL_SubmitGPUCommandBuffer(cmd);
+}
+
+bool SdlGpuBackend::SpendSamplers(std::uint32_t n, std::uint32_t limit) {
+    if (samplerWrites_ > 0 && samplerWrites_ + n > limit) return false;  // vacio, cabe siempre
+    samplerWrites_ += n;
+    samplerPeak_ = std::max(samplerPeak_, samplerWrites_);
+    return true;
+}
+
+SDL_GPUCommandBuffer* SdlGpuBackend::NextCommandBuffer(SDL_GPUCommandBuffer* cmd) {
+    SDL_SubmitGPUCommandBuffer(cmd);
+    ++commandBufferSplits_;
+    samplerWrites_ = 0;
+    SDL_GPUCommandBuffer* next = SDL_AcquireGPUCommandBuffer(device_);
+    if (!next) lastError_ = std::string("SDL_AcquireGPUCommandBuffer: ") + SDL_GetError();
+    return next;
 }
 
 void SdlGpuBackend::SaveScreenshot(SDL_GPUCommandBuffer* cmd) {
