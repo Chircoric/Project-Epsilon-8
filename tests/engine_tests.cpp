@@ -32,6 +32,7 @@
 #include "epsilon/Kepler.h"
 #include "epsilon/PlanetColor.h"
 #include "epsilon/RootGrid.h"
+#include "epsilon/GroundHeight.h"
 #include "epsilon/SceneGraph.h"
 #include "epsilon/TripleBuffer.h"
 
@@ -316,6 +317,62 @@ static void TestJobSystem() {
 }
 
 struct TornCheck { std::uint64_t a = 0; char padding[4096]{}; std::uint64_t b = 0; };
+
+// La altura del suelo (GroundHeight.h): integrar la pendiente devuelve el relieve, en el plano y sobre la esfera.
+static void TestGroundHeight() {
+    // 1. En el plano: h = 0,01 sen(3x) cos(2y).
+    const int n = 64;
+    const float step = 0.02f;
+    std::vector<float> gx(n * n), gy(n * n), want(n * n);
+    double meanWant = 0.0;
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < n; ++i) {
+            const float x = i * step, y = j * step;
+            want[j * n + i] = 0.01f * std::sin(3 * x) * std::cos(2 * y);
+            gx[j * n + i] = 0.03f * std::cos(3 * x) * std::cos(2 * y);
+            gy[j * n + i] = -0.02f * std::sin(3 * x) * std::sin(2 * y);
+            meanWant += want[j * n + i];
+        }
+    meanWant /= n * n;
+    const std::vector<float> got = eps::IntegrateGradient(gx, gy, n, step, 300);
+    float worst = 0.0f;
+    for (int k = 0; k < n * n; ++k) worst = std::max(worst, std::abs(got[k] - (want[k] - static_cast<float>(meanWant))));
+    CHECK(worst < 2e-5f);
+
+    // 2. Sobre la esfera, con la pendiente en la base de cada punto, como la guarda la baldosa.
+    eps::GroundGrid grid;
+    const float c[3] = {0.36f, 0.48f, 0.8f};   // unitario
+    for (int k = 0; k < 3; ++k) grid.center[k] = c[k];
+    eps::SphereTangents(c, grid.axisX, grid.axisY);
+    grid.halfWidth = 0.3f;
+    const auto height = [](const float p[3]) { return 0.002f * std::sin(5 * p[0]) * std::cos(4 * p[2]); };
+    std::vector<float> slope(2 * n * n), ref(n * n);
+    double meanRef = 0.0;
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < n; ++i) {
+            const float x = ((i + 0.5f) / n * 2 - 1) * grid.halfWidth, y = ((j + 0.5f) / n * 2 - 1) * grid.halfWidth;
+            float p[3];
+            for (int k = 0; k < 3; ++k) p[k] = c[k] + grid.axisX[k] * x + grid.axisY[k] * y;
+            const float l = std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
+            for (float& v : p) v /= l;
+            const float g[3] = {0.01f * std::cos(5 * p[0]) * std::cos(4 * p[2]), 0.0f, -0.008f * std::sin(5 * p[0]) * std::sin(4 * p[2])};
+            float t1[3], t2[3];
+            eps::SphereTangents(p, t1, t2);
+            slope[2 * (j * n + i)] = g[0] * t1[0] + g[1] * t1[1] + g[2] * t1[2];
+            slope[2 * (j * n + i) + 1] = g[0] * t2[0] + g[1] * t2[1] + g[2] * t2[2];
+            ref[j * n + i] = height(p);
+            meanRef += ref[j * n + i];
+        }
+    meanRef /= n * n;
+    eps::BuildGroundGrid(grid, slope.data(), n);
+    worst = 0.0f;
+    for (int k = 0; k < n * n; ++k) worst = std::max(worst, std::abs(grid.height[k] - (ref[k] - static_cast<float>(meanRef))));
+    CHECK(worst < 2e-5f);   // el relieve llega a 0,002: un 1 %
+    float h = 0.0f;
+    CHECK(grid.Sample(c, h) && std::abs(h - (height(c) - static_cast<float>(meanRef))) < 3e-5f);
+    const float behind[3] = {-c[0], -c[1], -c[2]};
+    CHECK(!grid.Sample(behind, h));
+}
 
 // La rejilla de las raices (RootGrid.h): todo tramo que pueda pintar un pixel tiene que estar en la lista de la
 // celda de ese pixel, tambien con el punto deformado q apartado de la normal n (hasta 0,013 rad).
@@ -3058,6 +3115,7 @@ int main() {
         {"JobSystem", TestJobSystem},
         {"TripleBuffer", TestTripleBuffer},
         {"Rejilla de las raices", TestRootGrid},
+        {"Altura del suelo", TestGroundHeight},
         {"FrameBuilder determinista", TestFrameBuilderDeterminism},
         {"Esferas y detalle", TestSphereLod},
         {"Ecuacion de Kepler", TestKeplerSolver},
