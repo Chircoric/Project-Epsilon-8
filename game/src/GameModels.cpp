@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Chircoric
 #include "game/GameModels.h"
+#include "game/AvatarMesh.h"
+
+#include "game/BridgeDeck.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 
 namespace game {
 
@@ -51,6 +57,11 @@ public:
         p.emissive = emissive;
         model_->parts.push_back(std::move(p));
     }
+
+    // La textura propia de la ultima pieza.
+    void Paint(TextureId texture) { model_->parts.back().texture = texture; }
+    void Soften() { model_->parts.back().soft = true; }  // la ultima pieza se funde por su alfa
+    void Blinks() { model_->parts.back().blink = true; }  // la ultima pieza lleva el cierre de los parpados
 
     ModelRef Done() { return model_; }
 
@@ -218,33 +229,546 @@ ModelRef BuildDerelict(const MeshUpload& upload) {
 }
 
 // En el mundo, arriba es -Y: por eso cada altura de la cubierta y de las personas va en negativo.
-ModelRef BuildDeck(const MeshUpload& upload, StationKind kind) {
-    Builder b(upload, 0, "Cubierta de central");
+ModelRef BuildDeck(const MeshUpload& upload, StationKind kind) { return BuildDeckModel(upload, MakeDeck(kind), "Cubierta de central"); }
+
+ModelRef BuildPerson(const MeshUpload& upload, const Color& suit, const std::string& name) {
+    AvatarLook look;
+    look.suit = {static_cast<std::uint8_t>(suit.r * 255.0f), static_cast<std::uint8_t>(suit.g * 255.0f), static_cast<std::uint8_t>(suit.b * 255.0f)};
+    return BuildAvatar(upload, look, name);
+}
+
+}  // namespace
+
+ModelRef BuildDeckModel(const MeshUpload& upload, const DeckPlan& deck, const std::string& name) {
+    Builder b(upload, 0, name);
     int index = 0;
-    for (const DeckBox& box : MakeDeck(kind).boxes) {
+    for (const DeckBox& box : deck.boxes) {
         const Vec3f center{static_cast<float>(box.center.x), static_cast<float>(-box.center.y), static_cast<float>(box.center.z)};
         // Algo de luz propia: dentro de una caja cerrada no llega la de la estrella.
         b.Add("pieza" + std::to_string(index++), MakeBox(static_cast<float>(box.size.x), static_cast<float>(box.size.y), static_cast<float>(box.size.z)), center, {}, box.color, std::max(box.emissive, 0.35f), false);
     }
+    if (deck.bridge)
+        for (const BridgePiece& piece : MakeBridgeShell()) b.Add(piece.name, piece.mesh, {}, {}, piece.color, std::max(piece.emissive * kEmissiveScale, 0.35f), false);
     return b.Done();
 }
 
-ModelRef BuildPerson(const MeshUpload& upload, const Color& suit, const std::string& name) {
+ModelRef BuildInteriorModel(const MeshUpload& upload, const std::vector<ImportedPart>& modules, const DeckPlan& deck, const std::string& name,
+                            const std::array<TextureId, kSurfaceCount>* surfaces, const std::map<std::string, TextureId>* bakes,
+                            const BridgeAsset* bridge) {
+    constexpr float kReference = 4.0f, kKeep = 3.0f;  // alto de los modulos y lo que no se estira
+    const float stretch = (static_cast<float>(deck.height) - kKeep) / (kReference - kKeep);
+    struct Batch {
+        MeshData mesh;
+        Color color;
+        float emissive = 0;
+        Surface surface = Surface::Plain;
+        TextureId bake = 0;
+        TextureId texture = 0;  // la imagen propia de la pieza (puente.gltf); 0, la de su Surface
+    };
+    std::vector<Batch> batches;
+    std::vector<std::tuple<std::string, MeshData, Color, float>> lamps;
+    const auto key = [](const ImportedPart& p, Surface s, TextureId bake, TextureId texture, const Batch& b) {
+        return p.color.r == b.color.r && p.color.g == b.color.g && p.color.b == b.color.b && p.emissive == b.emissive && s == b.surface && bake == b.bake &&
+               texture == b.texture;
+    };
+    // UV en metros, proyectadas sobre el plano al que mas mira cada vertice: la textura no se estira
+    // y sigue de un modulo al siguiente. En los ejes del motor, arriba es -Y. La U va a lo largo del
+    // eje mas largo de la pieza (longest: 0 X, 1 Y, 2 Z) si cae en ese plano: el cepillado del metal
+    // sigue la tuberia o el pasamanos, no lo cruza en anillos.
+    const auto project = [](MeshVertex& v, int longest) {
+        const float ax = std::abs(v.normal.x), ay = std::abs(v.normal.y), az = std::abs(v.normal.z);
+        const Vec3f& p = v.position;
+        if (ay >= ax && ay >= az) {  // suelo y techo
+            v.u = p.x, v.v = p.z;
+            if (longest == 2) std::swap(v.u, v.v);
+        } else if (ax >= az) {  // mamparas de los costados
+            v.u = p.z, v.v = -p.y;
+            if (longest == 1) std::swap(v.u, v.v);
+        } else {  // mamparas de proa y popa
+            v.u = p.x, v.v = -p.y;
+            if (longest == 1) std::swap(v.u, v.v);
+        }
+        v.u /= kSurfaceTile;
+        v.v /= kSurfaceTile;
+    };
+    // Una pieza ya colocada: UV proyectadas, y al lote de su material (o suelta, si es una lampara).
+    // texture: la imagen propia de la pieza; con ella, la UV del glTF se queda como esta.
+    const auto addPart = [&](const ImportedPart& part, MeshData mesh, TextureId bake, TextureId texture = 0) {
+        if (!texture) {
+            Vec3f low = mesh.vertices[0].position, high = low;
+            for (const MeshVertex& v : mesh.vertices) {
+                low = {std::min(low.x, v.position.x), std::min(low.y, v.position.y), std::min(low.z, v.position.z)};
+                high = {std::max(high.x, v.position.x), std::max(high.y, v.position.y), std::max(high.z, v.position.z)};
+            }
+            const Vec3f extent = high - low;
+            const int longest = extent.x >= extent.y && extent.x >= extent.z ? 0 : extent.y >= extent.z ? 1 : 2;
+            for (MeshVertex& v : mesh.vertices) project(v, longest);
+        }
+        if (part.name.find("lampara") != std::string::npos) {
+            lamps.emplace_back(part.name, std::move(mesh), part.color, part.emissive);
+            return;
+        }
+        const Surface surface = SurfaceOf(part.material, part.metallic, part.roughness, part.emissive);
+        auto found = std::find_if(batches.begin(), batches.end(), [&](const Batch& b) { return key(part, surface, bake, texture, b); });
+        if (found == batches.end()) {
+            batches.push_back({{}, part.color, part.emissive, surface, bake, texture});
+            found = batches.end() - 1;
+        }
+        const auto base = static_cast<std::uint32_t>(found->mesh.vertices.size());
+        found->mesh.vertices.insert(found->mesh.vertices.end(), mesh.vertices.begin(), mesh.vertices.end());
+        for (const std::uint32_t i : mesh.indices) found->mesh.indices.push_back(base + i);
+    };
+    for (const DeckModule& module : deck.modules) {
+        const std::string prefix = module.kind + "_";
+        TextureId bake = 0;
+        if (bakes)
+            if (const auto found = bakes->find(module.kind); found != bakes->end()) bake = found->second;
+        for (const ImportedPart& part : modules) {
+            if (part.name.rfind(prefix, 0) != 0 || part.mesh.vertices.empty()) continue;
+            MeshData mesh = part.mesh;
+            for (MeshVertex& v : mesh.vertices) {
+                // En los ejes del motor, arriba es -Y: lo que pasa de 3 m se estira hasta el techo.
+                const float up = -v.position.y;
+                if (up > kKeep) v.position.y = -(kKeep + (up - kKeep) * stretch);
+                v.position.z += static_cast<float>(module.z);
+                v.u2 = v.u;  // la UV del glTF es la del horneado; la primera se proyecta abajo
+                v.v2 = v.v;
+                if (module.mirror) {
+                    v.position.x = -v.position.x;
+                    v.normal.x = -v.normal.x;
+                }
+            }
+            // Espejar da la vuelta a los triangulos: se cambia el orden para que sigan mirando fuera.
+            if (module.mirror)
+                for (std::size_t t = 0; t + 2 < mesh.indices.size(); t += 3) std::swap(mesh.indices[t + 1], mesh.indices[t + 2]);
+            addPart(part, std::move(mesh), bake);
+        }
+    }
+    // El puente grande: el modelado en Blender (puente.gltf, ya en los ejes de la cubierta) si esta, y de
+    // BridgeDeck.cpp lo que no trae (la esclusa). Sin el glTF, todo sale de BridgeDeck.cpp. Los choques
+    // salen siempre de BridgeDeck.cpp, con las mismas cifras.
+    const bool modelled = deck.bridge && bridge && !bridge->parts.empty();
+    if (modelled)
+        for (const ImportedPart& part : bridge->parts) {
+            if (part.mesh.vertices.empty() || BridgeLivePart(part.name)) continue;
+            TextureId texture = 0;
+            if (!part.texturePath.empty())
+                if (const auto found = bridge->textures.find(part.texturePath); found != bridge->textures.end()) texture = found->second;
+            MeshData mesh = part.mesh;
+            if (!texture)
+                for (MeshVertex& v : mesh.vertices) {
+                    v.u2 = v.u;
+                    v.v2 = v.v;
+                }
+            addPart(part, std::move(mesh), 0, texture);
+        }
+    if (deck.bridge) {
+        for (BridgePiece& piece : MakeBridgeShell()) {
+            if (modelled && piece.name.rfind("esclusa", 0) != 0 && piece.name.rfind("lampara_esclusa", 0) != 0) continue;
+            MeshData mesh = std::move(piece.mesh);
+            if (mesh.vertices.empty()) continue;
+            Vec3f low = mesh.vertices[0].position, high = low;
+            for (const MeshVertex& v : mesh.vertices) {
+                low = {std::min(low.x, v.position.x), std::min(low.y, v.position.y), std::min(low.z, v.position.z)};
+                high = {std::max(high.x, v.position.x), std::max(high.y, v.position.y), std::max(high.z, v.position.z)};
+            }
+            const Vec3f extent = high - low;
+            const int longest = extent.x >= extent.y && extent.x >= extent.z ? 0 : extent.y >= extent.z ? 1 : 2;
+            for (MeshVertex& v : mesh.vertices) project(v, longest);
+            if (piece.name.rfind("lampara", 0) == 0) {
+                lamps.emplace_back(piece.name, std::move(mesh), piece.color, piece.emissive);
+                continue;
+            }
+            batches.push_back({std::move(mesh), piece.color, piece.emissive, piece.surface, 0});
+        }
+    }
+    if (batches.empty()) return nullptr;
+    auto model = std::make_shared<ModelAsset>();
+    model->name = name;
+    const auto add = [&](const std::string& partName, MeshData& mesh, const Color& color, float emissive, Surface surface, TextureId bake, TextureId texture) {
+        Vec3f low = mesh.vertices[0].position, high = low;
+        for (const MeshVertex& v : mesh.vertices) {
+            low = {std::min(low.x, v.position.x), std::min(low.y, v.position.y), std::min(low.z, v.position.z)};
+            high = {std::max(high.x, v.position.x), std::max(high.y, v.position.y), std::max(high.z, v.position.z)};
+        }
+        const Vec3f center = (low + high) * 0.5f;
+        for (MeshVertex& v : mesh.vertices) v.position = v.position - center;
+        ModelPart p;
+        p.name = partName;
+        p.mesh = upload(mesh);
+        p.position = center;
+        p.extent = (high - low) * 0.5f;
+        p.radius = MeshRadius(mesh);
+        p.color = color;
+        p.emissive = std::min(emissive * kEmissiveScale, kEmissiveMaximum);
+        if (texture)
+            p.texture = texture;
+        else if (surfaces)
+            p.texture = (*surfaces)[static_cast<std::size_t>(surface)];
+        p.bake = bake;
+        model->parts.push_back(std::move(p));
+    };
+    int index = 0;
+    for (Batch& b : batches) add("interior_" + std::to_string(index++), b.mesh, b.color, b.emissive, b.surface, b.bake, b.texture);
+    for (auto& [lampName, mesh, color, glow] : lamps) add(lampName, mesh, color, glow, Surface::Plain, 0, 0);
+    return model;
+}
+
+void LoadInteriorModules(GameAssets& assets, const std::string& folder, std::string* log, const std::function<TextureId(const std::string&)>& texture) {
+    std::error_code ignored;
+    // El tripulante organico de Blender (assets/modelos/avatar): sin el, los tripulantes son de cajas.
+    if (const std::string avatar = folder + "avatar.bin"; std::filesystem::exists(avatar, ignored)) {
+        auto rig = std::make_shared<AvatarRig>();
+        std::string error;
+        if (LoadAvatarRig(avatar, *rig, &error)) {
+            // Las imagenes de los peinados; sin quien las cargue (las pruebas), las piezas van lisas.
+            for (AvatarRigPart& part : rig->parts) {
+                if (!texture || part.image.empty()) continue;
+                part.texture = texture(folder + part.image);
+                if (!part.texture && log) *log += "No se pudo cargar " + folder + part.image + "\n";
+            }
+            // La imagen de los pezones masculinos; sin ella (o sin quien la cargue) no se pintan.
+            if (texture) {
+                const TextureId areola = texture(folder + "piel/areola.png");
+                if (areola != kNoTexture) rig->nippleTexture = areola;
+                else if (log) *log += "No se pudo cargar " + folder + "piel/areola.png\n";
+            }
+            SetAvatarRig(rig);
+        } else if (log) {
+            *log += "No se pudo cargar el tripulante: " + error + "\n";
+        }
+    } else if (log) {
+        *log += "Sin " + avatar + ": los tripulantes se dibujan con cajas.\n";
+    }
+    if (const std::string bridge = folder + "puente.gltf"; std::filesystem::exists(bridge, ignored)) {
+        auto asset = std::make_shared<BridgeAsset>();
+        std::string error;
+        if (LoadGltf(bridge, asset->parts, &error) && !asset->parts.empty())
+            assets.bridge = asset;
+        else if (log)
+            *log += "No se pudo cargar el puente: " + error + "\n";
+    } else if (log) {
+        *log += "Sin " + bridge + ": el puente se dibuja con las piezas de codigo.\n";
+    }
+    if (const std::string flat = folder + "apartamento.gltf"; std::filesystem::exists(flat, ignored)) {
+        auto asset = std::make_shared<ApartmentAsset>();
+        std::string error;
+        if (LoadGltf(flat, asset->parts, &error) && !asset->parts.empty()) {
+            if (texture)
+                for (const ImportedPart& part : asset->parts)
+                    if (!part.texturePath.empty() && !asset->textures.count(part.texturePath)) asset->textures[part.texturePath] = texture(part.texturePath);
+            assets.apartment = asset;
+        } else if (log) {
+            *log += "No se pudo cargar el apartamento: " + error + "\n";
+        }
+    }
+    const std::string path = folder + "interior.gltf";
+    if (!std::filesystem::exists(path, ignored)) {
+        if (log) *log += "Sin " + path + ": el interior de las naves se dibuja con cajas.\n";
+        return;
+    }
+    auto parts = std::make_shared<std::vector<ImportedPart>>();
+    std::string error;
+    if (!LoadGltf(path, *parts, &error) || parts->empty()) {
+        if (log) *log += "No se pudo cargar el interior: " + error + "\n";
+        return;
+    }
+    assets.interior = parts;
+}
+
+namespace {
+
+// Una persona en el origen, mirando a +Z. Todo se mide para 1,80 m y luego se escala a su altura; la complexion
+// ensancha o estrecha el tronco y los miembros. Sentada, el cuerpo baja hasta que la cadera queda a 0,55 m y las
+// piernas se doblan: muslos hacia delante y espinillas al suelo.
+// De pie y con el modelo de Blender cargado: cada pieza con sus formas mezcladas y su color.
+constexpr float kHairLift = 1.5f;
+ModelRef MakeOrganicAvatar(const MeshUpload& upload, const AvatarRig& rig, const AvatarLook& look, const std::string& name) {
     Builder b(upload, 0, name);
-    const Color skin{0.86f, 0.68f, 0.54f, 1.0f}, boots{0.12f, 0.12f, 0.14f, 1.0f};
-    b.Add("pierna_i", MakeBox(0.16f, 0.82f, 0.18f), {-0.11f, -0.41f, 0}, {}, suit, 0.35f, false);
-    b.Add("pierna_d", MakeBox(0.16f, 0.82f, 0.18f), {0.11f, -0.41f, 0}, {}, suit, 0.35f, false);
-    b.Add("botas", MakeBox(0.42f, 0.10f, 0.28f), {0, -0.05f, 0.04f}, {}, boots, 0.35f, false);
-    b.Add("torso", MakeBox(0.46f, 0.60f, 0.26f), {0, -1.13f, 0}, {}, suit, 0.35f, false);
-    b.Add("mochila", MakeBox(0.36f, 0.42f, 0.14f), {0, -1.15f, -0.19f}, {}, Color{0.40f, 0.42f, 0.46f, 1.0f}, 0.35f, false);
-    b.Add("brazo_i", MakeBox(0.11f, 0.60f, 0.12f), {-0.30f, -1.12f, 0}, {}, suit, 0.35f, false);
-    b.Add("brazo_d", MakeBox(0.11f, 0.60f, 0.12f), {0.30f, -1.12f, 0}, {}, suit, 0.35f, false);
-    b.Add("cabeza", MakeSphere(0.12f, 16), {0, -1.60f, 0}, {}, skin, 0.35f, false);
-    b.Add("visor", MakeBox(0.18f, 0.06f, 0.04f), {0, -1.62f, 0.11f}, {}, Color{0.35f, 0.85f, 1.0f, 1.0f}, 2.0f, false);
+    const auto weights = AvatarShapeWeights(look);
+    const float scale = look.heightCm / 180.0f, widen = AvatarBodyWidth(look);
+    // Cuanto se mueven la cabeza y la cadera con las formas: lo que cuelga de ellas va detras.
+    // above: solo cuentan los vertices por encima de esa altura (m en la figura de 1,80; -Y es arriba).
+    const auto shift = [&](const char* region, const std::vector<std::pair<std::string, float>>& by, float above) {
+        const AvatarRigPart* part = rig.Find(region);
+        if (!part || part->positions.empty()) return Vec3f{0, 0, 0};
+        const MeshData moved = BlendAvatarPart(*part, by, scale);
+        Vec3f a{0, 0, 0}, c{0, 0, 0};
+        int count = 0;
+        for (std::size_t i = 0; i < part->positions.size(); ++i) {
+            if (part->positions[i].y > -above) continue;
+            a = a + moved.vertices[i].position;
+            c = c + part->positions[i] * scale;
+            ++count;
+        }
+        return count ? (a - c) * (1.0f / static_cast<float>(count)) : Vec3f{0, 0, 0};
+    };
+    // Las barras del cuerpo mueven la cabeza entera, pero el cuello de la pieza se queda a medias: de
+    // ellas solo se mira lo alto del craneo. De la cara y la raza, la cabeza entera.
+    std::vector<std::pair<std::string, float>> bars, face;
+    for (const auto& w : weights) (w.first.find("_mas") != std::string::npos || w.first.find("_menos") != std::string::npos ? bars : face).push_back(w);
+    const Vec3f headShift = shift("cabeza", face, 0.0f) + shift("cabeza", bars, 1.62f), hipShift = shift("cuerpo_cinturon", weights, 0.0f);
+    // La piel fotografica (solo la raza humana): va donde el color es el de la piel.
+    const Rgb tone = SkinTone(look.skin, look.race);
+    const Color skinColor{tone[0] / 255.0f, tone[1] / 255.0f, tone[2] / 255.0f, 1.0f};
+    const TextureId skin = look.race == AvatarRace::Human ? AvatarSkinTexture(SkinPhoto(look.skin), static_cast<int>(look.wrinkles)) : 0;
+    struct Pending {
+        std::string part;
+        MeshData mesh;
+        Color color;
+        float emissive;
+        TextureId texture;
+        bool blink = false;
+    };
+    std::vector<Pending> pending;
+    // Las razas con cuerpo entero propio (hecho en Tripo3D, construir_cuerpo_raza.py) lo llevan en lugar del humano:
+    // las zonas del cuerpo pasan a ser «<zona>_<raza>» y se quita lo que iba pegado a la cabeza humana (ojos, pelo,
+    // orejas, sombreros...), que no encaja en otra cabeza.
+    std::vector<AvatarPiece> pieces = AvatarPieces(look);
+    if (look.race == AvatarRace::Feline && rig.Find("cuerpo_torso_felino")) {
+        std::vector<AvatarPiece> own;
+        for (AvatarPiece p : pieces) {
+            const bool humanFace = p.part == "ojos" || p.part == "iris" || p.part.rfind("pestanas_", 0) == 0 || p.part.rfind("cejas_", 0) == 0 || p.part.rfind("pelo_", 0) == 0 || p.part == "orejas_felina";
+            if (humanFace || p.anchor == AvatarPiece::Anchor::Head) continue;
+            if (p.part == "cabeza" || p.part.rfind("cuerpo_", 0) == 0) p.part += "_felino";
+            own.push_back(std::move(p));
+        }
+        pieces = std::move(own);
+    }
+    for (const AvatarPiece& piece : pieces) {
+        const AvatarRigPart* part = rig.Find(piece.part);
+        if (!part || part->indices.empty()) continue;
+        // Lo que trae sus formas ya sigue al cuerpo; lo demas se ensancha o se mueve entero.
+        const bool follows = !part->shapes.empty();
+        MeshData mesh = BlendAvatarPart(*part, weights, scale, piece.fitsBody && !follows ? widen : 1.0f);
+        // El parpadeo: la forma «parpados_cerrados» (crear_parpados.py) no se mezcla con el aspecto; va en v2 y
+        // la aplica mesh.hlsl en cada fotograma. Aqui la malla aun tiene un vertice por cada uno del archivo.
+        // El ojo y la ceja la heredan del cuerpo al exportar, pero no se mueven: solo la piel y las pestanas.
+        const bool lidFollows = piece.part != "ojos" && piece.part != "iris" && piece.part.rfind("cejas_", 0) != 0;
+        bool blink = false;
+        for (const auto& [shape, deltas] : part->shapes)
+            if (lidFollows && shape == "parpados_cerrados" && deltas.size() == mesh.vertices.size()) {
+                for (std::size_t i = 0; i < deltas.size(); ++i) mesh.vertices[i].v2 = PackBlink(deltas[i].y * scale, deltas[i].z * scale);
+                blink = true;
+            }
+        if (piece.part == "iris") {
+            // El iris de MakeHuman es algo concavo y la curva la ponia la cornea, que aqui no se dibuja: sus
+            // normales se abomban desde el centro de cada iris, como las de una cornea, para que el brillo
+            // del ojo caiga donde caeria de verdad.
+            for (int side = 0; side < 2; ++side) {
+                Vec3f centre{0, 0, 0}, ahead{0, 0, 0};
+                int count = 0;
+                for (const MeshVertex& v : mesh.vertices)
+                    if ((v.position.x < 0.0f) == (side == 0)) centre = centre + v.position, ahead = ahead + v.normal, ++count;
+                if (count == 0) continue;
+                centre = centre * (1.0f / static_cast<float>(count));
+                ahead = Normalize(ahead);
+                float radius = 1e-6f;
+                for (const MeshVertex& v : mesh.vertices)
+                    if ((v.position.x < 0.0f) == (side == 0)) radius = std::max(radius, Length(v.position - centre));
+                for (MeshVertex& v : mesh.vertices)
+                    if ((v.position.x < 0.0f) == (side == 0)) v.normal = Normalize(ahead + (v.position - centre) * (0.9f / radius));
+            }
+        }
+        const Vec3f by = follows ? Vec3f{0, 0, 0} : piece.anchor == AvatarPiece::Anchor::Head ? headShift : piece.anchor == AvatarPiece::Anchor::Hips ? hipShift : Vec3f{0, 0, 0};
+        for (MeshVertex& v : mesh.vertices) v.position = v.position + by;
+        if (piece.bareSkin) {
+            // Piel a la vista: el backend desenfoca lo que diga el peso de cada vertice (en u2). Las piezas
+            // sin pesos (cabeza, manos) tambien se marcan: su color cuenta en la media.
+            mesh.censorBlur = kCensorBlurPerHeight * 1.80f * scale;
+            for (std::size_t i = 0; i < part->censor.size() && i < mesh.vertices.size(); ++i) mesh.vertices[i].u2 = part->censor[i];
+            if (piece.coverChest)
+                for (std::size_t i = 0; i < part->censorChest.size() && i < mesh.vertices.size(); ++i) mesh.vertices[i].u2 = std::max(mesh.vertices[i].u2, part->censorChest[i]);
+        }
+        Color color = piece.color;
+        if (!part->image.empty()) {
+            if (piece.part.rfind("pelo_", 0) == 0) ApplyHairLocks(mesh, look, scale);
+            ShowBothSides(mesh);
+            // La imagen del pelo es un gris que, de media, oscurece: el color se aviva para compensar.
+            if (part->texture) color = Color{color.r * kHairLift, color.g * kHairLift, color.b * kHairLift, color.a};
+        }
+        // Ojos, pestanas, cejas y piel: las coordenadas vienen en la pieza (sin imagen propia) y la textura la
+        // elige el aspecto. El color se divide por la media de la textura, que lo oscurece.
+        TextureId texture = part->texture;
+        const bool fromLook = part->image.empty() && part->uv.size() == mesh.vertices.size();
+        const bool eye = piece.part == "ojos" || piece.part == "iris", lash = piece.part.rfind("pestanas_", 0) == 0, brow = piece.part.rfind("cejas_", 0) == 0;
+        if (fromLook && (eye || lash || brow)) {
+            texture = eye ? AvatarEyeTexture() : lash ? AvatarLashTexture(static_cast<int>(look.lashes)) : AvatarBrowTexture(static_cast<int>(look.brows));
+            if (piece.part == "iris") color = Color{color.r / kEyeTextureMean, color.g / kEyeTextureMean, color.b / kEyeTextureMean, color.a};
+        } else if (fromLook && skin != 0 && color.r == skinColor.r && color.g == skinColor.g && color.b == skinColor.b) {
+            texture = skin;
+            color = Color{color.r / kSkinTextureMean, color.g / kSkinTextureMean, color.b / kSkinTextureMean, color.a};
+        } else if (piece.bareSkin && !piece.coverChest && rig.nippleTexture && !part->nipples.empty() && ApplyNippleMap(mesh, part->nipples)) {
+            // Los pezones de «Masculino» sin ropa (sin piel fotografica): solo color sobre la piel.
+            texture = rig.nippleTexture;
+        }
+        pending.push_back({piece.part, std::move(mesh), color, piece.emissive, texture, blink});
+    }
+    // El cuerpo sale en piezas (cabeza, cuello, torso...) y cada una parte sus vertices en las costuras de la
+    // UV; al mezclar las formas, cada copia calcula su normal solo con sus triangulos y la luz cambia de golpe
+    // en la union (los dientes de sierra del menton, el cuello y la oreja). Las copias de un mismo vertice
+    // estan en el mismo sitio: se les da la normal comun.
+    {
+        struct Key {
+            std::uint32_t x, y, z;
+            bool operator==(const Key&) const = default;
+        };
+        struct Hash {
+            std::size_t operator()(const Key& k) const { return (k.x * 73856093u) ^ (k.y * 19349663u) ^ (k.z * 83492791u); }
+        };
+        const auto keyOf = [](const Vec3f& p) {
+            Key k{};
+            std::memcpy(&k.x, &p.x, 4);
+            std::memcpy(&k.y, &p.y, 4);
+            std::memcpy(&k.z, &p.z, 4);
+            return k;
+        };
+        const auto isBody = [](const std::string& n) { return n == "cabeza" || n.rfind("cabeza_", 0) == 0 || n.rfind("cuerpo_", 0) == 0; };
+        std::unordered_map<Key, Vec3f, Hash> sum;
+        for (const Pending& p : pending)
+            if (isBody(p.part))
+                for (const MeshVertex& v : p.mesh.vertices) {
+                    Vec3f& s = sum[keyOf(v.position)];
+                    s = s + v.normal;
+                }
+        for (Pending& p : pending)
+            if (isBody(p.part))
+                for (MeshVertex& v : p.mesh.vertices)
+                    if (const Vec3f s = sum[keyOf(v.position)]; Length(s) > 1e-6f) v.normal = Normalize(s);
+    }
+    for (Pending& p : pending) {
+        b.Add(p.part, p.mesh, {}, {}, p.color, p.emissive, false);
+        if (p.texture) b.Paint(p.texture);
+        if (p.blink) b.Blinks();
+        // Cejas y pestanas: pelos finos que se desvanecen en el borde, no un recorte duro.
+        if (p.part.rfind("cejas_", 0) == 0 || p.part.rfind("pestanas_", 0) == 0) b.Soften();
+    }
+    return b.Done();
+}
+
+ModelRef MakeAvatar(const MeshUpload& upload, const AvatarLook& raw, const std::string& name, bool seated) {
+    const AvatarLook look = Sanitized(raw);
+    // Sentado aun va con las piezas de siempre: el modelo de Blender no dobla las piernas todavia.
+    if (!seated)
+        if (const auto rig = CurrentAvatarRig()) return MakeOrganicAvatar(upload, *rig, look, name);
+    Builder b(upload, 0, name);
+    const auto color = [](const Rgb& c) { return Color{c[0] / 255.0f, c[1] / 255.0f, c[2] / 255.0f, 1.0f}; };
+    const Color suit = color(look.suit), trim = color(look.trim), skin = color(SkinTone(look.skin)), visor = color(look.visor);
+    const float k = look.heightCm / 180.0f;  // escala de alto
+    const float w = AvatarBodyWidth(look);  // de ancho
+    // en los ejes del motor arriba es -Y: sentado, todo lo de cintura arriba sube (y menos negativa) y se echa atras
+    const float lift = seated ? 0.29f : 0.0f, back = seated ? -0.04f : 0.0f;
+    const auto box = [&](const char* part, float x, float y, float z, const Vec3f& at, const Color& c, float glow = 0.35f) {
+        b.Add(part, MakeBox(x * w, y * k, z * w), {at.x * w, at.y * k + lift, at.z * w + back}, {}, c, glow, false);
+    };
+    const auto leg = [&](const char* part, float x, float y, float z, const Vec3f& at, const Color& c) {
+        b.Add(part, MakeBox(x * w, y, z), {at.x * w, at.y, at.z}, {}, c, 0.35f, false);
+    };
+    if (!seated) {
+        box("pierna_i", 0.16f, 0.82f, 0.18f, {-0.11f, -0.41f, 0}, suit);
+        box("pierna_d", 0.16f, 0.82f, 0.18f, {0.11f, -0.41f, 0}, suit);
+        box("bota_i", 0.19f, 0.14f, 0.30f, {-0.11f, -0.07f, 0.04f}, trim);
+        box("bota_d", 0.19f, 0.14f, 0.30f, {0.11f, -0.07f, 0.04f}, trim);
+    } else {
+        for (const float x : {-0.11f, 0.11f}) {
+            leg(x < 0 ? "muslo_i" : "muslo_d", 0.17f, 0.17f, 0.46f, {x, -0.60f, 0.2f}, suit);
+            leg(x < 0 ? "pierna_i" : "pierna_d", 0.16f, 0.52f, 0.17f, {x, -0.30f, 0.42f}, suit);
+            leg(x < 0 ? "bota_i" : "bota_d", 0.19f, 0.14f, 0.30f, {x, -0.07f, 0.48f}, trim);
+        }
+    }
+    box("cinturon", 0.48f, 0.08f, 0.28f, {0, -0.84f, 0}, trim);
+    box("torso", 0.46f, 0.60f, 0.26f, {0, -1.13f, 0}, suit);
+    box("pecho", 0.30f, 0.14f, 0.04f, {0, -1.25f, 0.14f}, trim);
+    box("luz_pecho", 0.06f, 0.04f, 0.02f, {0.09f, -1.25f, 0.165f}, visor, 2.0f);
+    box("hombro_i", 0.16f, 0.08f, 0.24f, {-0.30f, -1.42f, 0}, trim);
+    box("hombro_d", 0.16f, 0.08f, 0.24f, {0.30f, -1.42f, 0}, trim);
+    box("brazo_i", 0.11f, 0.60f, 0.12f, {-0.30f, -1.12f, 0}, suit);
+    box("brazo_d", 0.11f, 0.60f, 0.12f, {0.30f, -1.12f, 0}, suit);
+    box("mano_i", 0.10f, 0.10f, 0.10f, {-0.30f, -0.78f, 0}, look.helmet == AvatarHelmet::None ? skin : trim);
+    box("mano_d", 0.10f, 0.10f, 0.10f, {0.30f, -0.78f, 0}, look.helmet == AvatarHelmet::None ? skin : trim);
+    box("cuello", 0.12f, 0.08f, 0.12f, {0, -1.47f, 0}, skin);
+    // La cabeza y lo que lleva encima.
+    const Vec3f head{0, -1.60f * k + lift, back};
+    switch (look.helmet) {
+        case AvatarHelmet::Visor:
+            b.Add("cabeza", MakeSphere(0.12f * w, 16), head, {}, skin, 0.35f, false);
+            box("visor", 0.18f, 0.06f, 0.04f, {0, -1.62f, 0.11f}, visor, 2.0f);
+            break;
+        case AvatarHelmet::Closed:
+        case AvatarHelmet::Crest:
+            b.Add("casco", MakeSphere(0.155f * w, 18), head, {}, suit, 0.35f, false);
+            box("visor", 0.20f, 0.09f, 0.06f, {0, -1.61f, 0.12f}, visor, 2.2f);
+            box("aro_casco", 0.26f, 0.04f, 0.26f, {0, -1.48f, 0}, trim);
+            if (look.helmet == AvatarHelmet::Crest) box("cresta", 0.04f, 0.10f, 0.30f, {0, -1.78f, -0.02f}, trim, 0.6f);
+            break;
+        case AvatarHelmet::None:
+        default:
+            b.Add("cabeza", MakeSphere(0.12f * w, 16), head, {}, skin, 0.35f, false);
+            box("pelo", 0.22f, 0.08f, 0.22f, {0, -1.70f, -0.02f}, trim);
+            box("ojos", 0.14f, 0.02f, 0.02f, {0, -1.62f, 0.115f}, Color{0.05f, 0.05f, 0.06f, 1.0f}, 0.2f);
+            break;
+    }
+    // A la espalda.
+    switch (look.pack) {
+        case AvatarPack::Backpack:
+            box("mochila", 0.36f, 0.42f, 0.14f, {0, -1.15f, -0.19f}, Color{0.40f, 0.42f, 0.46f, 1.0f});
+            break;
+        case AvatarPack::Tanks:
+            for (const float x : {-0.09f, 0.09f}) {
+                box(x < 0 ? "tanque_i" : "tanque_d", 0.14f, 0.50f, 0.14f, {x, -1.15f, -0.21f}, trim);
+                box(x < 0 ? "valvula_i" : "valvula_d", 0.06f, 0.06f, 0.06f, {x, -1.43f, -0.21f}, visor, 1.6f);
+            }
+            break;
+        default: break;
+    }
     return b.Done();
 }
 
 }  // namespace
+
+ModelRef BuildAvatar(const MeshUpload& upload, const AvatarLook& look, const std::string& name) { return MakeAvatar(upload, look, name, false); }
+ModelRef BuildSeatedAvatar(const MeshUpload& upload, const AvatarLook& look, const std::string& name) { return MakeAvatar(upload, look, name, true); }
+
+ModelRef BuildSeatHarness(const MeshUpload& upload, const AvatarLook& raw, const std::string& name) {
+    // Las mismas medidas que MakeAvatar sentado: k escala la altura, w la anchura y el grueso; arriba es -Y.
+    const AvatarLook look = Sanitized(raw);
+    const float k = look.heightCm / 180.0f;
+    const float w = AvatarBodyWidth(look);
+    const float lift = 0.29f, back = -0.04f;
+    const auto at = [&](float x, float y, float z) { return Vec3f{x * w, y * k + lift, z * w + back}; };
+    Builder b(upload, 0, name);
+    const Color strap{0.05f, 0.055f, 0.07f, 1.0f}, metal{0.62f, 0.64f, 0.68f, 1.0f}, amber{1.0f, 0.45f, 0.15f, 1.0f};
+    // Una cinta recta de p a q, de ancho wd, por encima de la ropa.
+    const auto cinta = [&](const char* part, const Vec3f& p, const Vec3f& q, float wd) {
+        const Vec3f d = q - p;
+        const float len = Length(d);
+        if (len < 1e-4f) return;
+        // el giro que lleva +Z a la direccion de la cinta
+        const Vec3f dir = d * (1.0f / len), z{0, 0, 1};
+        const Vec3f axis = Cross(z, dir);
+        const float sine = Length(axis), cosine = Dot(z, dir);
+        const Quatf turn = sine < 1e-5f ? (cosine > 0 ? Quatf{} : Quatf::FromAxisAngle({0, 1, 0}, 3.1415927f)) : Quatf::FromAxisAngle(axis * (1.0f / sine), std::atan2(sine, cosine));
+        b.Add(part, MakeBox(wd * w, 0.012f, len), (p + q) * 0.5f, turn, strap, 0.35f, false);
+    };
+    const float front = 0.13f + 0.012f;                     // el pecho (torso de 0,26 de fondo) y un poco mas
+    const Vec3f buckle = at(0.0f, -1.02f, front + 0.01f);
+    for (const float s : {-1.0f, 1.0f}) {
+        const Vec3f behind = at(s * 0.12f, -1.43f, -0.15f), top = at(s * 0.13f, -1.47f, 0.0f), chest = at(s * 0.12f, -1.38f, front);
+        cinta(s < 0 ? "tirante_i_atras" : "tirante_d_atras", behind, top, 0.05f);
+        cinta(s < 0 ? "tirante_i_hombro" : "tirante_d_hombro", top, chest, 0.05f);
+        cinta(s < 0 ? "tirante_i" : "tirante_d", chest, buckle + Vec3f{s * 0.03f * w, 0, 0}, 0.05f);
+        // el cinturon, de la cadera a la hebilla, por los costados del asiento
+        const Vec3f hip = at(s * 0.25f, -0.84f, 0.0f), belly = at(s * 0.16f, -0.86f, front);
+        cinta(s < 0 ? "cinturon_i_lado" : "cinturon_d_lado", hip, belly, 0.055f);
+        cinta(s < 0 ? "cinturon_i" : "cinturon_d", belly, buckle - Vec3f{0, -0.0f, 0} + Vec3f{s * 0.04f * w, (-0.86f + 1.02f) * k, 0}, 0.055f);
+        b.Add(s < 0 ? "ajustador_i" : "ajustador_d", MakeBox(0.06f * w, 0.03f, 0.02f), chest + Vec3f{0, 0.05f * k, 0.01f}, {}, metal, 0.35f, false);
+    }
+    // la cincha de entre las piernas y la hebilla redonda, con su piloto
+    cinta("cincha", at(0.0f, -0.62f, 0.32f), buckle, 0.05f);
+    b.Add("hebilla", MakeCylinder(0.07f * w, 0.03f, 16), buckle + Vec3f{0, 0, 0.012f}, Quatf::FromAxisAngle({1, 0, 0}, 1.5707963f), metal, 0.35f, false);
+    b.Add("hebilla_luz", MakeCylinder(0.035f * w, 0.006f, 12), buckle + Vec3f{0, 0, 0.03f}, Quatf::FromAxisAngle({1, 0, 0}, 1.5707963f), amber, 2.0f, false);
+    return b.Done();
+}
 
 // Viga en I de 1 de largo, de z = 0 a z = 1: asoma desde donde nace.
 MeshData MakeGirder() {
@@ -438,6 +962,13 @@ void LoadStationAndDrones(GameAssets& a, const std::string& folder, const MeshUp
         }
     } else {
         note("Sin " + station + ": la origami usa la maqueta de la central.");
+    }
+    const std::string mainStation = folder + "estacion_principal.gltf";
+    if (std::filesystem::exists(mainStation, ignored)) {
+        if (ModelRef model = LoadGltfModel(mainStation, "Estacion principal", upload, texture, &error))
+            a.mainStation = model;
+        else
+            note("No se pudo cargar la estacion principal: " + error);
     }
     const std::string bay = folder + "bahia_drones.gltf";
     if (std::filesystem::exists(bay, ignored)) {
@@ -797,7 +1328,7 @@ GameAssets BuildGameAssets(const MeshUpload& upload, TextureId hull) {
     a.derelict = BuildDerelict(upload);
     a.armorPlanet = BuildArmorPlanet(upload, AnomalyRules{}.armorPlanetRadius);
     for (std::uint32_t seed = 1; seed <= 4; ++seed) a.debris.push_back(upload(MakeAsteroid(seed * 53u, 2)));
-    a.powerDeck = BuildDeck(upload, StationKind::Power);
+    a.powerDeck = BuildDeck(upload, StationKind::Main);
     a.pilot = BuildPerson(upload, Color{1.0f, 0.55f, 0.16f, 1.0f}, "Capitan");
     a.crew = BuildPerson(upload, Color{0.30f, 0.48f, 0.62f, 1.0f}, "Tripulante");
     return a;

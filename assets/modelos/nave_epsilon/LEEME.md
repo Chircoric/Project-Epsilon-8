@@ -153,3 +153,40 @@ Tres motores iónicos de rejilla iguales, en triángulo: `nucleo_*_principal` ar
 ## Mallas cerradas
 
 El juego descarta las caras traseras, así que un tubo sin tapa se ve hueco desde dentro. Toda pieza de casco que pueda verse por un extremo debe ir cerrada (`cap_open` en el historial: un abanico de triángulos al centro de cada borde abierto).
+
+## Tragaluz del puente (2026-11-18)
+
+Sobre la cúpula, encima del puente, hay un tragaluz de 34,8 × 18 m: de x = −17,4 a 17,4 y de z = −519 a −501 del glTF.
+- `puente_ventanal_techo` es el cristal, con el material `cristal_techo`.
+- `puente_ventanal_techo_marco` es el marco, en `metal_gris`.
+
+Los genera `ventanal_techo.py`, pegados a la cara de `puente_cupula`. El mismo script guarda el `.blend` y, con un destino, exporta la colección (`blender --background nave_epsilon.blend --python ventanal_techo.py -- <destino.gltf>`).
+
+Coincide con el tragaluz del puente de dentro (`assets/modelos/puente`). Al exportar hacen falta las tangentes (`export_tangents=True`), como el resto de `nave.gltf`.
+
+## Ventanal del puente de mando (2026-11-19)
+
+El tramo del ventanal entre x = ±27,1 es el puente por dentro (`assets/modelos/puente`). Lo hace `ventanal_mando.py`:
+
+- `puente_ventanal_mando` es ese trozo del cristal, con la textura `ventanal_mando_color.png`: la sala vista desde fuera y a escala, una sola sala de 11,2 m con la bóveda, las gradas, la isla y los cristales holográficos.
+- En ese tramo se quitaron los travesaños de las cubiertas, los montantes finos y el enrejado protector.
+- `puente_ventanal_mando_marco` es el marco del puente: carriles, montantes en ±6,4 y ±17,4, esquinas en ±27,1 y travesaños a 3,4 y 7,4 m, pegados por fuera al cristal.
+- El resto del ventanal sigue mostrando las cubiertas de las otras zonas de la cabina.
+
+El script no rehace el tramo si ya está: hay que partir de una copia anterior del `.blend`.
+
+## Ventanales de los apartamentos (2026-11-27)
+
+La cara de popa de cada anillo (la que mira a −Y en Blender) lleva los ventanales de los apartamentos. Los hace `ventanas_anillo.py` (`blender --background nave_epsilon.blend --python ventanas_anillo.py -- [<destino.gltf>]`), que sustituye a las ventanitas sueltas de antes.
+
+- Distribución acordada dentro del anillo: galería a lo largo del anillo y, detrás de la fachada, apartamentos dúplex de 10 m de frente, con la sala a doble altura junto al ventanal.
+- Ventanal alargado de 8,4 × 3,9 m (doble altura) sin marco: un rectángulo liso a 5 cm de la cara, brillante (material `ventanal_liso`, sin textura) o negro.
+- Matriz regular: tres filas (centros en r = 320, 326 y 332 m, lo que cabe en la cara plana del anillo, de r = 318 a 334) y 204 columnas, una cada 1,765° (unos 10 m).
+- Un 62 % encendidos y el resto apagados, al azar con semilla fija:
+  - `rotorN_anillo_habitaculos`: cristales encendidos (`ventanal_liso`);
+  - `rotorN_anillo_habitaculos_apagados`: cristales apagados (`ventana_apagada`).
+- `rotor1_anillo_ventana_jugador_1..4`: los ventanales de los apartamentos de los jugadores, en la fila del medio junto al puente de acceso 1, con la propiedad `apartamento = N`. El juego (`GameLayer::DrawModel`) los enciende con `kApartmentWindowGlow` (1,8 veces el brillo de los vecinos) cuando el jugador N tiene la luz encendida y la persiana abierta (`PlayerState::apartmentLight` y `apartmentBlindOpen`). Si no, se ven como cristal oscuro. En la consola: `apartamento luz si persiana abierta`.
+
+### Puertas de acero de los ventanales (2026-12-02)
+
+`rotorN_anillo_blindaje_ventanas`: una puerta de acero de 9 × 4,5 m y 0,3 m por ventanal, a 0,35 m del cristal, con dos nervios horizontales. Hace de parachoques. El juego solo la dibuja mientras la nave del foco está en combate; para pruebas, `puertas_acero si`. Material `acero_blindaje`.

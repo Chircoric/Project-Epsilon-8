@@ -18,7 +18,7 @@ SamplerState gRepeat : register(s0, space2);
 Texture2D<float> gDepth : register(t1, space2);
 SamplerState gPoint : register(s1, space2);
 
-static const int kMaxVolumes = 4;
+static const int kMaxVolumes = 8;  // igual que kMaxNebulae en SdlGpuBackend.cpp
 static const int kSteps = 26;
 static const int kMaxStars = 2;
 static const int kMaxAir = 2;
@@ -150,6 +150,18 @@ float StarReach(float distanceKm, float radiusKm) {
     return 1.0 / (1.0 + x * x);
 }
 
+// El gas nunca deslumbra: por encima de kGlareKnee su luz se comprime hacia kGlareMax. Se escala el
+// color entero por su canal mas alto, asi lo que brilla conserva su tono en vez de irse al blanco.
+static const float kGlareKnee = 0.52;
+static const float kGlareMax = 0.88;
+float3 SoftGlare(float3 c) {
+    const float peak = max(c.r, max(c.g, c.b));
+    if (peak <= kGlareKnee) return c;
+    const float span = kGlareMax - kGlareKnee;
+    const float over = (peak - kGlareKnee) / span;
+    return c * ((kGlareKnee + span * over / (1.0 + over)) / peak);
+}
+
 // Corona: lo que se ve junto al disco de una estrella. Depende de la direccion desde la estrella,
 // asi que se ven lineas que salen del disco; las protuberancias son lazos pegados al borde.
 float3 Corona(float3 ray, float3 center, float radius, float3 color, float seed, float limitKm) {
@@ -266,7 +278,11 @@ float4 PSNebula(VsOut i) : SV_Target0 {
 
         const float step_ = (leave - enter) / float(kSteps);
         const float3 inner = uInner[v].rgb, outer = uOuter[v].rgb;
-        const float density = uInner[v].a * 3.2, seed = uOuter[v].a;
+        const float density = uInner[v].a * 3.2;
+        // Una semilla de 1000 o mas marca una nube con borde de plasma: un filo corto, rojo y muy
+        // caliente justo donde el gas se acaba, como gas ionizado a millones de grados.
+        const bool plasma = uOuter[v].a >= 1000.0;
+        const float seed = plasma ? uOuter[v].a - 1000.0 : uOuter[v].a;
 
         float3 volumeLight = float3(0, 0, 0);
         float volumeT = 1.0;
@@ -280,6 +296,12 @@ float4 PSNebula(VsOut i) : SV_Target0 {
                 // El nucleo denso brilla mas y con su color propio; el borde es polvo tenue.
                 const float3 glow = lerp(outer, inner, saturate(cloud * 1.4)) * (0.25 + cloud * 1.5);
                 volumeLight += volumeT * absorbed * glow;
+                if (plasma) {
+                    // Solo en la franja estrecha del borde (poca densidad), y emite sin tapar.
+                    const float rim = saturate(1.0 - abs(cloud - 0.07) * 22.0);
+                    const float3 hot = lerp(float3(1.0, 0.16, 0.05), float3(1.0, 0.75, 0.55), rim * rim);
+                    volumeLight += volumeT * hot * rim * step_ * 2.6;
+                }
                 volumeT *= 1.0 - absorbed;
                 if (volumeT < 0.01) break;
             }
@@ -296,7 +318,21 @@ float4 PSNebula(VsOut i) : SV_Target0 {
         for (int s = 0; s < lights; ++s) {
             if (uStarShape[s].y > 0.5) cleared = max(cleared, smoothstep(0.05, 0.40, uStarCenter[s].w / length(uStarCenter[s].xyz)));
         }
-        float kept = exp(-min(limitKm / uFog.w, 40.0) * (1.0 - cleared * 0.985));
+        // Sobre el disco de una estrella que se ve grande, y justo alrededor, la niebla casi no suma luz:
+        // si no, la superficie, el halo y los rayos quedan quemados en blanco.
+        float solar = 0.0, onDisc = 0.0;
+        for (int s = 0; s < lights; ++s) {
+            if (uStarShape[s].y > 0.5) {
+                const float distance = length(uStarCenter[s].xyz);
+                const float sine = min(uStarCenter[s].w / distance, 0.999);
+                const float discs = acos(clamp(dot(ray, uStarCenter[s].xyz / distance), -1.0, 1.0)) / max(asin(sine), 1e-5);
+                solar = max(solar, smoothstep(0.012, 0.08, sine) * (1.0 - smoothstep(1.0, 4.0, discs)));
+                // El disco en si: aunque quede mas lejos que la niebla, se sigue viendo.
+                onDisc = max(onDisc, smoothstep(0.012, 0.04, sine) * (1.0 - smoothstep(0.97, 1.0, discs)));
+            }
+        }
+        float kept = exp(-min(limitKm / uFog.w, 40.0) * (1.0 - cleared * 0.985) * (1.0 - solar * 0.95));
+        kept = lerp(kept, 0.95, onDisc);
         const float3 world = mul((float3x3)uViewToWorld, ray);
         const float swirl = gNoise.SampleLevel(gRepeat, world * 1.3 + uFogOrigin.xyz, 0) * 0.6 + gNoise.SampleLevel(gRepeat, world * 3.1 - uFogOrigin.zxy, 0) * 0.4;
         // El color cambia por zonas, entre cuadros del cielo y entre un lado y el otro de la bóveda.
@@ -321,18 +357,19 @@ float4 PSNebula(VsOut i) : SV_Target0 {
             // alrededor (la corona, pegada al disco, si asoma por el borde, como en un eclipse).
             const float camLit = uCloud.w > 0.0 ? SunVisible(float3(0, 0, 0), center, radius) : 1.0;
             fog += tint * color * power * 0.9 * (0.35 + 0.65 * camLit);
-            fog += color * power * phase * 0.10 * (1.0 - cleared * 0.9) * camLit;
+            fog += color * power * phase * 0.10 * (1.0 - cleared * 0.9) * camLit * (1.0 - solar * 0.97);
 
             // A lo lejos el disco no llega entero: la niebla lo convierte en un nucleo borroso.
             const float size = max(asin(min(radius / distance, 0.999)), 0.012);
             const float angle = acos(clamp(cosine, -1.0, 1.0));
             const float veil = 1.0 - exp(-distance / uFog.w);
             const float open = limitKm > dot(center, ray) - radius * 1.2 ? 1.0 : 0.0;
-            shine += color * 1.8 * exp(-angle * angle / (size * size) * 0.45) * veil * open * uStarShape[s].y * (1.0 - cleared) * camLit;
+            shine += color * 1.8 * exp(-angle * angle / (size * size) * 0.45) * veil * open * uStarShape[s].y * (1.0 - cleared) * camLit * (1.0 - solar);
 
             if (uStarShape[s].y > 0.5) {
                 const float near = saturate((radius / distance - 0.012) / 0.05);
-                if (near > 0.0) shine += Corona(ray, center, radius, color, uStarShape[s].x, limitKm) * near;
+                // El halo y los rayos cercanos los dibuja la propia estrella: aqui solo un resto amplio.
+                if (near > 0.0) shine += Corona(ray, center, radius, color, uStarShape[s].x, limitKm) * near * 0.18;
             }
         }
         if (uCloud.x > 0.0) {
@@ -345,7 +382,7 @@ float4 PSNebula(VsOut i) : SV_Target0 {
             const float reach = min(limitKm, far);
             const float3 origin = uFogOrigin.xyz;
             const float perKm = 1.0 / uCloud.x;
-            const float sigmaScale = (1.0 - cleared * 0.985) * 1.5 / uFog.w;
+            const float sigmaScale = (1.0 - cleared * 0.985) * (1.0 - solar * 0.95) * 1.5 / uFog.w;
 
             // Hacia donde queda la estrella principal, en el mundo: para el borde iluminado.
             float3 toStar = float3(0, 0, 0);
@@ -396,9 +433,9 @@ float4 PSNebula(VsOut i) : SV_Target0 {
                 if (stars > 0) hue = lerp(hue, hue * 0.55 + uStarColor[0].rgb * 0.22, saturate(sun0 * 1.4));
                 // Y se ve mas brillante mirando hacia el sol: el gas dispersa la luz sobre todo hacia
                 // delante (g0), asi que el cielo se ordena alrededor de la estrella.
-                const float forward = stars > 0 ? 1.0 + min(g0, 6.0) * 0.18 * saturate(sun0 * 3.0) : 1.0;
+                const float forward = stars > 0 ? 1.0 + min(g0, 6.0) * 0.08 * saturate(sun0 * 3.0) : 1.0;
                 const float3 emit = (hue * lightIn * (0.15 + 2.5 * gas.glow) + uStarColor[0].rgb * rim * gas.glow * 0.35 * (stars > 0 ? 1.0 : 0.0)) * forward
-                                  + uStarColor[0].rgb * rim * g0 * 0.05;
+                                  + uStarColor[0].rgb * rim * min(g0, 6.0) * 0.02 * (1.0 - solar);
                 // Polvo: gris pardo, devuelve algo de la luz que le llega; tapa, pero no es un muro.
                 const float3 dustColor = float3(0.20, 0.175, 0.16) * lightIn * 0.55;
                 // La radiacion del sol ha barrido el gas a su alrededor: una burbuja mas limpia.
@@ -427,13 +464,19 @@ float4 PSNebula(VsOut i) : SV_Target0 {
                     const float3 c = lerp(hue * (0.35 + 2.2 * gas.glow), float3(0.05, 0.04, 0.035), gas.dust * 0.8) * (0.85 + uStarColor[0].a * 0.4);
                     distant = lerp(distant, c, cover);  // la de delante tapa a la de detras
                 }
-                cloudLight += cloudT * distant;
-                cloudT = 0.0;
+                cloudLight += cloudT * distant * (1.0 - onDisc * 0.95);
+                cloudT *= onDisc * 0.95;
             }
-            light = light * cloudT + cloudLight + shine;
+            // Como el ojo, que se adapta: mirando hacia una estrella cercana se baja la luz del gas, y asi
+            // no se pierden sus formas. De espaldas a ella no cambia nada. Despues, el techo.
+            if (stars > 0) {
+                const float toward = smoothstep(-0.1, 0.95, dot(ray, normalize(uStarCenter[0].xyz)));
+                cloudLight /= 1.0 + StarReach(length(uStarCenter[0].xyz), uStarCenter[0].w) * toward * 0.85;
+            }
+            light = light * cloudT + SoftGlare(cloudLight) + shine;
             transmittance *= cloudT;
         } else {
-            light = light * kept + fog * (1.0 - kept) + shine;
+            light = light * kept + SoftGlare(fog * (1.0 - kept)) + shine;
             transmittance *= kept;
         }
 

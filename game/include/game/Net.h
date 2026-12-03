@@ -86,9 +86,15 @@ std::unique_ptr<LanBeacon> AnnounceOnLan(std::string* error = nullptr);
 std::vector<LanGame> FindLanGames(double seconds);
 
 // 2: las estaciones llevan nivel, estado, casco, escudo y duenio.
-inline constexpr std::uint32_t kProtocolVersion = 3;  // 3: los restos de las naves muertas (Wreck)
+// 3: los restos de las naves muertas (Wreck). 4: el aspecto de cada jugador (Avatar.h) y andar por
+// dentro de la nave (PlayerWire::aboard).
+// 5: el aspecto con raza, pelo, marcas y equipo. 6: la ficha de cada jugador, quien manda cada nave y su
+// sub capitan (Crew.h). 7: nutricion, descanso y viveres (Needs.h). 8: las barras del cuerpo.
+// 9: cinco peinados mas. 10: los mechones del pelo. 11: pestanas, arrugas y cejas.
+inline constexpr std::uint32_t kProtocolVersion = 12;
 
-enum class MessageType : std::uint8_t { Hello = 1, Welcome, Refused, Controls, Command, Snapshot, SnapshotDelta, Ack };
+// Look: el cliente cambia su aspecto con la partida en marcha (el del saludo vale hasta entonces).
+enum class MessageType : std::uint8_t { Hello = 1, Welcome, Refused, Controls, Command, Snapshot, SnapshotDelta, Ack, Look };
 
 // ---- Instantaneas por diferencias (fase 8) ----
 // Una instantanea entera pesa unos 20 kB y casi todo en ella es igual que en la anterior. Se parte en
@@ -130,6 +136,7 @@ struct Hello {
     int saveVersion = kSaveVersion;
     std::string id, name;
     JoinAs join = JoinAs::Host;
+    AvatarLook look;  // como quiere que le vean los demas
 };
 
 Packet EncodeHello(const Hello& hello);
@@ -214,6 +221,7 @@ public:
     GameClient(GameSession& replica, std::shared_ptr<Transport> link, const Hello& hello);
 
     void Update();  // aplica lo que haya llegado; llamar antes de dibujar
+    void SendLook(const AvatarLook& look);  // el aspecto nuevo, para que lo vean todos
     bool Ready() const { return snapshots_ > 0; }  // ya ha recibido el mundo
     bool Refused() const { return !refusal_.empty(); }
     const std::string& Refusal() const { return refusal_; }

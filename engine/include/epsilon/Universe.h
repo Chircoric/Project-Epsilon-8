@@ -27,6 +27,7 @@
 #include "epsilon/Features.h"
 #include "epsilon/FrameBuilder.h"
 #include "epsilon/Kepler.h"
+#include "epsilon/PlanetColor.h"
 #include "epsilon/SceneGraph.h"
 
 namespace eps {
@@ -124,6 +125,7 @@ struct WorldCatalog {
     std::vector<std::vector<int>> systemBodies;  // cuerpos cargados, en orden, sin la estrella
     std::vector<astro::BodyData> rockData;       // rocas seleccionadas
     std::vector<BeltInfo> belts;                 // por indice de World::belts
+    std::map<std::pair<int, int>, astro::PlanetVariant> forcedVariants;  // copia de World::forcedVariants
 };
 
 // Modelos pre generados: sprite lejano y paleta para la esfera cercana.
@@ -208,13 +210,29 @@ struct World {
     std::vector<int> freeRocks;
     std::map<std::uint32_t, std::set<int>> deadRocks;  // por semilla de familia
     int highlightBody = -1;  // lo seleccionado: enciende su campo y su orbita tenue
+    std::map<std::pair<int, int>, astro::PlanetVariant> forcedVariants;  // (sistema, astro): orden "variante"
 };
 
 inline bool Alive(const Body& b) { return b.node != kNoNode; }
 
 SurfaceLook DefaultLook(astro::PlanetClass kind);
 SurfaceLook StarLook(double temperature);
-SurfaceLook LookFromMaterials(const astro::BodyData& body);
+// Con la variante que se le diga, o con la que elija ChooseVariant (estrella anfitriona y semilla de elementos).
+// La que no lleva estrella ni semilla no pone anillos: sirve para comparar colores.
+SurfaceLook LookFromMaterials(const astro::BodyData& body, astro::PlanetVariant variant);
+SurfaceLook LookFromMaterials(const astro::BodyData& body, const astro::StarData& host, std::uint32_t seed, astro::PlanetVariant variant);
+SurfaceLook LookFromMaterials(const astro::BodyData& body, const astro::StarData& host, std::uint32_t seed);
+// Los anillos de un astro (system, indice en bodies), con su variante.
+astro::RingInfo RingsOf(const World& w, int system, int index);
+astro::RingInfo RingsOf(const WorldCatalog& w, int system, int index);
+// La variante de un astro (system, indice en bodies): la impuesta con ForceVariant o la suya.
+astro::PlanetVariant VariantOf(const World& w, int system, int index);
+astro::PlanetVariant VariantOf(const WorldCatalog& w, int system, int index);
+// Impone una variante, para pruebas y capturas. Si el sistema esta cargado, se ve al momento.
+int ForceVariant(World& w, int system, int index, astro::PlanetVariant variant);  // superficies cambiadas; -1 = no existe
+// Rehace el aspecto de todos los astros cargados con los ajustes de variantes actuales (PlanetColor.h). Devuelve
+// cuantas superficies cambio. Lo usan la orden "ajuste" y la recarga del archivo de ajustes.
+int RefreshVariantLooks(World& w);
 Color LookTint(const SurfaceLook& look);
 
 // Mayor distancia a la estrella de los planetas de un sistema, sin contar cometas.

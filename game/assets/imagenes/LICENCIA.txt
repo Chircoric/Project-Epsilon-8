@@ -1,0 +1,7 @@
+menu_nebulosa.png
+Copyright (C) 2026 Chircoric
+Licencia: CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)
+
+Imagen propia: captura del fondo del menu (la Nebulosa Naranja vista de lejos, nubes volumetricas del
+propio motor, sin interfaz) a 1920 x 1080. Se regenera con:
+  epsilon_game.exe --frames 60 --no-tutorial --nebulosa-viva --sin-hud --size 1920 1080 --screenshot menu_nebulosa.png

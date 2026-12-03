@@ -35,7 +35,8 @@ enum class BlendMode : std::uint8_t {
 // --- Lo que describe el juego ------------------------------------------------
 
 // Superficie procedural de una esfera. El shader decide el dibujo y los colores la paleta.
-enum class SurfaceKind : std::uint8_t { Terrestrial, Gas, Lava, Rock, Star };
+// Mercurial: roca sin aire con la paleta de color realzado de Mercurio (azul, naranja y ocre).
+enum class SurfaceKind : std::uint8_t { Terrestrial, Gas, Lava, Rock, Star, Mercurial };
 
 struct SurfaceLook {
     SurfaceKind kind = SurfaceKind::Rock;
@@ -46,6 +47,14 @@ struct SurfaceLook {
     float cloudCover = 0.5f;
     float relief = 1;         // contraste del terreno; en gaseosos, densidad de las bandas
     float flattening = 0;     // achatamiento por rotacion: (ecuador - polo) / ecuador
+    // Composicion para el sombreador de roca: r = oxido, g = azufre, b = carbono (pesos de 0 a 1),
+    // a = estilo de hielo (0 = por semilla).
+    Color composition{0, 0, 0, 0};
+    // Variante de aspecto: r = identificador (PlanetVariant; 0 = ninguna), g y b = sus parametros; a = lo que depende del astro (el calor de un gigante con brillo de dia).
+    Color variant{0, 0, 0, 0};
+    // Anillos: r = radio interior y g = exterior (en radios del planeta), b = opacidad (0 = sin anillos),
+    // a = estilo (astro::RingStyle: 0 hielo, 1 estrechos, 2 polvo).
+    Color rings{0, 0, 0, 0};
 };
 
 // Reparto de trabajo segun el tamano en pantalla.
@@ -128,6 +137,7 @@ struct SphereInstance {
     std::uint16_t surface = 0;
     Vec3f light2Direction;  // unitaria, en vista
     float light2Strength = 0;
+    float sunFlux = 1;  // luz que recibe respecto a la Tierra (1 = como a 1 UA del Sol); modula brillos como el del mar
     Color lightColor, light2Color;
     Vec3f scarDirection;
     float scarSize = 0, scarHeat = 0;
@@ -159,6 +169,9 @@ struct PointLight {
     Vec3f viewPosition;   // km
     float range = 0.05f;  // km: mas lejos ya no ilumina
     Color color;          // color por intensidad (puede pasar de 1)
+    // Luz de tubo (una tira de luz): media longitud y direccion, en vista (km). La luz sale de todo el
+    // tramo viewPosition +- viewAxis, igual de fuerte a lo largo. Cero: una luz puntual.
+    Vec3f viewAxis{0, 0, 0};
 };
 inline constexpr int kMaxPointLights = 64;
 
@@ -174,6 +187,7 @@ struct MeshInstance {
     std::uint32_t id = 0;
     MeshId mesh = 0;
     TextureId texture = 0;
+    TextureId bake = 0;          // mapa horneado de la segunda UV (relieve, oclusion, aristas); 0, ninguno
     bool foreground = false;     // se dibuja tras las lentes: nunca aparece curvada en ellas
     Color lightColor;            // color e intensidad de la luz principal
     Vec3f light2Direction;       // segunda luz: otra estrella o lo que refleja un planeta
@@ -190,14 +204,29 @@ struct MeshInstance {
     std::uint32_t craterFirst = 0;
     std::uint32_t craterCount = 0;
     bool doubleSided = false;    // se ve por dentro: hace falta cuando un agujero deja ver el interior
+    bool glow = false;           // holograma: suma su luz a lo de detras sin taparlo (lo negro no se ve)
+    bool soft = false;           // borde suave (cejas, pestanas): se funde por su alfa, tras lo opaco y sin escribir profundidad
+    // Parpadeo: > 0, la malla lleva en v2 cuanto se mueve cada vertice al cerrar los parpados (Y y Z en dos
+    // mitades de 16 bits; ver PackBlink) y parpadea con esta semilla. Todas las piezas de un tripulante llevan la
+    // misma, para que cierren a la vez. 0: nada.
+    float blinkSeed = 0;
+    // Superficie propia de un asteroide con variante (PlanetColor.h, lote 4); x = 0 si no la tiene.
+    // surfaceA: estilo (1 metal, 2 basalto, 3 sales) y color oscuro; surfaceB: color claro y parametro 0;
+    // surfaceC: parametros 1 y 2, semilla y nada.
+    Color surfaceA{0, 0, 0, 0};
+    Color surfaceB{0, 0, 0, 0};
+    Color surfaceC{0, 0, 0, 0};
 };
 
 struct MeshBatch {
     std::uint32_t first = 0, count = 0;
     MeshId mesh = 0;
     TextureId texture = 0;
+    TextureId bake = 0;
     bool foreground = false;
     bool doubleSided = false;
+    bool glow = false;
+    bool soft = false;
 };
 
 // Una estrella cercana vista a traves de la niebla: la dispersa, ilumina y, de cerca, enseña su corona.
@@ -254,6 +283,7 @@ struct PostSettings {
     float aberration = 0.0012f;  // fraccion de la pantalla en las esquinas
     float grain = 0.004f;        // apenas: mas fuerte se veia como polvo sobre la nebulosa
     float starBoost = 1.8f;      // brillo de la superficie de las estrellas
+    float flare = 1.0f;          // destellos de camara al mirar una estrella; 0 = ninguno
     // Calidad de la luz en los shaders: 0 baja ... 3 ultra. Con 3, los planetas llevan dispersion
     // atmosferica, suelo rugoso y mar con Fresnel; la nebulosa da mas pasos.
     int detail = 2;
@@ -285,6 +315,13 @@ struct FramePacket {
 
     Mat4f viewRotation = Mat4f::Identity();
     Mat4f projection = Mat4f::Identity();
+    // Para el suavizado temporal (TAA), que busca cada pixel en la imagen anterior: donde estaba la camara
+    // y, si la hay, la nave que la lleva consigo. Lo cercano (la nave) se sigue con ella; lo lejano, con
+    // el giro y el paso de la camara.
+    Vec3d cameraPosition;          // mundo, km
+    bool hasAnchor = false;
+    Vec3d anchorPosition;          // mundo, km
+    Quatd anchorOrientation;
 
     Color clearColor{0.02f, 0.02f, 0.04f, 1.0f};
     Color screenTint{0, 0, 0, 0};  // niebla de nebulosa

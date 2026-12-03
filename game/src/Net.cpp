@@ -139,7 +139,7 @@ void Wire(A& a, ShipState& s) {
     a(s.holding); a(s.moveDirection); a(s.speed); a(s.throttle); a(s.mode); a(s.warpCharge); a(s.warpAge); a(s.energy); a(s.hull);
     a(s.zones); a(s.antimatter); a(s.heatShieldTier); a(s.handlingTier); a(s.scannerTier); a(s.relayTier); a(s.computerTier);
     a(s.weapons); a(s.cargo); a(s.elements); a(s.emitters); a(s.shipHours); a(s.defense); a(s.massFactor); a(s.loadout);
-    a(s.stationAboard); a(s.pieces);
+    a(s.stationAboard); a(s.pieces); a(s.crewHandling);
 }
 
 template <class A>
@@ -158,8 +158,14 @@ void Wire(A& a, ApproachInfo& i) {
 }
 
 template <class A>
+void Wire(A& a, Subcaptain& s) {
+    a(s.name); a(s.sheet);  // la ficha son cuatro numeros seguidos
+}
+
+template <class A>
 void Wire(A& a, Vessel& v) {
     a(v.id); a(v.bubble); a(v.settled); a(v.ship);
+    a(v.owner); a(v.commander); a(v.delegate); a(v.commandOffer); a(v.subcaptain); a(v.supplies);
     a(v.autopilot); a(v.orbiting); a(v.tracking); a(v.orbitOffset); a(v.orbitNormal); a(v.orbitRate); a(v.frame);
     a(v.routePhase); a(v.routeDistance); a(v.fuelWarned); a(v.warning); a(v.exteriorFactor); a(v.timeFocus);
     a(v.nearestSystem); a(v.inHeatZone); a(v.creative);
@@ -210,7 +216,9 @@ void Wire(A& a, Dialogue::State& s) {
 template <class A>
 void Wire(A& a, PlayerWire& p) {
     a(p.id); a(p.name); a(p.vesselId); a(p.seats); a(p.dialogue); a(p.analysisUsed); a(p.cursorUsed); a(p.collected); a(p.kills);
-    a(p.log); a(p.known); a(p.visited); a(p.scanned); a(p.onFoot); a(p.avatar); a(p.lastStrike); a(p.strikeAge); a(p.cinematic);
+    a(p.log); a(p.known); a(p.visited); a(p.scanned); a(p.onFoot); a(p.aboard); a(p.avatar); a(p.look); a(p.lastStrike); a(p.strikeAge); a(p.cinematic);
+    a(p.sheet); a(p.connected); a(p.needs); a(p.activity); a(p.activityLeft);
+    a(p.apartmentLight); a(p.apartmentBlindOpen);
 }
 
 template <class A>
@@ -222,7 +230,7 @@ void Wire(A& a, SnapshotData& d) {
 
 template <class A>
 void Wire(A& a, Hello& h) {
-    a(h.protocol); a(h.saveVersion); a(h.id); a(h.name); a(h.join);
+    a(h.protocol); a(h.saveVersion); a(h.id); a(h.name); a(h.join); a(h.look);
 }
 
 template <class T>
@@ -622,6 +630,7 @@ void GameServer::Greet(Peer& peer, const Hello& hello) {
         session_.NamePlayer(player, id, name);
         session_.PlayerBack(player);  // vuelve: su nave reaparece donde estaba
     }
+    session_.SetLook(player, hello.look);  // el aspecto lo trae el cliente: vale el de ahora, no el guardado
     peer.player = player;
     std::uint32_t seed = session_.Seed();
     peer.link->Send(Encode(MessageType::Welcome, seed));
@@ -784,6 +793,11 @@ void GameServer::Read(Peer& peer) {
                 if (peer.player >= 0 && DecodeCommand(packet, command)) session_.ApplyAs(peer.player, command);
                 break;
             }
+            case MessageType::Look: {
+                AvatarLook look;
+                if (peer.player >= 0 && Decode(MessageType::Look, packet, look)) session_.SetLook(peer.player, look);
+                break;
+            }
             case MessageType::Ack: {
                 std::uint32_t seq = 0;
                 if (!Decode(MessageType::Ack, packet, seq)) break;
@@ -906,6 +920,8 @@ GameClient::GameClient(GameSession& replica, std::shared_ptr<Transport> link, co
     replica_.SetRemote(std::move(remote));
     link_->Send(EncodeHello(hello), true);
 }
+
+void GameClient::SendLook(const AvatarLook& look) { link_->Send(Encode(MessageType::Look, look), true); }
 
 void GameClient::Update() {
     Packet packet;

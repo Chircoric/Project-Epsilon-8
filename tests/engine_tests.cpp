@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <filesystem>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -29,6 +30,8 @@
 #include "epsilon/GpuProbe.h"
 #include "epsilon/JobSystem.h"
 #include "epsilon/Kepler.h"
+#include "epsilon/PlanetColor.h"
+#include "epsilon/RootGrid.h"
 #include "epsilon/SceneGraph.h"
 #include "epsilon/TripleBuffer.h"
 
@@ -313,6 +316,65 @@ static void TestJobSystem() {
 }
 
 struct TornCheck { std::uint64_t a = 0; char padding[4096]{}; std::uint64_t b = 0; };
+
+// La rejilla de las raices (RootGrid.h): todo tramo que pueda pintar un pixel tiene que estar en la lista de la
+// celda de ese pixel, tambien con el punto deformado q apartado de la normal n (hasta 0,013 rad).
+static void TestRootGrid() {
+    std::mt19937 rng(1234);
+    std::uniform_real_distribution<float> uni(-1.0f, 1.0f);
+    const auto unit = [&] {
+        for (;;) {
+            const Vec3f v{uni(rng), uni(rng), uni(rng)};
+            const float l = Length(v);
+            if (l > 0.1f && l < 1.0f) return v * (1.0f / l);
+        }
+    };
+    const auto nudge = [&](Vec3f p, float amount) { return Normalize(p + unit() * amount); };
+    constexpr std::size_t kSlots = 400;
+    std::vector<float> a(kSlots * 4, 0.0f), b(kSlots * 4, 0.0f);
+    for (std::size_t s = 0; s < kSlots; ++s) {
+        if (s % 5 == 4) continue;   // huecos vacios, como las ramas que no nacen
+        const Vec3f pa = unit();
+        const Vec3f pb = nudge(pa, 0.075f);
+        const float w = 0.0008f + 0.0054f * (uni(rng) * 0.5f + 0.5f);
+        const float at[4] = {pa.x, pa.y, pa.z, w}, bt[4] = {pb.x, pb.y, pb.z, s % 3 == 0 ? 0.95f : -0.55f};
+        std::copy(at, at + 4, a.begin() + static_cast<std::ptrdiff_t>(s * 4));
+        std::copy(bt, bt + 4, b.begin() + static_cast<std::ptrdiff_t>(s * 4));
+    }
+    constexpr int kCells = 48;
+    constexpr float kTexel = 0.0016f;
+    const std::vector<std::uint32_t> grid = BuildRootGrid(a.data(), b.data(), kSlots, kCells, kTexel);
+    CHECK(grid.size() > 4 && grid[0] == static_cast<std::uint32_t>(kCells));
+    const std::uint32_t starts = grid[1], indices = grid[2], segments = grid[3];
+    CHECK(grid[starts + 6 * kCells * kCells] == segments - indices);   // la ultima lista acaba donde empiezan los tramos
+    // Los tramos compactados, en el orden de los huecos que existen.
+    std::vector<std::size_t> live;
+    for (std::size_t s = 0; s < kSlots; ++s)
+        if (a[s * 4 + 3] > 0.0f) live.push_back(s);
+    CHECK((grid.size() - segments) == live.size() * 8);
+    int missing = 0, near = 0;
+    for (int t = 0; t < 20000; ++t) {
+        const Vec3f n = unit();
+        const Vec3f q = nudge(n, 0.0125f * (uni(rng) * 0.5f + 0.5f));
+        const std::uint32_t cell = RootCellOf(n.x, n.y, n.z, kCells);
+        const std::uint32_t from = grid[starts + cell], to = grid[starts + cell + 1];
+        for (std::size_t k = 0; k < live.size(); ++k) {
+            const std::size_t s = live[k];
+            const Vec3f pa{a[s * 4], a[s * 4 + 1], a[s * 4 + 2]}, pb{b[s * 4], b[s * 4 + 1], b[s * 4 + 2]};
+            const Vec3f v = pb - pa;
+            const float tt = std::clamp(Dot(q - pa, v) / std::max(Dot(v, v), 1e-9f), 0.0f, 1.0f);
+            const float d = Length(q - Normalize(pa + v * tt));
+            // Lo mismo que RootSegment: pinta hasta raiz de 6 veces el halo (4,5 w) o el pixel.
+            if (d > std::max(4.5f * a[s * 4 + 3], kTexel) * 2.4494897f) continue;
+            ++near;
+            bool found = false;
+            for (std::uint32_t e = from; e < to && !found; ++e) found = grid[indices + e] == k;
+            if (!found) ++missing;
+        }
+    }
+    CHECK(near > 50);       // la prueba de verdad toca tramos
+    CHECK(missing == 0);
+}
 
 static void TestTripleBuffer() {
     TripleBuffer<TornCheck> buffer;
@@ -945,6 +1007,392 @@ static void TestMaterials() {
     const Appearance warm = DeriveAppearance(giant);
     CHECK(cold.b.x > cold.b.z);
     CHECK(warm.b.z > warm.b.x);
+}
+
+// Heliosfera: docs/diseno-heliosfera-color.md, apartados 1 y 3.
+static void TestHeliosphere() {
+    using namespace astro;
+    const auto radius = [](StarClass kind, double pressure) {
+        StarData s;
+        s.kind = kind;
+        return HeliosphereRadius(s, pressure) / kAstronomicalUnit;
+    };
+    // El Sol en el medio interestelar local: Voyager 1 cruzo la heliopausa a 121,6 UA.
+    CHECK(NearD(radius(StarClass::G, 1e4), 114.0, 1.0));
+    CHECK(NearD(radius(StarClass::G, 1e6), 11.4, 0.1));  // cien veces mas presion, la decima parte
+    CHECK(NearD(WindThrust(WindOf(StarClass::G)), 5.04e14, 0.01e14));
+
+    // Baja con la presion y crece con el empuje; una pareja cerrada suma los dos.
+    double last = radius(StarClass::G, 1e4);
+    for (const double p : {1e5, 1e6, 1e7, 1e8}) {
+        const double r = radius(StarClass::G, p);
+        CHECK(r > 0.0 && r < last);
+        last = r;
+    }
+    const double thrust = WindThrust(WindOf(StarClass::G));
+    CHECK(NearD(HeliosphereRadius(2.0 * thrust, 1e6) / HeliosphereRadius(thrust, 1e6), std::sqrt(2.0), 1e-9));
+    // En la secuencia principal, cuanto mas caliente la clase, mayor la burbuja.
+    const StarClass sequence[] = {StarClass::M, StarClass::K, StarClass::G, StarClass::F, StarClass::A, StarClass::B, StarClass::O};
+    for (int i = 1; i < 7; ++i) CHECK(radius(sequence[i], 1e6) > radius(sequence[i - 1], 1e6));
+    // Una estrella como el Sol en una nebulosa normal deja fuera a los planetas lejanos; una O, ninguno.
+    CHECK(radius(StarClass::G, 1e6) > 5.2 && radius(StarClass::G, 1e6) < 30.0);
+    CHECK(radius(StarClass::O, 1e6) > 1e5);
+
+    // Los remanentes no tienen burbuja, ni la hay sin empuje o con una presion que no lo es.
+    for (const StarClass k : {StarClass::WhiteDwarf, StarClass::NeutronStar, StarClass::BlackHole}) CHECK(radius(k, 1e6) == 0.0);
+    CHECK(HeliosphereRadius(thrust, 0.0) == 0.0 && HeliosphereRadius(0.0, 1e6) == 0.0);
+    // Todas las clases estan en la tabla, y la frontera interior queda dentro de la burbuja.
+    for (int k = 0; k < static_cast<int>(StarClass::WhiteDwarf); ++k) CHECK(radius(static_cast<StarClass>(k), 1e8) > 0.0);
+    CHECK(kTerminationShock > 0.7 && kTerminationShock < 0.8);
+}
+
+// Pigmentos y vetas: docs/plan-color-planetas.md, secciones 5 y 8.
+static void TestPigments() {
+    using namespace astro;
+    // La tabla va en el orden de las familias y los colores se distinguen entre si, tambien del metano.
+    const std::span<const PigmentInfo> table = Pigments();
+    CHECK(table.size() == static_cast<std::size_t>(PigmentFamily::Count));
+    for (std::size_t i = 0; i < table.size(); ++i) {
+        CHECK(static_cast<std::size_t>(table[i].family) == i);
+        CHECK(DeltaE2000(table[i].color, kMethanePigment) >= 14.0);
+        for (std::size_t j = i + 1; j < table.size(); ++j) CHECK(DeltaE2000(table[i].color, table[j].color) >= 14.0);
+    }
+    // Todo lo que pide un arma humana tiene color, y cada familia tiene algun elemento.
+    for (const int z : {74, 75, 27, 41, 78, 46, 77, 92, 90}) CHECK(PigmentOf(z).has_value());
+    std::array<int, static_cast<std::size_t>(PigmentFamily::Count)> members{};
+    for (int z = 1; z <= kPeriodicCount; ++z)
+        if (const std::optional<PigmentFamily> f = PigmentOf(z)) ++members[static_cast<std::size_t>(*f)];
+    for (const int n : members) CHECK(n > 0);
+    CHECK(PigmentOf(25) == PigmentFamily::Manganese);
+    for (int z = 57; z <= 71; ++z) CHECK(!PigmentOf(z));  // los lantanidos no tienen color
+    CHECK(!PigmentOf(1) && !PigmentOf(2) && !PigmentOf(8) && !PigmentOf(10) && !PigmentOf(95));
+
+    // Peso y cubrimiento.
+    // El cromo y el manganeso cuentan desde antes; el plomo, de la familia del cromo, no.
+    CHECK(VeinThreshold(24) == kAbundantVeinThreshold && VeinThreshold(25) == kAbundantVeinThreshold);
+    CHECK(VeinThreshold(29) == kVeinThreshold && VeinThreshold(82) == kVeinThreshold);
+    CHECK(VeinWeight(29, 1.0) == 0.0 && VeinWeight(29, 9.99) == 0.0 && VeinWeight(29, 0.0) == 0.0);
+    CHECK(VeinWeight(29, 10.0) >= 0.6 && VeinWeight(29, 20.0) > VeinWeight(29, 10.0) && NearD(VeinWeight(29, 30.0), 1.0, 1e-12) && VeinWeight(29, 1000.0) == 1.0);
+    CHECK(VeinWeight(25, 2.99) == 0.0 && VeinWeight(25, 3.0) > 0.3 && VeinWeight(24, 10.0) == VeinWeight(29, 10.0));
+    CHECK(VeinCoverage(0.0) == 0.0 && NearD(VeinCoverage(1.0), 0.4, 1e-12) && VeinCoverage(0.01) > 0.1);
+
+    Materials rock;
+    rock.silicate = 0.68;
+    rock.iron = 0.32;
+    const Composition main = ElementsOf(rock);
+    const PeriodicShares typical = TypicalElementsOf(main);
+    // Sin variacion no hay manchas; las tipicas no dependen de ninguna semilla y suman 1.
+    CHECK(VeinsOf(typical, typical).empty());
+    double total = 0;
+    for (const double v : typical) total += v;
+    CHECK(NearD(total, 1.0, 1e-9));
+
+    // Una veta de cobre se ve, con el peso que le toca y por delante de otras mas flojas.
+    PeriodicShares copper = typical;
+    copper[29 - 1] *= 12.0;
+    const std::vector<Vein> one = VeinsOf(copper, typical);
+    CHECK(one.size() == 1 && one[0].family == PigmentFamily::Copper && one[0].z == 29 && NearD(one[0].ratio, 12.0, 1e-9));
+    CHECK(!one.empty() && one[0].weight >= 0.6);
+    // Con cuatro vetas se pintan las tres de mas peso; la familia pesa lo que su elemento mas rico.
+    PeriodicShares many = copper;
+    many[27 - 1] *= 11.0;  // cobalto: la mas floja, se queda fuera
+    many[74 - 1] *= 20.0;  // wolframio
+    many[75 - 1] *= 50.0;  // renio, de la misma familia
+    many[79 - 1] *= 40.0;  // oro
+    const std::vector<Vein> three = VeinsOf(many, typical);
+    CHECK(three.size() == kShownVeins);
+    CHECK(three.size() == 3 && three[0].family == PigmentFamily::Tungsten && three[0].z == 75 && three[1].family == PigmentFamily::GoldSilver && three[2].family == PigmentFamily::Copper);
+    for (const Vein& v : three) CHECK(v.weight > 0.0 && v.weight <= 1.0);
+
+    // Con umbrales distintos dentro de una familia, manda el mas rico de los que pasan el suyo.
+    PeriodicShares orange = typical;
+    orange[82 - 1] *= 6.0;  // plomo: no llega
+    CHECK(VeinsOf(orange, typical).empty());
+    orange[24 - 1] *= 5.0;  // cromo: si, aunque este menos enriquecido que el plomo
+    const std::vector<Vein> chromium = VeinsOf(orange, typical);
+    CHECK(chromium.size() == 1 && chromium[0].family == PigmentFamily::ChromiumLead && chromium[0].z == 24);
+    orange[82 - 1] *= 2.0;  // plomo a 12: ya llega y es el mas rico
+    const std::vector<Vein> lead = VeinsOf(orange, typical);
+    CHECK(lead.size() == 1 && lead[0].z == 82 && NearD(lead[0].ratio, 12.0, 1e-9));
+    PeriodicShares violet = typical;
+    violet[25 - 1] *= 4.0;
+    const std::vector<Vein> manganese = VeinsOf(violet, typical);
+    CHECK(manganese.size() == 1 && manganese[0].family == PigmentFamily::Manganese);
+
+    // Las de un cuerpo salen de los mismos numeros que la mineria, y con la misma semilla son las mismas.
+    BodyData body;
+    body.materials = rock;
+    int withVeins = 0;
+    for (std::uint32_t seed = 1; seed <= 200; ++seed) {
+        const PeriodicShares mined = AllElementsOf(main, seed);
+        const std::vector<Vein> veins = VeinsOfBody(body, seed), again = VeinsOfBody(body, seed);
+        CHECK(veins.size() == again.size() && veins.size() <= kShownVeins);
+        for (std::size_t i = 0; i < veins.size(); ++i) {
+            const std::size_t z = static_cast<std::size_t>(veins[i].z - 1);
+            CHECK(veins[i].z == again[i].z && veins[i].weight == again[i].weight);
+            CHECK(PigmentOf(veins[i].z) == veins[i].family);
+            CHECK(NearD(veins[i].ratio, mined[z] / typical[z], 1e-9) && veins[i].ratio >= VeinThreshold(veins[i].z));
+        }
+        if (!veins.empty()) ++withVeins;
+    }
+    CHECK(withVeins > 0);
+
+    // Las nubes o una atmosfera densa tapan el suelo; un gigante no lo tiene.
+    body.materials.clouds = 0.0;
+    body.materials.pressure = 0.0;
+    CHECK(VeinVisibility(body) == 1.0);
+    body.materials.pressure = 1.0;
+    CHECK(NearD(VeinVisibility(body), 0.9, 1e-12));
+    body.materials.pressure = 90.0;
+    CHECK(VeinVisibility(body) == 0.0);
+    body.materials.pressure = 0.0;
+    body.materials.clouds = 1.0;
+    CHECK(VeinVisibility(body) == 0.0);
+    body.materials.clouds = 0.0;
+    for (const PlanetClass k : {PlanetClass::GasGiant, PlanetClass::HotJupiter, PlanetClass::IceGiant}) {
+        body.kind = k;
+        CHECK(VeinVisibility(body) == 0.0);
+    }
+}
+
+// Color de los planetas: docs/plan-color-planetas.md y docs/plan-variantes-planetas.md.
+static void TestPlanetColor() {
+    using namespace astro;
+    // DeltaE2000 con dos pares de la tabla de Sharma, Wu y Dalal (2005), y el blanco D65.
+    CHECK(NearD(DeltaE2000(Lab{50.0, 2.6772, -79.7751}, Lab{50.0, 0.0, -82.7485}), 2.0425, 1e-3));
+    CHECK(NearD(DeltaE2000(Lab{50.0, 2.5, 0.0}, Lab{73.0, 25.0, -18.0}), 27.1492, 1e-3));
+    const Lab white = ToLab({1, 1, 1});
+    CHECK(NearD(white.L, 100.0, 0.01) && std::abs(white.a) < 0.01 && std::abs(white.b) < 0.01);
+
+    // Pesos entre 0 y 1 y continuos: un paso de 0,01 en un material no mueve el color medio mas de dE 3.
+    bool bounded = true, smooth = true;
+    double* fields[4];
+    for (int which = 0; which < 4; ++which) {
+        Materials m;
+        m.iron = 0.3;
+        m.carbon = 0.05;
+        fields[0] = &m.iron; fields[1] = &m.carbon; fields[2] = &m.rust; fields[3] = &m.sulfur;
+        Vec3f last;
+        for (int i = 0; i <= 100; ++i) {
+            *fields[which] = i / 100.0;
+            const SolidWeights w = SolidWeightsOf(m);
+            for (const float v : {w.iron, w.silicate, w.carbon, w.oxide, w.sulfur}) bounded = bounded && v >= 0.0f && v <= 1.0f;
+            const Vec3f mid = SolidPalette(m).mid;
+            if (i > 0) smooth = smooth && DeltaE2000(last, mid) <= 3.0;
+            last = mid;
+        }
+    }
+    CHECK(bounded);
+    CHECK(smooth);
+
+    // Hielo por composicion: tolinas, Pluton; carbono sin tolinas, hielo sucio; el resto, Europa.
+    {
+        Materials m;
+        m.iceCap = 1.0;
+        m.rust = 0.20; m.carbon = 0.25;
+        CHECK(IceStyleOf(m) == 1.0f);
+        m.rust = 0.05;
+        CHECK(IceStyleOf(m) == 3.0f);
+        m.carbon = 0.10;
+        CHECK(IceStyleOf(m) == 2.0f);
+        m.iceCap = 0.5;
+        CHECK(IceStyleOf(m) == 0.0f);
+    }
+
+    // Cada familia, con materiales tipicos, es la dominante y da su propio color.
+    struct Typical { double iron, carbon, rust, sulfur; SolidFamily family; };
+    const Typical typical[] = {{0.30, 0.05, 0.05, 0.0, SolidFamily::Basalt}, {0.60, 0.05, 0.05, 0.0, SolidFamily::Iron}, {0.08, 0.0, 0.05, 0.0, SolidFamily::Silicate},
+                               {0.30, 0.40, 0.05, 0.0, SolidFamily::Carbon}, {0.30, 0.05, 0.70, 0.0, SolidFamily::Oxide}, {0.30, 0.05, 0.05, 0.70, SolidFamily::Sulfur}};
+    for (const Typical& t : typical) {
+        Materials m;
+        m.iron = t.iron; m.carbon = t.carbon; m.rust = t.rust; m.sulfur = t.sulfur;
+        CHECK(DominantFamily(m) == t.family);
+        CHECK(DeltaE2000(SolidPalette(m).mid, FamilyPalette(t.family).mid) < 2.0);
+    }
+    // Desierto y roca tipicos se distinguen: dE2000 >= 12.
+    Materials rock, desert;
+    rock.iron = desert.iron = 0.30;
+    rock.rust = 0.15;
+    desert.rust = 0.70;
+    CHECK(DeltaE2000(SolidPalette(rock).mid, SolidPalette(desert).mid) >= 12.0);
+
+    // La tabla de variantes: claves unicas, se encuentran por su nombre y ninguna es None.
+    for (const VariantInfo& v : Variants()) {
+        CHECK(v.id != PlanetVariant::None && v.when != nullptr && v.chance > 0.0f && v.chance <= 1.0f);
+        CHECK(VariantByKey(v.key) == v.id && InfoOf(v.id) == &v);
+    }
+    CHECK(VariantByKey("ninguna") == PlanetVariant::None && !VariantByKey("no-existe"));
+    CHECK(InfoOf(PlanetVariant::None) == nullptr);
+    // El azar propio va de 0 a 1 y no depende de nada mas que la semilla.
+    CHECK(VariantRoll(7, PlanetVariant::BareDarkRock) == VariantRoll(7, PlanetVariant::BareDarkRock));
+    CHECK(VariantRoll(7, PlanetVariant::BareDarkRock) != VariantRoll(8, PlanetVariant::BareDarkRock));
+
+    // Muchos sistemas: ChooseVariant es determinista, no toca los materiales ni el generador, y cada
+    // variante aparece. Se imprime la frecuencia de cada una y de cada familia de suelo.
+    constexpr int kSystems = 3000;
+    std::array<int, static_cast<std::size_t>(PlanetVariant::Count)> counts{};
+    std::array<std::array<int, static_cast<std::size_t>(PlanetClass::Count)>, static_cast<std::size_t>(PlanetVariant::Count)> classes{};
+    std::array<int, static_cast<std::size_t>(SolidFamily::Count)> families{};
+    std::array<int, static_cast<std::size_t>(PlanetClass::Count)> perClass{};
+    // Anillos por clase y estilo, y si cumplen la fisica: hielo solo en el frio, dentro del limite de Roche.
+    std::array<std::array<int, 3>, static_cast<std::size_t>(PlanetClass::Count)> ringCount{};
+    bool ringsPure = true, ringsPhysical = true;
+    int bodies = 0, solids = 0;
+    bool pure = true, untouched = true;
+    for (int s = 0; s < kSystems; ++s) {
+        std::mt19937 rng(static_cast<std::uint32_t>(s + 1));
+        StarSystemData system = GenerateSystem(rng);
+        const std::uint32_t after = rng();
+        PlanBelts(system, static_cast<std::uint32_t>(s + 1) ^ 0x3C6EF372u);   // los asteroides con nombre, como al cargar (Universe)
+        for (std::size_t i = 0; i < system.bodies.size(); ++i) {
+            const BodyData& b = system.bodies[i];
+            const Materials before = b.materials;
+            const PlanetVariant v = ChooseVariant(b, system.HostOf(b), ElementSeed(s, static_cast<int>(i)));
+            pure = pure && v == ChooseVariant(b, system.HostOf(b), ElementSeed(s, static_cast<int>(i)));
+            untouched = untouched && std::memcmp(&before, &b.materials, sizeof(Materials)) == 0;
+            ++counts[static_cast<std::size_t>(v)];
+            ++classes[static_cast<std::size_t>(v)][static_cast<std::size_t>(b.kind)];
+            ++perClass[static_cast<std::size_t>(b.kind)];
+            const RingInfo ring = ChooseRings(b, system.HostOf(b), ElementSeed(s, static_cast<int>(i)), v);
+            const RingInfo again2 = ChooseRings(b, system.HostOf(b), ElementSeed(s, static_cast<int>(i)), v);
+            ringsPure = ringsPure && ring.opacity == again2.opacity && ring.outer == again2.outer;
+            if (ring.Present()) {
+                ++ringCount[static_cast<std::size_t>(b.kind)][static_cast<std::size_t>(ring.style)];
+                const double roche = RocheLimit(b, ring.style == RingStyle::Dusty ? 2.5 : 0.9);
+                ringsPhysical = ringsPhysical && ring.inner > 1.0f && ring.inner < ring.outer && ring.outer <= std::min(roche, 3.4) + 1e-3 && ring.opacity <= 1.0f;
+                ringsPhysical = ringsPhysical && (ring.style != RingStyle::Icy || b.temperature < 150.0);
+            }
+            ++bodies;
+            const bool solid = b.kind == PlanetClass::Rock || b.kind == PlanetClass::Desert || b.kind == PlanetClass::Moon || b.kind == PlanetClass::Ice;
+            if (solid && b.materials.iceCap < 0.8) {  // bajo el hielo no se ve
+                ++families[static_cast<std::size_t>(DominantFamily(b.materials))];
+                ++solids;
+            }
+        }
+        std::mt19937 again(static_cast<std::uint32_t>(s + 1));
+        GenerateSystem(again);
+        untouched = untouched && again() == after;  // el generador sigue la misma secuencia
+    }
+    CHECK(pure);
+    CHECK(untouched);
+    CHECK(ringsPure);
+    CHECK(ringsPhysical);
+    std::printf("  Anillos por clase (hielo / estrechos / polvo):\n");
+    for (std::size_t k = 0; k < perClass.size(); ++k) {
+        const auto& r = ringCount[k];
+        if (perClass[k] == 0 || r[0] + r[1] + r[2] == 0) continue;
+        std::printf("    %-18s %5.1f %% (%d / %d / %d de %d)\n", Name(static_cast<PlanetClass>(k)), 100.0 * (r[0] + r[1] + r[2]) / perClass[k], r[0], r[1], r[2], perClass[k]);
+    }
+    CHECK(ringCount[static_cast<std::size_t>(PlanetClass::GasGiant)][0] > 0 && ringCount[static_cast<std::size_t>(PlanetClass::IceGiant)][1] > 0);
+    std::printf("  Variantes en %d astros de %d sistemas:\n", bodies, kSystems);
+    for (const VariantInfo& v : Variants()) {
+        // Y que parte de su clase (la que mas la lleva) ocupa: ni rara del todo ni casi siempre.
+        const auto& byClass = classes[static_cast<std::size_t>(v.id)];
+        const std::size_t main = static_cast<std::size_t>(std::max_element(byClass.begin(), byClass.end()) - byClass.begin());
+        std::printf("    %-22s %6d (%.2f %%; %.1f %% de %s)\n", v.key, counts[static_cast<std::size_t>(v.id)], 100.0 * counts[static_cast<std::size_t>(v.id)] / bodies,
+                    100.0 * byClass[main] / std::max(perClass[main], 1), Name(static_cast<PlanetClass>(main)));
+        CHECK(counts[static_cast<std::size_t>(v.id)] > 0);
+    }
+    std::printf("  Familias de suelo en %d solidos sin hielo encima:", solids);
+    for (int f = 0; f < static_cast<int>(SolidFamily::Count); ++f)
+        std::printf(" %s %.1f %%", FamilyName(static_cast<SolidFamily>(f)), 100.0 * families[static_cast<std::size_t>(f)] / std::max(solids, 1));
+    std::printf("\n");
+    // Dos variantes que salen en una misma clase se distinguen: dE2000 de los tonos medios >= 8.
+    for (const VariantInfo& x : Variants())
+        for (const VariantInfo& y : Variants()) {
+            if (&x >= &y) continue;
+            bool shared = false;
+            for (std::size_t k = 0; k < static_cast<std::size_t>(PlanetClass::Count); ++k)
+                shared = shared || (classes[static_cast<std::size_t>(x.id)][k] > 0 && classes[static_cast<std::size_t>(y.id)][k] > 0);
+            if (shared) CHECK(DeltaE2000(x.colors.mid, y.colors.mid) >= 8.0);
+        }
+
+    // Una variante impuesta cambia el aspecto y lo marca para el sombreador; sin ella, nada cambia.
+    BodyData bare;
+    bare.kind = PlanetClass::Rock;
+    bare.mass = 3.0e23;
+    bare.radius = 2500.0;
+    bare.materials.iron = 0.3;
+    bare.materials.rust = 0.1;
+    const Appearance plain = DeriveAppearance(bare);
+    const Appearance dark = DeriveAppearance(bare, PlanetVariant::BareDarkRock);
+    CHECK(plain.variant == PlanetVariant::None && dark.variant == PlanetVariant::BareDarkRock);
+    CHECK(dark.b.x + dark.b.y + dark.b.z < plain.b.x + plain.b.y + plain.b.z);
+    CHECK(DeriveAppearance(bare).b.x == plain.b.x);  // mismos materiales, mismo color
+    CHECK(plain.oxide >= 0.0f && plain.oxide < 0.5f);
+    // Los retoques de la fila: el enano helado se cubre de hielo con su paleta; el oceano global tiene
+    // nubes; el subneptuno, casi ninguna.
+    BodyData dwarf = bare;
+    dwarf.kind = PlanetClass::Ice;
+    const Appearance red = DeriveAppearance(dwarf, PlanetVariant::VeryRedDwarf);
+    CHECK(red.iceCap == 1.0f && red.iceStyle == 4.0f && red.a.x == InfoOf(PlanetVariant::VeryRedDwarf)->colors.dark.x);
+    BodyData sea = bare;
+    sea.kind = PlanetClass::Terran;
+    sea.materials.clouds = 0.1;
+    CHECK(DeriveAppearance(sea, PlanetVariant::OceanWorld).cloudCover >= 0.5f);
+    BodyData haze = bare;
+    haze.kind = PlanetClass::IceGiant;
+    haze.materials.clouds = 0.8;
+    CHECK(DeriveAppearance(haze, PlanetVariant::HazySubNeptune).cloudCover <= 0.05f);
+    // El gigante anillado lleva a la tarjeta el flujo laminar y los anillos; los demas gaseosos, ninguno.
+    BodyData giant = bare;
+    giant.kind = PlanetClass::GasGiant;
+    const Appearance ringed = DeriveAppearance(giant, PlanetVariant::RingedGiant);
+    CHECK(ringed.variantParam1 > 0.5f && ringed.variantParam2 > 0.0f);
+    CHECK(DeriveAppearance(giant, PlanetVariant::PaleSaturn).variantParam2 == 0.0f);
+    // Las lunas y enanos con efecto propio se cubren de hielo y llevan su estilo (5 a 9) a la tarjeta.
+    BodyData moon = bare;
+    moon.kind = PlanetClass::Moon;
+    const Appearance twoFaced = DeriveAppearance(moon, PlanetVariant::TwoFacedMoon);
+    CHECK(twoFaced.iceCap == 1.0f && twoFaced.iceStyle == 9.0f);
+    CHECK(DeriveAppearance(dwarf, PlanetVariant::RedSpotDwarf).iceStyle == 5.0f);
+    // Lote 3: el planeta ojo helado se dibuja como terrestre (estilo 10, sin casquetes); el oceano de magma
+    // lleva el 11; el Jupiter de dos caras, el 12 y un calor que crece por encima de 900 K.
+    const Appearance eyeIce = DeriveAppearance(dwarf, PlanetVariant::EyeWorld);
+    CHECK(eyeIce.kind == SurfaceKind::Terrestrial && eyeIce.iceStyle == 10.0f && eyeIce.iceCap == 0.0f);
+    BodyData lava = bare;
+    lava.kind = PlanetClass::Lava;
+    CHECK(DeriveAppearance(lava, PlanetVariant::MagmaOcean).iceStyle == 11.0f);
+    BodyData hot = bare;
+    hot.kind = PlanetClass::HotJupiter;
+    hot.temperature = 800.0;
+    CHECK(DeriveAppearance(hot, PlanetVariant::TwoFacedJupiter).iceStyle == 12.0f && DeriveAppearance(hot, PlanetVariant::TwoFacedJupiter).variantParam3 == 0.0f);
+    // Lote 4: los asteroides con variante llevan la paleta tal cual y el estilo 13, 14 o 15 (la malla los pinta).
+    BodyData namedRock = bare;
+    namedRock.kind = PlanetClass::Asteroid;
+    const Appearance salt = DeriveAppearance(namedRock, PlanetVariant::SaltAsteroid);
+    CHECK(salt.iceStyle == 15.0f && salt.c.x == InfoOf(PlanetVariant::SaltAsteroid)->colors.light.x);
+    CHECK(DeriveAppearance(namedRock, PlanetVariant::MetalAsteroid).iceStyle == 13.0f && DeriveAppearance(namedRock, PlanetVariant::BasaltAsteroid).iceStyle == 14.0f);
+    hot.temperature = 1200.0;
+    CHECK(std::abs(DeriveAppearance(hot, PlanetVariant::TwoFacedJupiter).variantParam3 - 0.5f) < 1e-4f);
+
+    // Ajustes en vivo: los valores por defecto son los de la tabla; se cambian, se guardan, se leen y se
+    // vuelve a la tabla sin que quede nada.
+    {
+        const float* shape = ShapeValues();
+        const auto slot = [&](PlanetVariant v, int k) { return shape[static_cast<int>(v) * kVariantParams + k]; };
+        CHECK(slot(PlanetVariant::GroovedMoon, 0) == ShapeParamsOf(VariantEffect::Grooved)[0].value);
+        CHECK(slot(PlanetVariant::BareDarkRock, 0) == 0.0f);
+        const Palette before = InfoOf(PlanetVariant::WhiteMoon)->colors;
+        std::string error;
+        CHECK(SetVariantValue("luna-blanca", "colores", {"101010", "808080", "F0F0F0"}, &error));
+        CHECK(std::abs(InfoOf(PlanetVariant::WhiteMoon)->colors.mid.x - 128.0f / 255.0f) < 1e-4f);
+        CHECK(SetVariantValue("hielo-acanalado", "oscuro", {"0.3"}, &error) && slot(PlanetVariant::GroovedMoon, 0) == 0.3f);
+        CHECK(SetVariantValue("gigante-anillado", "anillos", {"0.5"}, &error) && InfoOf(PlanetVariant::RingedGiant)->param2 == 0.5f);
+        CHECK(!SetVariantValue("hielo-acanalado", "no-existe", {"1"}, &error) && error.find("oscuro") != std::string::npos);
+        CHECK(!SetVariantValue("no-existe", "azar", {"1"}, &error));
+        CHECK(!SetVariantValue("luna-blanca", "colores", {"1234"}, &error));
+        const std::string file = (std::filesystem::temp_directory_path() / "epsilon_variantes_prueba.txt").string();
+        CHECK(SaveVariantTuning(file, &error));
+        ResetVariantTuning();
+        CHECK(InfoOf(PlanetVariant::WhiteMoon)->colors.mid.x == before.mid.x && slot(PlanetVariant::GroovedMoon, 0) == ShapeParamsOf(VariantEffect::Grooved)[0].value);
+        CHECK(LoadVariantTuning(file, &error));
+        CHECK(slot(PlanetVariant::GroovedMoon, 0) == 0.3f && InfoOf(PlanetVariant::RingedGiant)->param2 == 0.5f);
+        CHECK(std::abs(InfoOf(PlanetVariant::WhiteMoon)->colors.mid.x - 128.0f / 255.0f) < 1e-4f);
+        std::filesystem::remove(file);
+        CHECK(LoadVariantTuning(file, &error));   // sin archivo: la tabla, sin error
+        CHECK(InfoOf(PlanetVariant::WhiteMoon)->colors.mid.x == before.mid.x && InfoOf(PlanetVariant::RingedGiant)->param2 == 1.0f);
+    }
 }
 
 static void TestHud() {
@@ -2609,6 +3057,7 @@ int main() {
         {"Jerarquia de escena", TestSceneHierarchy},
         {"JobSystem", TestJobSystem},
         {"TripleBuffer", TestTripleBuffer},
+        {"Rejilla de las raices", TestRootGrid},
         {"FrameBuilder determinista", TestFrameBuilderDeterminism},
         {"Esferas y detalle", TestSphereLod},
         {"Ecuacion de Kepler", TestKeplerSolver},
@@ -2618,6 +3067,9 @@ int main() {
         {"Generador de sistemas", TestSystemGenerator},
         {"Lineas de orbita y apagado", TestOrbitPaths},
         {"Materiales", TestMaterials},
+        {"Color de planetas", TestPlanetColor},
+        {"Pigmentos y vetas", TestPigments},
+        {"Heliosfera", TestHeliosphere},
         {"Interfaz", TestHud},
         {"Comandos y funciones", TestCommands},
         {"Retirar nodos", TestSceneRemoval},

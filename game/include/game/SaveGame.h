@@ -26,7 +26,10 @@
 #include <vector>
 
 #include "game/Anomalies.h"
+#include "game/Avatar.h"
 #include "game/Balance.h"
+#include "game/Crew.h"
+#include "game/Needs.h"
 #include "game/Ship.h"
 #include "game/Stations.h"
 
@@ -59,6 +62,13 @@ struct ShipSave {
     bool lost = false;    // estaba perdida al guardar: al cargar, reaparece
     double clock = 0;     // el reloj de su burbuja (s): las naves que no estan juntas pueden llevar fechas distintas
     bool away = false;    // fuera del mundo: su jugador no esta conectado (GamePhase::Away)
+    // Quien manda (Crew.h). Todas estas lineas son opcionales: sin ellas, la nave es de quien la lleva, la
+    // manda el y tiene su sub capitan de serie.
+    std::string owner;    // linea "dueno"; vacio: el jugador que la lleva
+    CommandHolder commander = CommandHolder::Owner;  // linea "mando"; solo si no es el dueño
+    std::string delegate;
+    std::optional<Subcaptain> subcaptain;  // linea "subcapitan"; solo si no es el de serie
+    std::optional<double> supplies;  // linea "viveres" (kt); solo si no lleva la reserva entera
 };
 
 struct WorldSave {
@@ -83,6 +93,9 @@ struct PlayerSave {
     std::vector<char> knownSystems;
     std::vector<char> visitedSystems;
     std::vector<std::uint64_t> scanned;  // astros analizados
+    AvatarLook look;            // linea "aspecto"; solo se escribe si no es el de serie
+    CrewSheet sheet;            // linea "ficha"; solo se escribe si tiene algo entrenado
+    Needs needs;                // linea "necesidades"; solo se escribe si no estan las dos llenas
 };
 
 // Una partida para un jugador: el mundo y lo suyo.

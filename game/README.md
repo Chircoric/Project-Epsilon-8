@@ -48,7 +48,8 @@ Las teclas de vuelo también funcionan con el cursor activo; solo el ratón deja
 | Mayús | Correr |
 | Espacio | Saltar |
 | V | Primera o tercera persona |
-| E | Volver a la nave, junto a la esclusa |
+| E | Volver a la nave, junto a la esclusa. Dentro de la nave: usar lo que haya a mano (consola, esclusa, barra del comedor, cama o puesto del puente) |
+| I | En vuelo: levantarse de los mandos y andar por dentro de la nave |
 
 ### Rueda de opciones
 
@@ -69,6 +70,12 @@ Las **estaciones alienígenas** tienen la misma zona, más pequeña: a menos de 
 ### A pie
 
 Atracada, **A pie** en la rueda baja a la cubierta de la estación: un hangar de 60 por 40 m con galería, escalera, columnas y carga. El de la central tiene el núcleo de antimateria. Hay tres tripulantes que van de un sitio a otro. El tiempo corre a tiempo real, no a 60 veces. La gravedad es artificial, de 1 g. Se vuelve con E junto a la esclusa, la puerta azul.
+
+**Por dentro de la nave.** Con I (o **Por dentro** en la rueda, sin atracar) el jugador se levanta y anda por el interior, **también en vuelo**: la nave sigue con su rumbo y su piloto automático, y el tiempo no se frena. El interior sale de la clase ([OnFoot.h](include/game/OnFoot.h), `MakeShipDeck`): un puente a proa con un ventanal y las consolas de **pilotaje** y de **armas y escudos**, un pasillo con un camarote a cada lado por cada tramo de 12 m, la **ingeniería** a popa con el reactor y su consola, y la esclusa a babor. Un dron tiene un tramo; una capital, nueve, y el techo sube con la clase. Con E junto a una consola se ocupa su puesto (la de pilotaje devuelve a los mandos); junto a la esclusa, atracada, se baja a la estación. Quien anda por dentro no retiene la nave, a diferencia de quien está en la estación. En cooperativo cada uno anda por su cuenta y ve a los demás con su aspecto y su nombre.
+
+**Aspecto.** Cada jugador elige el suyo en **TRIPULANTE** (menú principal y pausa): raza, género aparente, complexión, altura de 1,60 a 2,05 m, piel o pelaje, cara, pelo, marcas, ropa, sombrero, casco, espalda, armadura y colores, o uno **al azar**. El cuerpo se ajusta con **barras** que se arrastran, en cuatro apartados: general (musculatura, grasa y profundidad), torso (hombros, espalda, pecho, brazos, cuello, cintura y abdomen), piernas (cadera, glúteos, largo de piernas, muslos y pantorrillas) y columna (curva lumbar, curva dorsal y cuello adelantado). Las complexiones son juegos de barras ya puestos; al mover una, queda «A medida». Todo son 44 bytes ([Avatar.h](include/game/Avatar.h)): van en `ajustes.txt` (línea `aspecto`, junto con `nombre`), en `jugadores/<id>.sav`, en el saludo al servidor y en cada instantánea, y un mensaje `Look` lo cambia con la partida en marcha (al soltar la barra). Cada cliente monta la figura con las mismas piezas (`BuildAvatar`), así que no viaja ningún archivo ni hay licencias que comprobar. Sentado, la figura sigue siendo de cajas y solo cambia de altura y anchura.
+
+**Censura.** El cuerpo base no tiene genitales ni marca anatomía, y en el editor va con la ropa «Ropa interior», que enseña la piel con la prenda encima. Donde la piel se vea sin ropa, la entrepierna y los glúteos, con cualquier género, y el pecho, en todos menos en la categoría **Masculino** del género aparente, se ven **muy borrosos**, en el mundo, en el editor, en las cámaras de la nave y en las capturas, sin opción para quitarlo. Con «Masculino», el pecho sin desenfocar lleva los pezones solo pintados (dos manchas suaves y apagadas que multiplican el color de piel, sin relieve). El desenfoque sigue la silueta y respeta lo que haya delante. Aún no hay ninguna mecánica que quite la ropa; para probarlo, el comando `sinropa` ([pruebas.md](../docs/pruebas.md)).
 
 Las personas usan un motor propio, [Humanoid.h](../engine/include/epsilon/Humanoid.h), en metros y con Y hacia arriba, dentro de un recinto que el juego coloca en el mundo. Así sus centímetros no se pierden aunque estén a muchas unidades astronómicas del origen. El cuerpo mide 1,8 m por 0,6, anda a 1,6 m/s, corre a 4,5, salta medio metro, sube solo escalones de 40 cm y no atraviesa nada. Con gravedad 0 flota, para cuando haga falta salir al vacío. La cubierta es una lista de cajas, [OnFoot.h](include/game/OnFoot.h): las mismas sirven para chocar y para dibujarse, así lo que se ve es lo que se pisa.
 
@@ -98,14 +105,49 @@ Esc vuelve atrás desde cualquier página. La configuración también se abre de
 
 | Calidad | Escena | Bloom | Grano y aberración | Detalle de superficies | Casco dañado | Destrucción de naves |
 |---|---:|---|---|---:|---|---|
+| Mínima | 50 % | No | No | 4 capas, más difusas | No se ve; además, sin sombras ni cámaras en el puente | Simple |
 | Baja | 50 % | No | No | 5 capas | No se ve (las piezas perdidas sí desaparecen) | Simple |
 | Media | 75 % | Sí | No | 7 capas | Quemaduras | Simple |
 | Alta | 100 % | Sí | Sí | 10 capas | Quemaduras y grietas al rojo | Detallada |
 | Ultra | 100 % | Sí | Sí | 12 capas, más nítidas | Además, daño en 3D: cráteres hundidos que perforan, vigas y chapas que asoman, escombros, chispas y gas | Máxima |
+| Cinemática | 200 % | Sí | Sí | 14 capas, las más nítidas | Como Ultra | Máxima |
+
+Son seis niveles. **Mínima** es para gráficas integradas. **Cinemática** es para fotos y vídeo: la escena se pinta al doble de ancho y de alto (cuatro veces los píxeles) y se reduce al componer, así que no hay dientes de sierra, y no busca 60 fps. Por ahora los shaders entienden cuatro grados de luz: Mínima usa el de Baja y Cinemática el de Ultra, hasta que tengan shaders propios. En `ajustes.txt` la calidad va como `graficos 0` a `graficos 5`; la línea de antes, `calidad 0` (Baja) a `calidad 3` (Ultra), se sigue leyendo.
+
+**Reflejos del entorno.** Con la luz en Media o más, las mallas reciben la luz de todo lo que las rodea y no de un solo color ([environment.hlsl](../engine/shaders/environment.hlsl), [mesh.hlsl](../engine/shaders/mesh.hlsl)). En cada fotograma se pinta un cubemap de 128 px por cara alrededor de la cámara:
+- Lo que cae dentro del encuadre sale de la imagen del fotograma anterior: la nebulosa, el cielo, los planetas y las explosiones tal como se vieron. La propia nave (lo que está a menos de 50 km) no cuenta, porque no se refleja en sí misma.
+- Lo que cae fuera sale del promedio de lo visible, más vivo hacia las estrellas, porque el polvo dispersa su luz hacia delante. En ese promedio apenas cuenta el halo de una estrella, y el resultado se oscurece al 70 % (`kUnseen`): así una nave a contraluz conserva la silueta en vez de quedar tan clara como el fondo. Encima van los planetas con atmósfera.
+- Los soles no entran: su brillo ya lo pone la luz directa.
+
+Cada mip es el doble de borrosa, y un material lee la que iguala su rugosidad: el metal pulido refleja la nebulosa nítida y la pintura mate solo su color. El brillo usa la aproximación analítica de Karis, devuelve la energía que pierde un metal rugoso y se apaga en los rincones y por debajo del horizonte de cada cara. No cuesta FPS medibles. Las cámaras de la nave y las calidades Mínima y Baja siguen con el ambiente de un solo color. Para comparar, la variable de entorno `EPS_SIN_ENTORNO=1` lo apaga.
+
+**Suavizado temporal (TAA).** De Media para arriba, y en Ajustes → Gráficos → «Suavizado temporal» (`suavizado 0|1` en `ajustes.txt`), se juntan los fotogramas para quitar los dientes de sierra de los bordes y el parpadeo de lo fino, como las tiras de luces del casco ([taa.hlsl](../engine/shaders/taa.hlsl), `SdlGpuBackend::DrawTaa`):
+- Cada fotograma la proyección se mueve una fracción de píxel, siguiendo 8 puntos de la secuencia de Halton (2, 3). Así cada píxel ve un punto distinto de su área. El cielo, la nebulosa y los agujeros negros no se mueven, porque no tienen bordes que suavizar.
+- Antes de los destellos y el bloom, cada píxel se busca en la imagen acumulada del fotograma anterior y se mezcla con el nuevo, que pesa un 10 %. La media abarca unos 10 fotogramas. Para encontrarlo, la profundidad da el punto en la vista: lo que está a menos de 50 km (la nave) se sigue con la nave, lo lejano con el giro y el paso de la cámara, y el fondo sin profundidad solo con el giro. Las cuentas van en double, porque las posiciones del mundo son enormes.
+- Lo que no estaba en la imagen anterior (algo que se destapa, una explosión nueva) se recorta a los colores de alrededor del píxel nuevo y no deja estela. Cuanto más deprisa se mueve un píxel, menos historia lleva. La historia se lee con un filtro de Catmull-Rom para que la imagen no se ablande.
+
+No cuesta FPS medibles: 133–134 con y sin él en la nebulosa, porque este equipo está limitado por el procesador. La variable de entorno `EPS_SIN_TAA=1` lo apaga para comparar.
+
+**Oclusión ambiental (GTAO).** De Alta para arriba, y en Ajustes → Gráficos → «Oclusión ambiental» (`oclusion 0|1` en `ajustes.txt`), la luz de ambiente entra peor en rincones y juntas: el pie de cada escalón, la unión de las chapas, el hueco entre los módulos del anillo ([ao.hlsl](../engine/shaders/ao.hlsl), `SdlGpuBackend::DrawAmbientOcclusion`):
+- Se calcula después de las mallas opacas, solo con la profundidad. De cada píxel salen su punto y su normal; en 2 direcciones de la pantalla (4 sin suavizado temporal) se busca hasta dónde tapa el horizonte lo que hay alrededor, y de ahí la parte del cielo que ve el píxel. Es el método GTAO de Jiménez y otros (2016), escrito aquí.
+- El radio es un 8 % de la distancia, con un tope de 40 m: unos 25 cm en el pasillo y las juntas grandes en el casco. A más de 50 km no hay detalle que ocluir.
+- Solo oscurece la luz de ambiente. Las mallas dejan en el alfa de la escena qué parte de su luz es ambiente (el entorno y los rebotes), y la luz directa del sol y de las lámparas no cambia. El cielo, los planetas y la nebulosa no se tocan.
+- Las direcciones giran en cada píxel y en cada fotograma, y el suavizado temporal junta el ruido. Sin él se usan el doble de direcciones, y tampoco se ve grano.
+
+En el puente, las gradas quedan un 12 % más oscuras de media. Cuesta unos 0,9 ms: de 93 a 87 fps dentro de la nave y nada medible fuera. `EPS_SIN_AO=1` la apaga, y `EPS_AO_VER=1` pinta la oclusión sola (en rojo la parte de la luz que es ambiente), aunque la exposición del compuesto la satura.
+
+**Materiales del interior.** Con la luz en Alta o Ultra, el interior de la nave lleva texturas de material hechas por código ([SurfaceMaterials.cpp](src/SurfaceMaterials.cpp)): cada una tiene color, relieve y rugosidad-metal, y se repite cada 2 m.
+- Las mamparas y los marcos van pintados con acrílico satinado: un brillo amplio y suave, más fuerte de refilón.
+- Los armarios eléctricos y las carcasas llevan pintura en polvo, más mate y con grano.
+- Las tuberías, los pernos y las rejillas son de acero o de cobre cepillado, con el rayado a lo largo de la pieza.
+- La chapa del suelo está gastada: asoma el acero pulido donde se pisa y en los arañazos.
+- La goma es mate, los asientos tienen tejido y el cristal es liso.
+
+El material sale del nombre que tiene en el glTF. Además, el metal refleja la sala iluminada por las lámparas, no solo el punto de cada una. Las tiras de luz alumbran como tubos (en todas las calidades), sin manchas, y su brillo se estira a lo largo. En Baja y Media todo se ve liso y mate, como antes. En el pasillo cuestan 1 o 2 FPS.
 
 Lo que más alivia a una tarjeta modesta es la escena: en Baja se pinta a la mitad de resolución, la cuarta parte de los píxeles, y luego se amplía. La interfaz va siempre a resolución completa, así que el texto sigue nítido. La configuración se guarda en `%APPDATA%\Epsilon\Nebulosa\ajustes.txt` y vale para todas las partidas. Los perfiles están en [Settings.cpp](src/Settings.cpp).
 
-**Gráficos**, dentro de Configuración (en el menú y en la pausa), deja cambiar cada cosa por separado: resolución de la escena (50, 67, 75 o 100 %), detalle de superficies, luz y nebulosa, daño del casco, destrucción de naves (Simple, Detallada o Máxima; ver «Destrucción de naves»), bloom, grano y aberración, y las sombras de la nave. Elegir una calidad las pone todas de golpe; tocar una después deja la calidad como «Personalizada».
+**Gráficos**, dentro de Configuración (en el menú y en la pausa), deja cambiar cada cosa por separado: resolución de la escena (50, 67, 75 o 100 %, o 150 y 200 % de supermuestreo: se pinta más grande y se reduce), detalle de superficies, luz y nebulosa, daño del casco, destrucción de naves (Simple, Detallada o Máxima; ver «Destrucción de naves»), bloom, grano y aberración, y las sombras de la nave. Elegir una calidad las pone todas de golpe; tocar una después deja la calidad como «Personalizada».
 
 ## Modos de juego
 
@@ -332,6 +374,40 @@ La nave se arma por módulos ([ShipModules.h](include/game/ShipModules.h)). Todo
 - **Daño pieza a pieza:** cada pieza del modelo tiene su propia integridad. Un impacto con trayectoria daña la pieza más cercana de su zona, medida sobre puntos de su superficie real. Lo pequeño (una antena, un escape, un mástil) se rompe antes que la zona entera. A 0 **se arranca sola** y se aleja girando, aunque su zona aguante. Las piezas se reparan con la zona, y una arrancada solo se rehace atracada.
 - **Mejoras visibles:** las mejoras de siempre añaden piezas al casco, posadas con un rayo sobre la superficie real. Cada nivel de escáner añade una antena en la espina, cada nivel de computador una cúpula en el puente, cada nivel de maniobra cuatro propulsores a los lados de la proa y del núcleo, y cada nivel de blindaje un escudo térmico abombado en la punta de la proa.
 - Módulos, motor e integridad de las piezas se guardan con la partida. Las torretas de los módulos salen de los módulos al cargar.
+
+### Ficha y mando
+
+Cada jugador tiene una **ficha** de cuatro estadísticas, de 0 a 100, y cada nave un **sub capitán** NPC con la suya. Quien manda la nave le suma sus mejoras:
+
+| Estadística | Mejora de la nave | Avatar de un jugador | Sub capitán |
+|---|---|---|---|
+| Audacia | daño de las armas | 15 % × valor ÷ 100 | 1 % + 9 % × valor ÷ 100 |
+| Tenacidad | resistencia: el casco perdido por armas y choques se divide por 1 + mejora | igual | igual |
+| Firmeza | recarga del escudo encendido | igual | igual |
+| Adaptabilidad | manejo: giro, empuje y burbuja | igual | igual |
+
+- Manda el avatar del **dueño** de la nave. Puede ceder el mando al sub capitán o a otro jugador de a bordo, que tiene que aceptar, y recuperarlo; nunca en combate. Se hace en la ventana **Capitán**, plegada de serie; al abrirla se pliega la bodega (la nave, en el modo minimalista), y al revés.
+- Si quien lo tiene cedido se va, el mando vuelve al dueño. Si el dueño no está, manda el sub capitán.
+- La ficha empieza a cero. **Todavía no se sube jugando**: los entrenamientos son una fase siguiente de [diseno-mantenimiento-avatar.md](../docs/diseno-mantenimiento-avatar.md).
+- Si manda un avatar, a cada mejora se le suma su **estado** (abajo). El sub capitán no tiene estado.
+
+### Comer y dormir
+
+Cada avatar tiene dos barras de 0 a 100: **Nutrición**, que de llena a vacía tarda 4 horas jugadas, y **Descanso**, 6. Solo corren mientras se juega, y se detienen en combate.
+
+| Estado | Cuándo | A la nave que mandas |
+|---|---|---|
+| Óptimo | las dos por encima de 50 | +5 % |
+| Normal | las dos en 30 o más, alguna en 50 o menos | 0 |
+| Descuidado | alguna por debajo de 30 | −8 % |
+| Crítico | alguna a 0 durante 30 min o más | −15 % |
+
+El modo de juego cambia solo lo negativo: en Pacífico no penaliza, en Fácil la mitad y en Difícil y Realista una vez y media.
+
+- **Comer:** dentro de la nave, E ante la barra del comedor. Son 9 segundos y llena la nutrición.
+- **Dormir:** E junto a la cama de un camarote. Son 15 segundos y llena el descanso. La nave tiene que estar atracada, detenida y sin peligro, o llevar a otro jugador a los mandos.
+- Las barras se ven en la cabecera de la ventana **Capitán** y, a pie, arriba a la izquierda. El registro avisa al bajar a 50, 30, 15 y 0.
+- **Víveres:** cada nave lleva 12 meses para sus 1000 tripulantes (660 t) y los gasta con su reloj, a 55 kg por persona y mes. Se reponen al atracar en una estación propia. Sin ellos no se puede comer.
 
 ### Tiempo
 
@@ -644,7 +720,7 @@ Con C, el ratón pasa a manejar la interfaz: se puede elegir motor, tocar un con
 | `taller`, `modulo`, `modulo 0 1`, `impulsor 3` | Abre el taller. `modulo` lista ranuras y tipos; `modulo <ranura> <tipo>` monta (0 quita); `impulsor <1..4>` cambia el motor de impulso. Atracada, o en cualquier sitio en creativo |
 | `disparo 0 0 1 -150 0 -380 60` | Un proyectil sin escudos que llega desde la dirección `dx dy dz` y pasa por el punto `px py pz` (m, en el modelo), con ese daño. Dice en qué zona da |
 
-`--mode 0` a `--mode 4` salta el menú, y `--no-tutorial` quita los diálogos. `--page 0` a `--page 3` abre una página del menú, y `--quality 0` a `--quality 3` fuerza una calidad gráfica, y `--destruccion 0` a `--destruccion 2`, el nivel de destrucción de naves. `--save a.sav` usa otro archivo de partida y `--load` lo carga sin pasar por el menú; con `--frames` no se guarda nada salvo que se indique `--save`. `--nave a.glb` usa ese modelo para la nave.
+`--mode 0` a `--mode 4` salta el menú, y `--no-tutorial` quita los diálogos. `--page 0` a `--page 3` abre una página del menú, y `--quality 0` a `--quality 5` fuerza una calidad gráfica (0 Mínima … 4 Ultra, 5 Cinemática), y `--destruccion 0` a `--destruccion 2`, el nivel de destrucción de naves. `--save a.sav` usa otro archivo de partida y `--load` lo carga sin pasar por el menú; con `--frames` no se guarda nada salvo que se indique `--save`. `--nave a.glb` usa ese modelo para la nave.
 
 ## Cómo está hecho
 

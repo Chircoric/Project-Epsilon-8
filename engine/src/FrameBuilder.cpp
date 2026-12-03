@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Chircoric
 #include "epsilon/FrameBuilder.h"
+#include "epsilon/PlanetColor.h"
 
 #include <algorithm>
 #include <cstring>
@@ -92,6 +93,7 @@ void FrameBuilder::Build(const FrameInput& input, JobSystem& jobs, FramePacket& 
     out.nearZ = camera.NearZ();
     out.viewRotation = camera.ViewRotation();
     out.projection = camera.Projection();
+    out.cameraPosition = camera.Position();
     out.clearColor = input.clearColor;
     out.screenTint = input.screenTint;
     out.fogDistance = input.fogDistance;
@@ -175,6 +177,17 @@ void FrameBuilder::Build(const FrameInput& input, JobSystem& jobs, FramePacket& 
                         m.ambient = 0.07f;
                         m.id = 0x10000000u + static_cast<std::uint32_t>(i);
                         m.mesh = r.mesh;
+                        // Un asteroide con variante (estilo 13 a 15 en su aspecto) lleva su superficie a la malla:
+                        // los colores de la fila y sus parametros de forma (ajustes en vivo, PlanetColor.h).
+                        const SurfaceLook& look = (*input.surfaces)[static_cast<std::size_t>(r.surface)];
+                        const int style = static_cast<int>(look.composition.a + 0.5f) - 12;
+                        if (style >= 1 && style <= 3) {
+                            const float* p = astro::ShapeValues() + std::clamp(static_cast<int>(look.variant.r + 0.5f), 0, astro::kVariantSlots - 1) * astro::kVariantParams;
+                            m.color = {std::min(look.b.r * 1.3f, 1.0f), std::min(look.b.g * 1.3f, 1.0f), std::min(look.b.b * 1.3f, 1.0f), 1.0f};
+                            m.surfaceA = {static_cast<float>(style), look.a.r, look.a.g, look.a.b};
+                            m.surfaceB = {look.c.r, look.c.g, look.c.b, p[0]};
+                            m.surfaceC = {p[1], p[2], r.seed, 0.0f};
+                        }
                         meshChunks_[chunk].push_back(m);
                         continue;
                     }
@@ -189,6 +202,11 @@ void FrameBuilder::Build(const FrameInput& input, JobSystem& jobs, FramePacket& 
                     if (r.lightNode >= 0) {
                         const Vec3f toLight(scene.WorldPosition(r.lightNode) - worldPosition);
                         s.lightDirection = Normalize(viewRotation.TransformDirection(toLight));
+                        // Luz recibida respecto a la que llega a la Tierra (1 UA de una estrella de 1 L_sol).
+                        constexpr double kAuKm = 1.495978707e8;
+                        double flux = r.lightPower / std::pow(std::max(static_cast<double>(Length(toLight)), 1.0) / kAuKm, 2.0);
+                        if (r.lightNode2 >= 0) flux += r.lightPower2 / std::pow(std::max(static_cast<double>(Length(Vec3f(scene.WorldPosition(r.lightNode2) - worldPosition))), 1.0) / kAuKm, 2.0);
+                        s.sunFlux = static_cast<float>(std::min(flux, 1.0e6));
                     }
                     if (r.lightNode2 >= 0) {
                         // Se compara el flujo de cada estrella en este punto. La mas debil se
@@ -304,15 +322,18 @@ void FrameBuilder::Build(const FrameInput& input, JobSystem& jobs, FramePacket& 
     std::sort(out.meshes.begin(), out.meshes.end(), [](const MeshInstance& a, const MeshInstance& b) {
         if (a.foreground != b.foreground) return b.foreground;
         if (a.doubleSided != b.doubleSided) return b.doubleSided;
+        if (a.glow != b.glow) return b.glow;
+        if (a.soft != b.soft) return b.soft;
         if (a.mesh != b.mesh) return a.mesh < b.mesh;
         if (a.texture != b.texture) return a.texture < b.texture;
+        if (a.bake != b.bake) return a.bake < b.bake;
         return a.id < b.id;
     });
     for (std::uint32_t i = 0; i < out.meshes.size(); ++i) {
         const MeshInstance& m = out.meshes[i];
         const MeshBatch* last = out.meshBatches.empty() ? nullptr : &out.meshBatches.back();
-        if (last && last->mesh == m.mesh && last->texture == m.texture && last->foreground == m.foreground && last->doubleSided == m.doubleSided) ++out.meshBatches.back().count;
-        else out.meshBatches.push_back({i, 1, m.mesh, m.texture, m.foreground, m.doubleSided});
+        if (last && last->mesh == m.mesh && last->texture == m.texture && last->bake == m.bake && last->foreground == m.foreground && last->doubleSided == m.doubleSided && last->glow == m.glow && last->soft == m.soft) ++out.meshBatches.back().count;
+        else out.meshBatches.push_back({i, 1, m.mesh, m.texture, m.bake, m.foreground, m.doubleSided, m.glow, m.soft});
     }
 
     const auto farFirst = [](const auto& a, const auto& b) { return a.distance > b.distance; };

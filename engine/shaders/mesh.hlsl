@@ -9,17 +9,18 @@ cbuffer FrameCB : register(b0, space1) {
     float4x4 uProjection;
     float2 uViewport;
     uint uFirstInstance;
-    float uFramePad;
+    float uCensorRadius;  // radio del desenfoque de la malla, en sus unidades (solo la mascara)
 };
 
 ByteAddressBuffer gInstances : register(t0, space0);
 
-static const uint kStride = 144;
+static const uint kStride = 192;
 
 struct VsIn {
     float3 position : TEXCOORD0;
     float3 normal : TEXCOORD1;
     float2 uv : TEXCOORD2;
+    float2 uv2 : TEXCOORD3;  // la del mapa horneado
     uint instance : SV_InstanceID;
 };
 
@@ -46,6 +47,12 @@ struct VsOut {
     nointerpolation float4 craterInfo2 : TEXCOORD17;
     nointerpolation float4 crater3 : TEXCOORD18;
     nointerpolation float4 craterInfo3 : TEXCOORD19;
+    float2 uv2 : TEXCOORD20;                      // la del mapa horneado
+    // Superficie propia de un asteroide con variante (MeshInstance::surfaceA/B/C); surfA.x = 0 si no la tiene.
+    nointerpolation float4 surfA : TEXCOORD21;
+    nointerpolation float4 surfB : TEXCOORD22;
+    nointerpolation float4 surfC : TEXCOORD23;
+    nointerpolation float censorScale : TEXCOORD24;  // radio del desenfoque x distancia, en alturas de imagen
 };
 
 // Hundimiento de un crater en un punto: un cuenco hondo y un labio levantado alrededor, como el de
@@ -82,6 +89,16 @@ VsOut VSMesh(VsIn i) {
 
     float3 local = i.position;
     local.xy *= extra.yz;
+    // Parpadeo (MeshInstance::blinkSeed): v2 trae cuanto baja y avanza el vertice con los parpados cerrados,
+    // en dos medios flotantes, y la instancia cuanto cierra (1 + de 0 a 1; 0 si la malla no lo lleva).
+    const float blink = asfloat(gInstances.Load(base + 140));
+    float2 uv2 = i.uv2;
+    if (blink >= 1.0) {
+        const uint packed = asuint(i.uv2.y);
+        local.y += f16tof32(packed & 0xFFFF) * (blink - 1.0);
+        local.z += f16tof32(packed >> 16) * (blink - 1.0);
+        uv2.y = 0.0;  // no es una coordenada: el mapa horneado no la ve
+    }
 
     // Crateres: un bloque de cuatro detras de las instancias (SdlGpuBackend::BuildGpuData).
     const float block = asfloat(gInstances.Load(base + 92));
@@ -127,6 +144,7 @@ VsOut VSMesh(VsIn i) {
     o.normal = RotateByQuat(rotation, normal);
     o.viewPosition = viewPosition;
     o.uv = i.uv;
+    o.uv2 = uv2;
     o.light = light.xyz;
     o.color = color;
     o.shading = float2(light.w, extra.x);
@@ -136,6 +154,10 @@ VsOut VSMesh(VsIn i) {
     o.ambientColor = asfloat(gInstances.Load3(base + 128));
     o.metres = rest * place.w * 1000.0;
     o.damage = DamageOf(extra.w, asfloat(gInstances.Load(base + 108)));
+    o.surfA = asfloat(gInstances.Load4(base + 144));
+    o.surfB = asfloat(gInstances.Load4(base + 160));
+    o.surfC = asfloat(gInstances.Load4(base + 176));
+    o.censorScale = uCensorRadius * place.w * abs(uProjection._m11) * 0.5;
     return o;
 }
 
@@ -236,15 +258,22 @@ Texture2D<float4> gOrmMap : register(t2, space2);     // R oclusion, G rugosidad
 SamplerState gOrmSampler : register(s2, space2);
 Texture2D<float> gShadowMap : register(t3, space2);   // profundidad vista desde la estrella
 SamplerState gShadowSampler : register(s3, space2);
+Texture2D<float4> gBakeMap : register(t4, space2);    // horneado: RG relieve, B oclusion, A arista viva
+SamplerState gBakeSampler : register(s4, space2);
+TextureCube<float4> gEnvironment : register(t5, space2);  // el entorno en los ejes de la vista (environment.hlsl)
+SamplerState gEnvSampler : register(s5, space2);
 
 static const uint kMaxPointLights = 64;  // RenderTypes.h
 
 cbuffer MeshCB : register(b0, space3) {
     float4x4 uShadow;    // de vista al mapa de sombras: xy de -1 a 1, z mas alto cuanto mas cerca de la luz
     float4 uShadowInfo;  // x = hay sombras, y = un texel (uv), z = margen de profundidad, w = desplazamiento por la normal (km)
-    float4 uLampInfo;    // x = cuantas lamparas hay
+    // x = cuantas lamparas hay, y = detalle de la luz (PostSettings::detail), w = ultima mip del entorno
+    // z = banderas: +1 hay entorno, +2 el alfa guarda la parte de luz de ambiente (para ao.hlsl)
+    float4 uLampInfo;
     float4 uLampPosition[kMaxPointLights];  // xyz en vista (km), w = alcance (km)
     float4 uLampColor[kMaxPointLights];     // rgb = color por intensidad
+    float4 uLampAxis[kMaxPointLights];      // xyz = media longitud de una luz de tubo (km); cero, puntual
 };
 
 // Sombra de la nave sobre si misma: el mapa guarda lo que ve la estrella. Doce muestras en disco,
@@ -285,6 +314,13 @@ float OrenNayar(float3 n, float3 l, float3 v, float sigma) {
 
 void PSShadow() {}
 
+// Mascara de la censura (SdlGpuBackend::DrawCensor): se dibuja otra vez la piel a la vista, comparando
+// con la profundidad de la escena, asi que lo tapado no entra. R = cuanto se desenfoca (el peso del
+// vertice, en u2), G = radio del desenfoque en alturas de imagen, B = aqui hay piel.
+float4 PSCensorMask(VsOut i) : SV_Target0 {
+    return float4(saturate(i.uv2.x), i.censorScale / max(i.viewPosition.z, 1e-9), 1.0, 0.0);
+}
+
 // Tuerce la normal con el mapa de relieve. La malla no trae tangentes: salen de como cambian la
 // posicion y las UV de un pixel al vecino, asi que vale para cualquier modelo.
 float3 BumpNormal(float3 n, float3 dp1, float3 dp2, float2 duv1, float2 duv2, float3 bump) {
@@ -300,43 +336,135 @@ float3 BumpNormal(float3 n, float3 dp1, float3 dp2, float2 duv1, float2 duv2, fl
 
 // Luz de una estrella sobre un material: difusa de Lambert y brillo de microfacetas (GGX), con el
 // reflejo del color del metal. Sin dividir por pi: la luz ya llega en esa escala.
-float3 Shine(float3 n, float3 l, float3 toEye, float3 albedo, float rough, float metal, float3 lightColor) {
-    const float nl = saturate(dot(n, l));
-    if (nl <= 0.0) return 0.0;
-    const float3 h = normalize(l + toEye);
+// l es de donde llega la luz difusa y ls de donde sale el brillo: en una luz puntual son lo mismo;
+// en una de tubo, el punto del tramo mas cercano y el que se ve reflejado.
+float3 ShineFrom(float3 n, float3 l, float3 ls, float3 toEye, float3 albedo, float rough, float metal, float3 lightColor) {
+    const float nl = saturate(dot(n, l)), nls = saturate(dot(n, ls));
+    if (nl <= 0.0 && nls <= 0.0) return 0.0;
+    const float3 h = normalize(ls + toEye);
     const float nh = saturate(dot(n, h)), nv = max(dot(n, toEye), 0.02), vh = saturate(dot(toEye, h));
     const float a = rough * rough, a2 = a * a;
     const float d = nh * nh * (a2 - 1.0) + 1.0;
     const float distribution = a2 / (d * d);
     const float k = (rough + 1.0) * (rough + 1.0) * 0.125;
-    const float visible = 1.0 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k));
+    const float visible = 1.0 / ((nls * (1.0 - k) + k) * (nv * (1.0 - k) + k));
     const float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo, metal);
     const float3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
     const float3 specular = min(fresnel * (distribution * visible * 0.25), 4.0);
     // Lo rugoso (rugosidad > 0,4) se reparte como un mate de verdad.
     const float matte = OrenNayar(n, l, toEye, saturate((rough - 0.35) / 0.5) * 0.65);
-    return (albedo * (1.0 - metal) * (1.0 - fresnel) * matte + specular) * nl * lightColor;
+    return (albedo * (1.0 - metal) * (1.0 - fresnel) * matte * nl + specular * nls) * lightColor;
 }
 
-float4 PSMesh(VsOut i, bool front : SV_IsFrontFace) : SV_Target0 {
+float3 Shine(float3 n, float3 l, float3 toEye, float3 albedo, float rough, float metal, float3 lightColor) {
+    return ShineFrom(n, l, l, toEye, albedo, rough, metal, lightColor);
+}
+
+// La luz que llega de todo el entorno (IBL), leida del cubemap. El brillo es el reflejo del cielo, mas
+// borroso cuanto mas rugoso: cada mip dobla el angulo de un texel (90 grados / 128 en la 0) y se elige
+// la que iguala el lobulo de GGX (alfa = rugosidad al cuadrado, en radianes). La integral del brillo
+// sale de la aproximacion analitica de Karis (2014), sin tabla; y la energia que un metal rugoso pierde
+// entre microfacetas se devuelve (Fdez-Aguera, 2019). La difusa lee una mip casi del todo borrosa.
+// geometric: la normal sin relieve. Un reflejo que apunta por debajo de ella se apaga (horizonte).
+float3 EnvironmentLight(float3 n, float3 geometric, float3 toEye, float3 albedo, float rough, float metal, float occlusion) {
+    const float nv = saturate(dot(n, toEye));
+    const float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo, metal);
+    const float4 c0 = float4(-1.0, -0.0275, -0.572, 0.022), c1 = float4(1.0, 0.0425, 1.04, -0.04);
+    const float4 r = rough * c0 + c1;
+    const float a004 = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
+    const float2 ab = float2(-1.04, 1.04) * a004 + r.zw;
+    const float3 brdf = f0 * ab.x + ab.y;
+    const float3 energy = 1.0 + f0 * (1.0 / max(ab.x + ab.y, 1e-3) - 1.0);
+    const float maxMip = uLampInfo.w;
+    const float3 reflected = reflect(-toEye, n);
+    const float mip = clamp(log2(max(rough * rough * 81.0, 1.0)), 0.0, maxMip);
+    float3 shine = gEnvironment.SampleLevel(gEnvSampler, reflected, mip).rgb;
+    const float horizon = saturate(1.0 + 1.2 * dot(reflected, geometric));
+    shine *= horizon * horizon;
+    // En un rincon tampoco llega el reflejo, menos aun en lo rugoso (Lagarde, 2014).
+    const float specularOcclusion = saturate(pow(nv + occlusion, exp2(-16.0 * rough - 1.0)) - 1.0 + occlusion);
+    const float3 irradiance = gEnvironment.SampleLevel(gEnvSampler, n, maxMip - 0.6).rgb;
+    const float3 diffuse = irradiance * albedo * (1.0 - metal) * (1.0 - brdf) * occlusion;
+    return diffuse + shine * brdf * energy * specularOcclusion;
+}
+
+// Asteroides con nombre (lote 4 de docs/plan-variantes-planetas.md). La direccion desde el centro de la malla
+// situa el dibujo. sa: estilo (1 metal, 2 basalto, 3 sales) y color oscuro; sb: color claro y parametro 0;
+// sc: parametros 1 y 2 y la semilla. Los parametros son los de ShapeParamsOf en PlanetColor.cpp.
+void AsteroidSurface(float3 metres, float4 sa, float4 sb, float4 sc, inout float3 albedo, inout float rough, inout float metal) {
+    const int style = int(sa.x + 0.5);
+    const float3 dark = sa.yzw, light = sb.xyz;
+    const float3 d = normalize(metres + 1e-4);
+    const float seed = sc.z * 0.37;
+    if (style == 1) {
+        // Psique: hierro y niquel. Vetas oscuras y claras, y el brillo de un metal.
+        const float veins = Fbm(d * 6.0 + seed);
+        albedo = lerp(albedo, lerp(dark, light, saturate(0.5 + (veins - 0.5) * 4.0 * sc.y)), 0.7);
+        metal = saturate(sb.w);
+        rough = clamp(sc.x, 0.05, 1.0);
+    } else if (style == 2) {
+        // Vesta: basalto con mucho contraste de brillo entre zonas, y parches pardo anaranjados.
+        const float zones = Fbm(d * sc.y + seed);
+        albedo = lerp(dark, light, saturate(0.5 + (zones - 0.5) * 2.5 * sc.x)) * (albedo / max(dot(albedo, float3(0.30, 0.59, 0.11)), 0.05)) * 0.55;
+        const float patches = smoothstep(1.0 - sb.w - 0.05, 1.0 - sb.w + 0.05, Fbm(d * sc.y * 0.7 + seed + 17.0));
+        albedo = lerp(albedo, float3(0.63, 0.44, 0.29) * (0.80 + 0.40 * zones), patches * 0.85);
+        rough = max(rough, 0.80);
+    } else {
+        // Ceres: oscuro y moteado, con un punado de manchas muy blancas (sales) en el fondo de un crater.
+        albedo = lerp(dark, albedo, Fbm(d * 5.0 + seed));
+        const float3 centre = normalize(float3(frac(sin(seed * 12.9898) * 43758.5), frac(sin(seed * 78.233) * 24634.6), frac(sin(seed * 37.719) * 15731.7)) * 2.0 - 1.0 + 1e-3);
+        const float angle = acos(clamp(dot(d, centre), -1.0, 1.0));
+        const float inCrater = 1.0 - smoothstep(sc.x * 0.85, sc.x, angle);
+        const float spots = smoothstep(1.0 - sb.w, 1.0 - sb.w + 0.06, ValueNoise(d * 40.0 + seed)) * inCrater;
+        const float core = 1.0 - smoothstep(0.0, sc.x * 0.22, angle);
+        const float salt = saturate(spots + core);
+        albedo = lerp(albedo, light * sc.y, salt);
+        rough = lerp(max(rough, 0.85), 0.45, salt);
+    }
+}
+
+// cut: el alfa por debajo del cual el pixel no se pinta. soft: devuelve el alfa de la textura para fundirse.
+float4 ShadeMesh(VsOut i, bool front, float cut, bool soft) {
     const float4 texel = gTexture.Sample(gSampler, i.uv);
     const float3 bump = gNormalMap.Sample(gNormalSampler, i.uv).xyz * 2.0 - 1.0;
-    const float3 orm = gOrmMap.Sample(gOrmSampler, i.uv).rgb;
+    const float4 ormTexel = gOrmMap.Sample(gOrmSampler, i.uv);
+    const float3 orm = ormTexel.rgb;
+    // El alfa del mapa ORM marca dos materiales del tripulante. Por debajo de 0,25, piel: sin desgaste de
+    // chapa, sin pasar de un albedo creible y con la luz que se cuela bajo ella en el borde de la sombra.
+    // De 0,25 a 0,75, ojo mojado: sin desgaste y con su reflejo propio (abajo).
+    const bool skin = ormTexel.a < 0.25, wet = ormTexel.a >= 0.25 && ormTexel.a < 0.75;
     const float3 dp1 = ddx(i.viewPosition), dp2 = ddy(i.viewPosition);
     const float2 duv1 = ddx(i.uv), duv2 = ddy(i.uv);
-    if (texel.a < 0.5) discard;  // recorte: permite modelos 2D con silueta
+    // Lo horneado, sobre la segunda UV: el relieve fino de los cantos, la oclusion de los rincones y
+    // las aristas vivas. Sin mapa: plano, nada tapa, ninguna arista.
+    const float4 baked = gBakeMap.Sample(gBakeSampler, i.uv2);
+    const float2 dbake1 = ddx(i.uv2), dbake2 = ddy(i.uv2);
+    if (texel.a < cut) discard;  // recorte: permite modelos 2D con silueta
 
-    float3 n = BumpNormal(normalize(i.normal), dp1, dp2, duv1, duv2, bump);
+    const float2 bakedXY = baked.xy * 2.0 - 1.0;
+    const float3 bakedBump = float3(bakedXY, sqrt(saturate(1.0 - dot(bakedXY, bakedXY))));
+    float3 n = BumpNormal(BumpNormal(normalize(i.normal), dp1, dp2, dbake1, dbake2, bakedBump), dp1, dp2, duv1, duv2, bump);
     const float3 toEye = normalize(-i.viewPosition);
     float3 albedo = texel.rgb * i.color.rgb;
     // Ninguna chapa envejece igual que la de al lado: manchas anchas, en metros de la pieza, que
     // rompen la repeticion de la textura vista desde lejos.
     const float wear = Fbm(i.metres * 0.011 + 3.7);
     const float streaks = ValueNoise(i.metres * float3(0.21, 0.21, 0.018) + 9.1);
-    albedo *= 0.84 + 0.24 * wear + 0.08 * (streaks - 0.5);
-    float rough = clamp(orm.g + (wear - 0.5) * 0.22, 0.10, 1.0);
-    const float metal = orm.b;
-    float occlusion = orm.r;
+    if (skin) albedo = min(albedo, 0.88);
+    else if (!wet) albedo *= 0.84 + 0.24 * wear + 0.08 * (streaks - 0.5);
+    float rough = clamp(orm.g + (skin || wet ? 0.0 : (wear - 0.5) * 0.22), wet ? 0.05 : 0.10, 1.0);
+    float metal = orm.b;
+    float occlusion = orm.r * baked.z;
+    // Pintura gastada: en las aristas que sobresalen asoma el acero a desconchones, no en una raya
+    // seguida; y en los rincones se junta la mugre.
+    const float chips = smoothstep(0.45, 0.7, baked.w * (0.55 + 0.9 * ValueNoise(i.metres * 23.0 + 5.1))) * (1.0 - metal);
+    albedo = lerp(albedo, float3(0.52, 0.53, 0.55), chips);
+    rough = lerp(rough, 0.32, chips);
+    metal = lerp(metal, 1.0, chips);
+    albedo *= lerp(0.78, 1.0, baked.z);
+    if (i.surfA.x > 0.5) AsteroidSurface(i.metres, i.surfA, i.surfB, i.surfC, albedo, rough, metal);
+    // Las lamparas del interior no hacen sombra: la oclusion pone el contacto que les falta.
+    const float contact = 0.4 + 0.6 * baked.z;
     const float3 pure = texel.rgb * i.color.rgb;  // lo que brilla por si mismo no se ensucia
     float3 damageGlow = 0.0;
     if (i.damage.z >= 1.0 && i.damage.x > 0.0) damageGlow = HullDamage(i.metres, i.damage, albedo);
@@ -364,38 +492,102 @@ float4 PSMesh(VsOut i, bool front : SV_IsFrontFace) : SV_Target0 {
     // El cielo de la nebulosa no es igual por todos lados: la niebla brilla mas hacia la estrella
     // (dispersa su luz hacia delante), asi que la cara que la mira recibe mas luz de ambiente.
     const float3 sky = i.ambientColor * i.shading.x * occlusion * (0.72 + 0.38 * towardSun);
-    float3 lit = sky * (albedo * (1.0 - metal) + mirror * (1.0 - 0.5 * rough));
+    // Con el cubemap del entorno, el ambiente es el cielo de verdad: la niebla mas viva hacia la estrella,
+    // los planetas, el panorama. Sin el (luz baja, camaras de la nave), un solo color como antes.
+    const bool environment = fmod(uLampInfo.z, 2.0) > 0.5;
+    float3 lit = environment ? EnvironmentLight(n, front ? normalize(i.normal) : -normalize(i.normal), toEye, albedo, rough, metal, occlusion)
+                                   : sky * (albedo * (1.0 - metal) + mirror * (1.0 - 0.5 * rough));
+    // La luz que no llega directa (el entorno, los rebotes): la que la oclusion de pantalla puede apagar.
+    float3 indirect = lit;
     // La oclusion tambien apaga algo la luz directa en las juntas.
     const float crevice = 0.55 + 0.45 * occlusion;
     lit += Shine(n, i.light, toEye, albedo, rough, metal, i.lightColor) * crevice * shadow;
+    if (skin) {
+        // Dispersion bajo la piel, barata: la luz da la vuelta un poco mas alla del borde de la sombra
+        // y sale rojiza (la sangre se queda el verde y el azul). Ablanda el corte duro de la chapa.
+        const float wrapped = saturate((towardSun + 0.5) / 1.5) - saturate(towardSun);
+        lit += albedo * i.lightColor * wrapped * float3(0.85, 0.36, 0.24) * crevice * lerp(0.6, 1.0, shadow);
+    }
+    if (wet) {
+        // Un ojo siempre refleja algo: aunque la ceja le haga sombra, la pelicula de lagrimas devuelve la
+        // luz de lo que tiene delante. Un brillo pequeno arriba y a un lado de la pupila (como la luz de
+        // relleno de un retrato) y el blanco nunca del todo en sombra.
+        const float3 fill = normalize(toEye + float3(-0.12, -0.10, 0.0));  // en vista, -Y es arriba
+        // Bajo el parpado (la oclusion horneada) no llega ni el reflejo ni el relleno: el ojo se hunde en su
+        // cuenca en vez de flotar delante de la cara.
+        const float lid = occlusion * occlusion;
+        lit += ShineFrom(n, fill, fill, toEye, 0.0, rough, 0.0, i.lightColor * 0.55 + i.ambientColor * 2.0) * lid;
+        lit += albedo * i.lightColor * 0.10 * (1.0 - shadow) * lid;
+    }
 
     // Rebote: las chapas blancas iluminadas devuelven parte de la luz (su albedo ronda 0,8) a lo
     // que tienen alrededor. Llega sobre todo a las caras de espaldas al sol y a lo que queda a la
     // sombra de otra pieza; por eso la sombra no es negra, sino del color de la luz, mas tenue.
     const float bounceIn = 0.13 * saturate(0.55 - 0.45 * towardSun) + 0.12 * (1.0 - shadow) * saturate(towardSun + 0.2);
-    lit += albedo * (1.0 - metal) * i.lightColor * bounceIn * occlusion;
+    const float3 bounce = albedo * (1.0 - metal) * i.lightColor * bounceIn * occlusion;
+    lit += bounce;
+    indirect += bounce;
 
     // Segunda luz: otra estrella o el reflejo de un planeta. Un planeta cercano es una lampara
     // enorme: ademas de su brillo directo, baña de luz suave todo el lado que lo mira.
     if (dot(i.light2Color, i.light2Color) > 0.0) {
         lit += Shine(n, i.light2, toEye, albedo, rough, metal, i.light2Color) * crevice;
-        lit += albedo * (1.0 - metal) * i.light2Color * saturate(0.5 + 0.5 * dot(n, i.light2)) * 0.18 * occlusion;
+        const float3 bath = albedo * (1.0 - metal) * i.light2Color * saturate(0.5 + 0.5 * dot(n, i.light2)) * 0.18 * occlusion;
+        lit += bath;
+        indirect += bath;
     }
 
     // Lamparas de la nave (balizas, luces de navegacion, focos): iluminan lo que tienen cerca y se
     // notan sobre todo en lo que esta a la sombra. Se apagan suaves hasta su alcance.
+    // Con luz Alta o Ultra, ademas, la sala que alumbran se refleja: un metal no solo devuelve el
+    // punto de cada lampara, sino las paredes y el techo iluminados a su alrededor. Es un reflejo muy
+    // borroso, mas fuerte hacia donde esta la lampara segun se mire, y en la pintura solo asoma de
+    // refilon (el brillo satinado del acrilico).
+    const bool room = uLampInfo.y >= 2.0;
+    const float3 reflected = reflect(-toEye, n);
     const uint lamps = (uint)uLampInfo.x;
     for (uint k = 0; k < lamps && k < kMaxPointLights; ++k) {
-        const float3 toLamp = uLampPosition[k].xyz - i.viewPosition;
+        // Luz de tubo: la difusa llega del punto del tramo mas cercano, asi que una tira larga alumbra
+        // igual a todo lo largo en vez de dejar una mancha en su centro; el brillo sale del punto del
+        // tramo que mas cerca pasa del rayo reflejado, y se estira como el reflejo de un tubo.
+        const float3 axis = uLampAxis[k].xyz;
+        const float axis2 = dot(axis, axis);
+        const float3 toCentre = uLampPosition[k].xyz - i.viewPosition;
+        const float3 toLamp = axis2 > 0.0 ? toCentre + axis * clamp(-dot(toCentre, axis) / axis2, -1.0, 1.0) : toCentre;
         const float d = length(toLamp);
         const float reach = uLampPosition[k].w;
         if (d >= reach || d <= 1e-6) continue;
+        float3 toShine = toLamp;
+        if (axis2 > 0.0) {
+            const float3 l0 = toCentre - axis, along = axis * 2.0;
+            const float ra = dot(reflected, along);
+            const float t = saturate((dot(reflected, l0) * ra - dot(l0, along)) / max(dot(along, along) - ra * ra, 1e-12));
+            toShine = l0 + along * t;
+        }
         const float edge = 1.0 - d / reach;
         const float closeness = d / (reach * 0.18);
         const float fall = edge * edge / (1.0 + closeness * closeness);
         const float3 l = toLamp / d;
-        lit += Shine(n, l, toEye, albedo, rough, metal, uLampColor[k].rgb * fall) * crevice;
-        lit += albedo * (1.0 - metal) * uLampColor[k].rgb * fall * 0.06 * occlusion;  // lo que rebota alrededor
+        lit += ShineFrom(n, l, normalize(toShine), toEye, albedo, rough, metal, uLampColor[k].rgb * fall) * crevice * contact;
+        float3 around = albedo * (1.0 - metal) * uLampColor[k].rgb * fall * 0.06 * occlusion;  // lo que rebota alrededor
+        if (room) {
+            const float toward = saturate(dot(reflected, l) * 0.5 + 0.5);
+            around += mirror * uLampColor[k].rgb * fall * (0.05 + 0.25 * toward * toward) * (1.0 - 0.5 * rough) * occlusion;
+        }
+        lit += around;
+        indirect += around;
     }
-    return float4(lit + pure * i.shading.y + damageGlow, 1.0);
+    const float3 total = lit + pure * i.shading.y + damageGlow;
+    float alpha = soft ? texel.a : 1.0;
+    if (uLampInfo.z > 1.5 && !soft) {
+        // Para ao.hlsl: que parte de la luz de este pixel es de ambiente (el brillo propio no se ocluye).
+        const float3 luma = float3(0.2126, 0.7152, 0.0722);
+        alpha = saturate(dot(indirect, luma) / max(dot(total, luma), 1e-9));
+    }
+    return float4(total, alpha);
 }
+
+float4 PSMesh(VsOut i, bool front : SV_IsFrontFace) : SV_Target0 { return ShadeMesh(i, front, 0.5, false); }
+
+// Borde suave (cejas, pestanas): lo casi transparente no se pinta y lo demas se funde por su alfa.
+float4 PSMeshSoft(VsOut i, bool front : SV_IsFrontFace) : SV_Target0 { return ShadeMesh(i, front, 0.02, true); }

@@ -16,7 +16,7 @@ constexpr double kHour = 3600.0;
 
 double EmergencySpeed(const DriveRules& rules) { return rules.impulseSpeed * rules.emergencyFraction; }
 
-double Handling(const ShipState& s, const ShipRules& r) { return (1.0 + r.handlingBonus * s.handlingTier) / std::max(s.massFactor, 1.0) * SteeringOutput(s.zones); }
+double Handling(const ShipState& s, const ShipRules& r) { return (1.0 + r.handlingBonus * s.handlingTier) / std::max(s.massFactor, 1.0) * SteeringOutput(s.zones) * s.crewHandling; }
 
 // Giro que lleva de "from" a "to", en el mundo, por el camino corto.
 void TurnBetween(const eps::Quatd& from, const eps::Quatd& to, eps::Vec3d& axis, double& angle) {

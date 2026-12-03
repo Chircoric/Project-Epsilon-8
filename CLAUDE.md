@@ -52,6 +52,7 @@ Detalle en `docs/pruebas.md`. Trampas conocidas:
 - `hibrida` e `hiper` empiezan bloqueados: en una prueba, pon antes `--cmd "creativo si"`.
 - Para medir FPS, siempre `--no-vsync`. En este equipo (Xeon de 14 núcleos, RX 6600) el límite es el procesador, no la tarjeta.
 - Con `--frames` el juego no lee ni escribe la partida ni `ajustes.txt` de `%APPDATA%\Epsilon\Nebulosa`.
+- Las variantes de planetas se afinan sin compilar en `game/assets/variantes.txt` (colores, azar y parámetros de forma). El juego lo vuelve a leer al guardarlo, y la orden `ajuste` cambia un valor en vivo (detalle en `docs/pruebas.md`).
 - La pausa no se puede capturar: no hay forma de pulsar Esc desde la línea de órdenes.
 
 ## Herramientas de este equipo

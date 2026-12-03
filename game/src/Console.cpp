@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Chircoric
 // Console.cpp - Los comandos de consola del juego y las categorias de quien puede usarlos.
 #include "game/Console.h"
@@ -8,9 +8,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <sstream>
 
 #include "game/Tutorial.h"
+#include "game/Units.h"
 
 namespace game {
 
@@ -100,7 +102,7 @@ std::string RunCommand(CommandRegistry& commands, Rank rank, const std::string& 
 }
 
 // Lo que se puede escribir en la consola o pasar con --cmd.
-void RegisterGameCommands(CommandRegistry& commands, GameSession& g, TargetRef& target) {
+void RegisterGameCommands(CommandRegistry& commands, GameSession& g, TargetRef& target, World* shown) {
     const auto findContact = [&g](const std::string& word) -> std::optional<TargetRef> {
         const World& w = g.GetWorld();
         // Por tipo, lo mas cercano. Asi una prueba no depende de como se llame cada cosa.
@@ -126,7 +128,7 @@ void RegisterGameCommands(CommandRegistry& commands, GameSession& g, TargetRef& 
             for (int pass = 0; pass < 2 && !best; ++pass)
                 for (std::size_t b = 0; b < data.bodies.size(); ++b) {
                     const astro::BodyData& body = data.bodies[b];
-                    const bool rocky = body.kind == astro::PlanetClass::Terran || body.kind == astro::PlanetClass::Desert || body.kind == astro::PlanetClass::Rock;
+                    const bool rocky = body.kind == astro::PlanetClass::Terran || body.kind == astro::PlanetClass::Desert || body.kind == astro::PlanetClass::Rock || body.kind == astro::PlanetClass::Mercurial;
                     if (rocky && body.parent < 0 && (pass == 1 || body.materials.pressure > 0.05)) consider({Kind::Planet, system, static_cast<int>(b)});
                 }
         }
@@ -189,6 +191,49 @@ void RegisterGameCommands(CommandRegistry& commands, GameSession& g, TargetRef& 
         g.Ship().position = planet->position + (toStar * std::cos(angle) + side * std::sin(angle)) * km;
         g.JumpTo(target, km);
         return "Lado iluminado de " + planet->name;
+    });
+    commands.Add("cine", "vista cine: sin interfaz, reticula ni nave, sin mover nada (tecla P): cine [si|no]", [&](const CommandRegistry::Args& args) -> std::string {
+        g.cinema = args.empty() ? !g.cinema : (args[0] == "si" || args[0] == "1");
+        return g.cinema ? "Vista cine" : "Vista cine apagada";
+    });
+    commands.Add("foto", "modo foto: sin interfaz, nave ni niebla, junto al planeta o estrella objetivo: foto [radios=2.6, estrella 3.4] [fase en grados=45, solo planetas] [altura sobre el plano de la orbita en grados=0, para ver anillos] | foto no", [&, findContact](const CommandRegistry::Args& args) -> std::string {
+        if (!args.empty() && args[0] == "no") {
+            g.photo = false;
+            return "Modo foto apagado";
+        }
+        // Con una estrella como objetivo, la foto es de la estrella, vista desde donde esta la nave.
+        if (const std::optional<TargetInfo> sun = g.Resolve(target); sun && target.kind == Kind::Star) {
+            const double km = sun->radius * (args.empty() ? 3.4 : std::max(std::atof(args[0].c_str()), 1.05));
+            g.Ship().position = sun->position + Normalize(g.Ship().position - sun->position) * km;
+            g.JumpTo(target, km);
+            if (const std::optional<TargetInfo> now = g.Resolve(target)) FaceTo(g.Ship(), now->position - g.Ship().position);
+            g.photo = true;
+            return "Foto de " + sun->name;
+        }
+        if (!g.Resolve(target) || target.kind != Kind::Planet) {
+            const std::optional<TargetRef> found = findContact("planeta");
+            if (!found) return commands.Fail("No hay planeta");
+            target = *found;
+        }
+        const std::optional<TargetInfo> planet = g.Resolve(target);
+        const std::optional<TargetRef> starRef = findContact("estrella");
+        const std::optional<TargetInfo> star = starRef ? g.Resolve(*starRef) : std::nullopt;
+        if (!planet || !star) return commands.Fail("Hace falta un planeta como objetivo y una estrella");
+        const double radii = args.empty() ? 2.6 : std::max(std::atof(args[0].c_str()), 1.05);
+        const double angle = (args.size() >= 2 ? std::atof(args[1].c_str()) : 45.0) * kPi / 180.0;
+        const double km = planet->radius * radii;
+        const Vec3d toStar = Normalize(star->position - planet->position);
+        Vec3d side = Cross(toStar, Vec3d(0.0, 1.0, 0.0));
+        if (Length(side) < 1.0e-6) side = Cross(toStar, Vec3d(1.0, 0.0, 0.0));
+        side = Normalize(side);
+        // La altura saca la camara del plano de la orbita: de canto, unos anillos son solo una raya.
+        const double height = (args.size() >= 3 ? std::atof(args[2].c_str()) : 0.0) * kPi / 180.0;
+        const Vec3d up = Normalize(Cross(side, toStar));
+        g.Ship().position = planet->position + ((toStar * std::cos(angle) + side * std::sin(angle)) * std::cos(height) + up * std::sin(height)) * km;
+        g.JumpTo(target, km);
+        if (const std::optional<TargetInfo> now = g.Resolve(target)) FaceTo(g.Ship(), now->position - g.Ship().position);
+        g.photo = true;
+        return "Foto de " + planet->name;
     });
     // Las ordenes del jugador pasan por GameSession::Apply, como las de la interfaz. Lo que queda
     // llamando a la sesion directamente son trucos de prueba (saltar, regalo, nivel, aparecer...):
@@ -294,6 +339,108 @@ void RegisterGameCommands(CommandRegistry& commands, GameSession& g, TargetRef& 
         const int holder = g.SeatHolder(seat);
         return commands.Fail("Lo lleva " + (holder >= 0 ? g.PlayerAt(holder).name : std::string("otro")));
     });
+    // ---- Ficha y mando (docs/diseno-mantenimiento-avatar.md, apartado 3) ----
+    commands.Add("ficha", "las cuatro estadisticas: ficha (las dice) | ficha <audacia|tenacidad|firmeza|adaptabilidad|todo> <0-100> | ficha subcapitan <...> <0-100>",
+                 [&](const CommandRegistry::Args& args) -> std::string {
+        const int me = g.FocusPlayer(), vessel = g.Focus();
+        const auto describe = [](const CrewSheet& sheet, const CrewBonus& bonus) {
+            std::string line;
+            for (int i = 0; i < kCrewStatCount; ++i) {
+                const CrewStat stat = static_cast<CrewStat>(i);
+                char part[96];
+                std::snprintf(part, sizeof(part), "%s%s %.0f (%s +%.1f %%)", i > 0 ? ", " : "", Name(stat), sheet.Get(stat), Effect(stat), bonus[static_cast<std::size_t>(i)] * 100.0);
+                line += part;
+            }
+            return line;
+        };
+        if (args.empty()) {
+            const Subcaptain& officer = g.VesselAt(vessel).subcaptain;
+            const CrewSheet& mine = g.PlayerAt(me).sheet;
+            return g.PlayerAt(me).name + ": " + describe(mine, AvatarBonus(mine)) + ". Sub capitan " + officer.name + " (" + Name(RankOf(officer.sheet)) + "): " + describe(officer.sheet, SubcaptainBonus(officer.sheet));
+        }
+        const bool other = args[0] == "subcapitan";
+        if (args.size() < (other ? 3u : 2u)) return commands.Fail("Uso: ficha [subcapitan] <estadistica|todo> <0-100>");
+        const std::string& word = args[other ? 1 : 0];
+        const double points = std::atof(args[other ? 2 : 1].c_str());
+        CrewSheet sheet = other ? g.VesselAt(vessel).subcaptain.sheet : g.PlayerAt(me).sheet;
+        bool found = false;
+        for (int i = 0; i < kCrewStatCount; ++i) {
+            const CrewStat stat = static_cast<CrewStat>(i);
+            if (word != "todo" && Lower(word) != Lower(Name(stat))) continue;
+            sheet.Set(stat, points);
+            found = true;
+        }
+        if (!found) return commands.Fail("Las estadisticas son audacia, tenacidad, firmeza y adaptabilidad (o todo)");
+        if (other) g.SetSubcaptainSheet(vessel, sheet);
+        else g.SetSheet(me, sheet);
+        return describe(sheet, other ? SubcaptainBonus(sheet) : AvatarBonus(sheet));
+    });
+    commands.Add("capitan", "quien manda la nave: capitan (lo dice) | capitan mio|subcapitan|<n de la lista> (solo el dueno) | capitan aceptar|rechazar",
+                 [&](const CommandRegistry::Args& args) -> std::string {
+        const auto who = [&] {
+            const Vessel& v = g.VesselAt(g.Focus());
+            const int commander = g.CommanderOf(g.Focus());
+            std::string line = "Manda " + (commander >= 0 ? g.PlayerAt(commander).name : "el sub capitan " + v.subcaptain.name);
+            const int owner = g.PlayerById(v.owner), offered = g.PlayerById(v.commandOffer);
+            line += ". Dueno: " + (owner >= 0 ? g.PlayerAt(owner).name : v.owner);
+            if (offered >= 0) line += ". Ofrecido a " + g.PlayerAt(offered).name;
+            const std::vector<int> mates = g.CrewAboard(g.Focus());
+            for (std::size_t i = 0; i < mates.size(); ++i) line += (i == 0 ? ". A bordo: " : ", ") + std::to_string(i + 1) + " " + g.PlayerAt(mates[i]).name;
+            return line;
+        };
+        if (args.empty()) return who();
+        ShipCommand order = Order(C::GiveCommand, static_cast<int>(CommandHolder::Owner));
+        if (args[0] == "aceptar" || args[0] == "rechazar") order = Order(C::AnswerCommand, args[0] == "aceptar" ? 1 : 0);
+        else if (args[0] == "subcapitan") order = Order(C::GiveCommand, static_cast<int>(CommandHolder::Subcaptain));
+        else if (args[0] != "mio") {
+            const int n = std::atoi(args[0].c_str());
+            if (n < 1) return commands.Fail("Uso: capitan mio|subcapitan|<n>|aceptar|rechazar");
+            order = Order(C::GiveCommand, static_cast<int>(CommandHolder::Player), n - 1);
+        }
+        const CommandResult result = g.Apply(order);
+        if (!result) return commands.Fail(result.why.empty() ? "No se pudo" : result.why);
+        return who();
+    });
+    // ---- Nutricion, descanso y viveres (mismo documento, apartados 4 y 7) ----
+    commands.Add("necesidades", "nutricion y descanso: necesidades (las dice) | necesidades <nutricion|descanso|todo> <0-100> | necesidades pasar <minutos jugados>",
+                 [&](const CommandRegistry::Args& args) -> std::string {
+        const int me = g.FocusPlayer();
+        Needs needs = g.PlayerAt(me).needs;
+        if (!args.empty() && args.size() < 2) return commands.Fail("Uso: necesidades <nutricion|descanso|todo> <0-100> | necesidades pasar <minutos>");
+        if (!args.empty() && args[0] == "pasar") {
+            Pass(needs, std::atof(args[1].c_str()) * 60.0, g.Rules().needs);
+            g.SetNeeds(me, needs);
+        } else if (!args.empty()) {
+            const bool all = args[0] == "todo";
+            if (!all && args[0] != "nutricion" && args[0] != "descanso") return commands.Fail("Las barras son nutricion y descanso (o todo)");
+            for (int i = 0; i < kNeedCount; ++i)
+                if (all || (args[0] == "nutricion") == (static_cast<Need>(i) == Need::Nutrition)) needs.Set(static_cast<Need>(i), std::atof(args[1].c_str()));
+            g.SetNeeds(me, needs);
+        }
+        const Condition state = g.ConditionOfPlayer(me);
+        char line[160];
+        std::snprintf(line, sizeof(line), "Nutricion %.1f, descanso %.1f: %s (%+.1f %% a la nave si mandas)", needs.Get(Need::Nutrition), needs.Get(Need::Rest), Name(state),
+                      ConditionBonus(state, g.Mode(), g.Rules().needs) * 100.0);
+        return std::string(line);
+    });
+    commands.Add("viveres", "los de la nave: viveres (los dice) | viveres <meses>", [&](const CommandRegistry::Args& args) -> std::string {
+        const SupplyRules& rules = g.Rules().supplies;
+        const int vessel = g.Focus();
+        if (!args.empty()) g.SetSupplies(vessel, std::atof(args[0].c_str()) * rules.perPersonMonth * rules.shipCrew);
+        const double left = g.VesselAt(vessel).supplies;
+        char line[120];
+        std::snprintf(line, sizeof(line), "Viveres: %s, para %.2f meses de %d personas", MassText(left).c_str(), SupplyMonths(rules, rules.shipCrew, left), rules.shipCrew);
+        return std::string(line);
+    });
+    const auto activity = [&](CommandType type, const CommandRegistry::Args& args, const char* done) -> std::string {
+        const CommandResult result = g.Apply(Order(type, !args.empty() && args[0] == "aqui" ? 1 : 0));
+        if (!result) return commands.Fail(result.why.empty() ? "No se pudo" : result.why);
+        return done;
+    };
+    commands.Add("comer", "come en la barra del comedor, dentro de la nave (tecla E); comer aqui = desde cualquier punto",
+                 [activity](const CommandRegistry::Args& args) { return activity(CommandType::Eat, args, "Comiendo"); });
+    commands.Add("dormir", "duerme en la cama de un camarote (tecla E); dormir aqui = desde cualquier punto",
+                 [activity](const CommandRegistry::Args& args) { return activity(CommandType::Sleep, args, "Durmiendo"); });
     commands.Add("ir", "piloto automatico al objetivo", [&](const CommandRegistry::Args&) -> std::string { return g.Apply(Order(C::Autopilot, target)) ? "Rumbo fijado" : commands.Fail("Sin objetivo"); });
     commands.Add("drones", "manda los drones mineros al objetivo (planeta o campo)", [&](const CommandRegistry::Args&) -> std::string { return g.Apply(Order(C::DeployDrones, target)) ? "Drones fuera" : commands.Fail("No se pudo"); });
     commands.Add("recoger-drones", "los drones mineros vuelven a sus bahias", [&](const CommandRegistry::Args&) -> std::string {
@@ -311,7 +458,8 @@ void RegisterGameCommands(CommandRegistry& commands, GameSession& g, TargetRef& 
         return "Hecho";
     });
     commands.Add("estacion", "suelta la estacion origami donde esta la nave", [&](const CommandRegistry::Args&) -> std::string { return g.Apply(Order(C::DeployShipyard)) ? "Estacion soltada" : commands.Fail("No se pudo"); });
-    commands.Add("central", "despliega una central en el objetivo", [&](const CommandRegistry::Args&) -> std::string { return g.Apply(Order(C::DeployPower, target)) ? "Desplegada" : commands.Fail("No se pudo"); });
+    commands.Add("principal", "la origami fabrica una estacion principal en la estrella objetivo", [&](const CommandRegistry::Args&) -> std::string { return g.Apply(Order(C::DeployPower, target)) ? "Fabricada" : commands.Fail("No se pudo"); });
+    commands.Add("central", "ahora se llama principal: la origami fabrica una estacion principal", [&](const CommandRegistry::Args&) -> std::string { return g.Apply(Order(C::DeployPower, target)) ? "Fabricada" : commands.Fail("No se pudo"); });
     commands.Add("usar", "recoge de una estacion, entrega material a la origami o explora",[&](const CommandRegistry::Args&) -> std::string { return g.Apply(Order(C::Interact, target)) ? "Hecho" : commands.Fail("No se pudo"); });
     commands.Add("motor", "motor impulso|crucero|hibrida|hiper", [&](const CommandRegistry::Args& args) -> std::string {
         if (args.empty()) return commands.Fail("Uso: motor <modo>");
@@ -398,7 +546,24 @@ void RegisterGameCommands(CommandRegistry& commands, GameSession& g, TargetRef& 
         g.SetCreative(on);
         return on ? "Creativo activado. Prueba: aparecer, viajar, emisores, nivel, tiempo" : "Creativo desactivado";
     });
-    commands.Add("cinematica", "modo cinematica: la camara sigue cada impacto en el blanco, con tiempo lento (tecla N): cinematica [si|no]", [&](const CommandRegistry::Args& args) -> std::string {
+    // ---- Apartamento del jugador ----
+    commands.Add("apartamento", "luz y persiana de tu apartamento (su ventanal se ve desde fuera): apartamento [luz si|no] [persiana abierta|cerrada]", [&](const CommandRegistry::Args& args) -> std::string {
+        const int p = g.FocusPlayer();
+        bool light = g.PlayerAt(p).apartmentLight, open = g.PlayerAt(p).apartmentBlindOpen;
+        for (std::size_t i = 0; i + 1 < args.size(); i += 2) {
+            if (args[i] == "luz") light = args[i + 1] == "si" || args[i + 1] == "1";
+            else if (args[i] == "persiana") open = args[i + 1] == "abierta" || args[i + 1] == "1";
+            else return commands.Fail("Uso: apartamento [luz si|no] [persiana abierta|cerrada]");
+        }
+        g.SetApartment(p, light, open);
+        return std::string("Apartamento: luz ") + (light ? "encendida" : "apagada") + ", persiana " + (open ? "abierta" : "cerrada");
+    });
+    commands.Add("puertas_acero", "fuerza cerradas las puertas de acero de los ventanales del anillo (en combate se cierran solas): puertas_acero [si|no]", [&](const CommandRegistry::Args& args) -> std::string {
+        const bool on = args.empty() || args[0] == "si" || args[0] == "1";
+        g.SetShutterTest(on);
+        return on ? "Blindaje de ventanales cerrado" : "Blindaje de ventanales: solo en combate";
+    });
+    commands.Add("cinematica","modo cinematica: la camara sigue cada impacto en el blanco, con tiempo lento (tecla N): cinematica [si|no]", [&](const CommandRegistry::Args& args) -> std::string {
         const bool on = args.empty() ? !g.Cinematic() : (args[0] == "si" || args[0] == "1");
         g.Apply(Order(C::Cinematic, on ? 1 : 0));
         return on ? "Cinematica activada" : "Cinematica desactivada";
@@ -447,19 +612,50 @@ void RegisterGameCommands(CommandRegistry& commands, GameSession& g, TargetRef& 
         target = star;
         return "En " + g.SystemName(system);
     });
-    commands.Add("buscar", "lleva la nave junto al primer astro de una clase: buscar <terrestre|hielo|lava|roca|desierto|gaseoso|helado|caliente|luna> [n]", [&](const CommandRegistry::Args& args) -> std::string {
-        if (args.empty()) return commands.Fail("Uso: buscar <clase> [n]");
+    commands.Add("buscar", "lleva la nave junto al primer astro de una clase, variante o familia de suelo: buscar <terrestre|hielo|lava|roca|mercurio|desierto|gaseoso|helado|caliente|luna | variante (variante lista) | basalto|ferroso|silicato|carbonaceo|oxido|azufrado | hielo-pluton|hielo-europa|hielo-sucio | anillos[-hielo|-estrechos|-polvo]> [n]", [&](const CommandRegistry::Args& args) -> std::string {
+        if (args.empty()) return commands.Fail("Uso: buscar <clase|variante|familia> [n]");
         using PC = astro::PlanetClass;
-        const struct { const char* word; PC kind; } classes[] = {{"terrestre", PC::Terran}, {"hielo", PC::Ice}, {"lava", PC::Lava}, {"roca", PC::Rock}, {"desierto", PC::Desert},
+        const struct { const char* word; PC kind; } classes[] = {{"terrestre", PC::Terran}, {"hielo", PC::Ice}, {"lava", PC::Lava}, {"roca", PC::Rock}, {"mercurio", PC::Mercurial}, {"desierto", PC::Desert},
                                                                  {"gaseoso", PC::GasGiant}, {"helado", PC::IceGiant}, {"caliente", PC::HotJupiter}, {"luna", PC::Moon}};
-        const auto* chosen = std::find_if(std::begin(classes), std::end(classes), [&](const auto& c) { return args[0] == c.word; });
-        if (chosen == std::end(classes)) return commands.Fail("No conozco esa clase");
-        int skip = args.size() >= 2 ? std::max(std::atoi(args[1].c_str()) - 1, 0) : 0;
         const World& w = g.GetWorld();
+        // Lo que se busca: una clase, una variante de aspecto o la familia de suelo dominante de un solido.
+        std::function<bool(int, const astro::BodyData&, int)> wanted;
+        const auto* chosen = std::find_if(std::begin(classes), std::end(classes), [&](const auto& c) { return args[0] == c.word; });
+        const std::optional<astro::PlanetVariant> variant = astro::VariantByKey(args[0]);
+        int family = -1;
+        for (int f = 0; f < static_cast<int>(astro::SolidFamily::Count); ++f)
+            if (args[0] == astro::FamilyName(static_cast<astro::SolidFamily>(f))) family = f;
+        if (chosen != std::end(classes)) wanted = [kind = chosen->kind](int, const astro::BodyData& body, int) { return body.kind == kind; };
+        else if (variant && *variant != astro::PlanetVariant::None) wanted = [&w, v = *variant](int s, const astro::BodyData&, int b) { return VariantOf(w, s, b) == v; };
+        else if (family >= 0) wanted = [family](int, const astro::BodyData& body, int) {
+            const bool solid = (body.kind == PC::Rock || body.kind == PC::Desert || body.kind == PC::Moon || body.kind == PC::Ice) && body.materials.iceCap < 0.8;  // bajo el hielo no se ve
+            return solid && static_cast<int>(astro::DominantFamily(body.materials)) == family;
+        };
+        else if (args[0] == "hielo-pluton" || args[0] == "hielo-europa" || args[0] == "hielo-sucio") {
+            // Mundos de hielo sin variante, por el estilo que les da su composicion (IceStyleOf).
+            const float style = args[0] == "hielo-pluton" ? 1.0f : args[0] == "hielo-europa" ? 2.0f : 3.0f;
+            wanted = [&w, style](int s, const astro::BodyData& body, int b) {
+                return VariantOf(w, s, b) == astro::PlanetVariant::None && (body.kind == PC::Ice || body.kind == PC::Moon) && astro::IceStyleOf(body.materials) == style;
+            };
+        }
+        else if (args[0].rfind("anillos", 0) == 0) {
+            // anillos (cualquiera), anillos-hielo, anillos-estrechos o anillos-polvo.
+            int style = -1;
+            if (args[0] == "anillos-hielo") style = static_cast<int>(astro::RingStyle::Icy);
+            else if (args[0] == "anillos-estrechos") style = static_cast<int>(astro::RingStyle::Narrow);
+            else if (args[0] == "anillos-polvo") style = static_cast<int>(astro::RingStyle::Dusty);
+            else if (args[0] != "anillos") return commands.Fail("Anillos: anillos, anillos-hielo, anillos-estrechos o anillos-polvo");
+            wanted = [&w, style](int s, const astro::BodyData&, int b) {
+                const astro::RingInfo ring = RingsOf(w, s, b);
+                return ring.Present() && (style < 0 || static_cast<int>(ring.style) == style);
+            };
+        }
+        else return commands.Fail("No conozco esa clase, variante ni familia");
+        int skip = args.size() >= 2 ? std::max(std::atoi(args[1].c_str()) - 1, 0) : 0;
         for (std::size_t s = 0; s < w.systems.size(); ++s) {
             const astro::StarSystemData& data = *w.systems[s];
             for (std::size_t b = 0; b < data.bodies.size(); ++b) {
-                if (data.bodies[b].kind != chosen->kind || data.bodies[b].destroyed || skip-- > 0) continue;
+                if (!wanted(static_cast<int>(s), data.bodies[b], static_cast<int>(b)) || data.bodies[b].destroyed || skip-- > 0) continue;
                 const int system = static_cast<int>(s);
                 g.MarkKnown(system);
                 const TargetRef star{Kind::Star, system, 0};
@@ -475,6 +671,73 @@ void RegisterGameCommands(CommandRegistry& commands, GameSession& g, TargetRef& 
             }
         }
         return commands.Fail("No hay ninguno");
+    });
+    commands.Add("variante", "variante de aspecto del astro objetivo, para capturas: variante (la suya y sus pesos) | variante lista | variante <nombre|ninguna> (la impone)", [&, shown](const CommandRegistry::Args& args) -> std::string {
+        if (!args.empty() && args[0] == "lista") {
+            std::string text = "ninguna";
+            for (const astro::VariantInfo& v : astro::Variants()) text += std::string(", ") + v.key;
+            return text;
+        }
+        const World& w = g.GetWorld();
+        if (target.kind != Kind::Planet || target.system < 0 || static_cast<std::size_t>(target.system) >= w.systems.size() || !w.systems[static_cast<std::size_t>(target.system)])
+            return commands.Fail("El objetivo no es un planeta");
+        const astro::StarSystemData& data = *w.systems[static_cast<std::size_t>(target.system)];
+        if (target.index < 0 || static_cast<std::size_t>(target.index) >= data.bodies.size()) return commands.Fail("El objetivo no es un planeta");
+        std::string pending;
+        if (!args.empty()) {
+            const std::optional<astro::PlanetVariant> v = astro::VariantByKey(args[0]);
+            if (!v) return commands.Fail("No conozco esa variante (variante lista)");
+            int changed = ForceVariant(g.GetWorld(), target.system, target.index, *v);
+            if (shown && shown != &g.GetWorld()) changed = ForceVariant(*shown, target.system, target.index, *v);
+            if (changed <= 0) pending = " (se vera al cargar el sistema)";
+        }
+        const astro::BodyData& body = data.bodies[static_cast<std::size_t>(target.index)];
+        const astro::VariantInfo* info = astro::InfoOf(VariantOf(w, target.system, target.index));
+        const astro::SolidWeights sw = astro::SolidWeightsOf(body.materials);
+        char weights[160];
+        std::snprintf(weights, sizeof(weights), "; suelo %s (Fe %.2f, Si %.2f, C %.2f, oxido %.2f, S %.2f)", astro::FamilyName(astro::DominantFamily(body.materials)), sw.iron, sw.silicate, sw.carbon, sw.oxide, sw.sulfur);
+        return std::string("Variante: ") + (info ? info->name : "ninguna") + pending + weights;
+    });
+    // Ajustes en vivo de las variantes (PlanetColor.h): colores, azar, laminar, anillos y parametros de forma.
+    commands.Add("ajuste", "afina las variantes sin compilar: ajuste (lista) | ajuste <variante> (sus valores) | ajuste <variante> <parametro> <valores> | ajuste guardar | ajuste recargar | ajuste original", [&, shown](const CommandRegistry::Args& args) -> std::string {
+        // Los colores y el azar estan en cada superficie: hay que rehacerlas, en la partida y en lo que se dibuja.
+        const auto refresh = [&] {
+            int changed = RefreshVariantLooks(g.GetWorld());
+            if (shown && shown != &g.GetWorld()) changed = RefreshVariantLooks(*shown);
+            return changed;
+        };
+        const std::string& path = astro::VariantTuningPath();
+        if (args.empty()) {
+            std::string text = "Variantes (ajuste <variante> para ver sus valores):";
+            for (const astro::VariantInfo& v : astro::Variants())
+                text += std::string("\n  ") + v.key + (astro::ShapeParamsOf(v.effect).empty() ? "" : "  (con forma)");
+            return text + "\nArchivo: " + (path.empty() ? std::string("ninguno") : path);
+        }
+        if (args[0] == "guardar") {
+            if (path.empty()) return commands.Fail("No hay archivo de ajustes");
+            std::string error;
+            if (!astro::SaveVariantTuning(path, &error)) return commands.Fail(error);
+            return "Guardado en " + path;
+        }
+        if (args[0] == "recargar") {
+            std::string error;
+            const bool ok = astro::LoadVariantTuning(path, &error);
+            const int changed = refresh();
+            return (ok ? std::string("Recargado ") : "Recargado con errores:\n" + error) + path + " (" + std::to_string(changed) + " astros)";
+        }
+        if (args[0] == "original") {
+            astro::ResetVariantTuning();
+            refresh();
+            return "Ajustes de la tabla del codigo (el archivo no cambia hasta ajuste guardar)";
+        }
+        if (args.size() == 1) return astro::DescribeVariant(args[0]);
+        const std::vector<std::string> values(args.begin() + 2, args.end());
+        std::string error;
+        if (!astro::SetVariantValue(args[0], args[1], values, &error)) return commands.Fail(error);
+        refresh();
+        std::string echo = args[0] + " " + args[1];
+        for (const std::string& v : values) echo += " " + v;
+        return echo + " (ajuste guardar para conservarlo)";
     });
     commands.Add("emisores","fija los emisores de energia negativa: emisores <n>", [&](const CommandRegistry::Args& args) -> std::string {
         if (!args.empty()) g.Ship().emitters = std::max(std::atoi(args[0].c_str()), 0);
@@ -593,7 +856,21 @@ void RegisterGameCommands(CommandRegistry& commands, GameSession& g, TargetRef& 
     });
     commands.Add("apie", "baja a la cubierta de la estacion donde esta atracada", [&](const CommandRegistry::Args&) -> std::string { return g.Apply(Order(C::Disembark)) ? "A pie" : commands.Fail("Hay que estar atracada"); });
     commands.Add("abordo", "vuelve a la nave desde cualquier punto de la cubierta", [&](const CommandRegistry::Args&) -> std::string { return g.Apply(Order(C::Board, 1)) ? "A bordo" : commands.Fail("No estas a pie"); });
-    commands.Add("vistapie", "cambia entre primera y tercera persona", [&](const CommandRegistry::Args&) -> std::string {
+    commands.Add("pordentro", "se levanta de los mandos y anda por dentro de la nave (tecla I)", [&](const CommandRegistry::Args&) -> std::string {
+        return g.Apply(Order(C::WalkAboard)) ? "Por dentro de la nave" : commands.Fail("Ahora no se puede");
+    });
+    commands.Add("consola", "dentro de la nave: usa la consola o la esclusa que haya a mano (tecla E)", [&](const CommandRegistry::Args&) -> std::string {
+        return g.Apply(Order(C::Board)) ? "Hecho" : commands.Fail("No hay nada a mano");
+    });
+    commands.Add("pisar", "a pie: lleva al jugador a x z (m de la cubierta) mirando a grados, y a esa altura si se da, para probar", [&](const CommandRegistry::Args& args) -> std::string {
+        if (!g.OnFoot() || args.size() < 2) return commands.Fail("Uso, a pie: pisar x z [grados] [altura]");
+        eps::HumanoidState& body = g.Player();
+        body.position = {std::atof(args[0].c_str()), body.position.y, std::atof(args[1].c_str())};
+        if (args.size() > 2) body.yaw = std::atof(args[2].c_str()) * 3.14159265 / 180.0;
+        if (args.size() > 3) body.position.y = std::atof(args[3].c_str());
+        return "Hecho";
+    });
+    commands.Add("vistapie","cambia entre primera y tercera persona", [&](const CommandRegistry::Args&) -> std::string {
         g.ToggleFootView();
         return g.FirstPerson() ? "Primera persona" : "Tercera persona";
     });

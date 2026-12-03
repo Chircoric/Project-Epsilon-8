@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Chircoric
 #include "game/Session.h"
 
@@ -75,6 +75,14 @@ double NebulaDensity(const Vec3d& absolute) {
     return std::clamp(1.0 + 0.45 * a + 0.35 * b, 0.45, 1.8);
 }
 
+// El sub capitan que trae de serie la nave con ese id en esa galaxia: no hace falta guardarlo.
+Subcaptain VesselSubcaptain(std::uint32_t world, int vessel) {
+    return MakeSubcaptain(world ^ (static_cast<std::uint32_t>(vessel) * 0x9E3779B1u) ^ 0x5C4B1A7u);
+}
+
+// Los id que la sesion pone a quien aun no es nadie: "local", "local-3"...
+bool PlaceholderId(const std::string& id) { return id == "local" || id.rfind("local-", 0) == 0; }
+
 }  // namespace
 
 GameSession::GameSession(Engine& engine, const Balance& rules, std::uint32_t seed, GameModeId mode)
@@ -88,6 +96,9 @@ GameSession::GameSession(Engine& engine, const Balance& rules, std::uint32_t see
     vessel_->id = nextVessel_++;
     vessel_->rules = rules.ship;
     vessel_->ship = MakeShip(rules, vessel_->rules);
+    vessel_->owner = pilot_->id;
+    vessel_->subcaptain = VesselSubcaptain(seed, vessel_->id);
+    vessel_->supplies = SupplyReserve(rules.supplies);
     World& w = engine_->GetWorld();
     world_.anomalies = GenerateAnomalies(w.extents, rules_.anomalies, seed);
     ResizeSpecies(world_.species, w.extents.size());
@@ -215,7 +226,7 @@ std::vector<AtlasRow> GameSession::AtlasRows(int system) const {
         row.target = {Kind::Station, system, s.id};
         row.known = true;
         row.name = s.name;
-        row.detail = s.kind == StationKind::Power ? "Central" : "Origami";
+        row.detail = s.kind == StationKind::Main ? "Principal" : "Origami";
         rows.push_back(row);
     }
     return rows;
@@ -320,7 +331,7 @@ std::optional<TargetInfo> GameSession::Resolve(const TargetRef& t) const {
             info.radius = StationRadius(s->kind);
             info.arrival = 8.0;
             info.name = s->name;
-            info.detail = s->kind == StationKind::Power ? "Antimateria" : "Astillero: " + MassText(s->stored.Total()) + " de material";
+            info.detail = s->kind == StationKind::Main ? "Antimateria" : "Astillero: " + MassText(s->stored.Total()) + " de material";
             return info;
         }
         case Kind::Anomaly: {
@@ -410,7 +421,7 @@ Vec3d GameSession::ShipyardLaunchPosition(const Station& s) const {
 
 Quatd GameSession::StationRotation(const Station& s) const {
     if (s.kind == StationKind::Shipyard) return s.attitude;
-    if (s.kind != StationKind::Power || s.site.star < 0) return {};
+    if (s.kind != StationKind::Main || s.site.star < 0) return {};
     const World& w = engine_->GetWorld();
     const SystemState& state = w.state[static_cast<std::size_t>(s.site.system)];
     if (static_cast<std::size_t>(s.site.star) >= state.starNodes.size()) return {};
@@ -419,7 +430,7 @@ Quatd GameSession::StationRotation(const Station& s) const {
 
 // Lo que miden los modelos (GameModels.cpp): la central, su corola.
 // La origami: el anillo desplegado, de 1026 m de punta a punta (estacion.gltf).
-double GameSession::StationRadius(StationKind kind) { return kind == StationKind::Power ? 0.45 : 0.515; }
+double GameSession::StationRadius(StationKind kind) { return kind == StationKind::Main ? 0.45 : 0.515; }
 
 // Las escotillas, en metros del modelo (arriba es -Y). La central la lleva encima del deposito, lejos
 // de los colectores; la origami, en la esclusa del nudo 1 (atraque_1), en la cara exterior del anillo.
@@ -510,9 +521,21 @@ bool GameSession::DeployPower(const TargetRef& target) {
     World& w = engine_->GetWorld();
     const std::optional<TargetInfo> info = Resolve(target);
     if (!info || target.kind != Kind::Star) {
-        Say("La central se despliega en estrellas y agujeros negros.");
+        Say("La estación principal se despliega en estrellas y agujeros negros.");
         return false;
     }
+    // La fabrica la origami: plegada a bordo trabaja con la carga de la nave; ya suelta, con el
+    // material que se le haya entregado, y tiene que estar en el mismo sistema.
+    Station* yard = nullptr;
+    if (!vessel_->ship.stationAboard) {
+        for (const Station& s : world_.stations.All())
+            if (s.kind == StationKind::Shipyard && s.state == StationState::Active && s.site.system == target.system) yard = world_.stations.Find(s.id);
+        if (!yard) {
+            Say("La estación principal la fabrica la origami: suéltela en este sistema o llévela a bordo.");
+            return false;
+        }
+    }
+    Inventory& materials = yard ? yard->stored : vessel_->ship.cargo;
     if (!Scanned(target)) {
         Say("Sin datos de este astro: analícelo con el escáner.");
         return false;
@@ -531,17 +554,16 @@ bool GameSession::DeployPower(const TargetRef& target) {
     StationSite site;
     site.system = target.system;
     site.star = target.index;
-    const bool free = world_.stations.NextIsFree(StationKind::Power);
+    const bool free = world_.stations.NextIsFree(StationKind::Main);
     std::string error;
-    const int id = world_.stations.Deploy(StationKind::Power, site, "Central " + std::to_string(world_.stations.All().size() + 1) + " en " + info->name, yield, vessel_->ship.cargo, &error);
+    const int id = world_.stations.Deploy(StationKind::Main, site, "Estación principal " + std::to_string(world_.stations.All().size() + 1) + " en " + info->name, yield, materials, &error);
     if (id < 0) {
         Say(error);
         return false;
-    }
-    const Vec3d fromStar = vessel_->ship.position - info->position;
+    }    const Vec3d fromStar = vessel_->ship.position - info->position;
     world_.stations.Find(id)->angle = std::atan2(fromStar.z, fromStar.x);
     world_.stations.Find(id)->owner = pilot_->id;
-    Say(std::string(free ? "Central desplegada sin coste: " : "Central desplegada: ") + PowerText(yield.energyPerHour) + " para " + MassRateText(world_.stations.AntimatterFrom(yield.energyPerHour)) + " de antimateria.");
+    Say(std::string(free ? "Estación principal fabricada sin coste: " : "Estación principal fabricada: ") + PowerText(yield.energyPerHour) + " para " + MassRateText(world_.stations.AntimatterFrom(yield.energyPerHour)) + " de antimateria.");
     SaveCheckpoint("Partida guardada");
     return true;
 }
@@ -760,7 +782,7 @@ std::optional<astro::PeriodicShares> GameSession::ElementSharesOf(const TargetRe
     // La misma semilla en todas partes: la tabla periodica del mapa y esto dan lo mismo.
     const std::uint32_t base = static_cast<std::uint32_t>(t.system) * 1000u;
     const std::uint32_t index = static_cast<std::uint32_t>(t.index);
-    if (t.kind == Kind::Planet && index < system.bodies.size()) return astro::AllElementsOf(astro::ElementsOf(system.bodies[index].materials), base + index + 1u);
+    if (t.kind == Kind::Planet && index < system.bodies.size()) return astro::AllElementsOf(astro::ElementsOf(system.bodies[index].materials), astro::ElementSeed(t.system, t.index));
     if (t.kind == Kind::Star && t.index < system.StarCount()) {
         const astro::StarData& star = system.StarAt(t.index);
         if (star.kind == astro::StarClass::BlackHole) return std::nullopt;
@@ -1280,6 +1302,13 @@ SaveData GameSession::Snapshot() const {
         // Con la nave recien perdida se guarda todo como esta y esta marca: al cargar, reaparece.
         v.lost = from.phase != GamePhase::Flying && from.phase != GamePhase::Away;
         v.away = from.phase == GamePhase::Away;
+        // El dueño y el sub capitan de serie no hace falta guardarlos: salen solos al cargar.
+        if (!PlaceholderId(from.owner)) v.owner = from.owner;
+        v.commander = from.commander;
+        v.delegate = from.delegate;
+        const Subcaptain born = VesselSubcaptain(world_.seed, from.id);
+        if (from.subcaptain.name != born.name || !(from.subcaptain.sheet == born.sheet)) v.subcaptain = from.subcaptain;
+        if (from.supplies != SupplyReserve(rules_.supplies)) v.supplies = from.supplies;  // entera, sale sola
         if (from.orbiting) {
             v.orbitKind = static_cast<int>(from.orbiting->kind);
             v.orbitSystem = from.orbiting->system;
@@ -1308,6 +1337,9 @@ PlayerSave GameSession::SnapshotPlayer(int index) const {
     p.analysisUsed = from.analysisUsed;
     p.collected = from.collected;
     p.kills = from.kills;
+    p.look = from.look;
+    p.sheet = from.sheet;
+    p.needs = from.needs;
     p.knownSystems = from.known;
     p.visitedSystems = from.visited;
     p.scanned.assign(from.scanned.begin(), from.scanned.end());
@@ -1379,6 +1411,9 @@ bool GameSession::Restore(const SaveData& d, std::string* error) {
     pilot_->name = d.player.name;
     pilot_->analysisUsed = d.player.analysisUsed;
     pilot_->kills = d.player.kills;
+    pilot_->look = Sanitized(d.player.look);
+    pilot_->sheet = d.player.sheet;
+    pilot_->needs = d.player.needs;
     pilot_->collected = d.player.collected;
     pilot_->known = d.player.knownSystems;
     pilot_->known.resize(w.state.size(), 0);
@@ -1402,6 +1437,9 @@ bool GameSession::Restore(const SaveData& d, std::string* error) {
         other.scanned = pilot_->scanned;
         other.cursorUsed = other.analysisUsed = true;
     }
+    // Una nave sin dueño guardado es de quien la lleva ahora.
+    for (std::size_t i = 0; i < fleet_.size(); ++i)
+        if (fleet_[i].owner.empty()) fleet_[i].owner = players_[i].id;
     // Todas empiezan en la burbuja de quien carga, con su reloj; las que esten en otro sistema se
     // separan ahora, cada una con el reloj con que se guardo.
     for (Bubble& b : bubbles_) {
@@ -1459,6 +1497,13 @@ void GameSession::RestoreVessel(const ShipSave& v) {
     }
     vessel_->dockPhase = v.docked && vessel_->orbiting && vessel_->orbiting->kind == Kind::Station ? DockPhase::Docked : DockPhase::None;
     vessel_->homeStation = v.homeStation;
+    vessel_->owner = v.owner;  // vacio: Restore pone a quien la lleva
+    vessel_->commander = v.commander;
+    vessel_->delegate = v.delegate;
+    vessel_->commandOffer.clear();
+    vessel_->subcaptain = v.subcaptain ? *v.subcaptain : VesselSubcaptain(world_.seed, v.id);
+    vessel_->supplies = v.supplies ? std::max(*v.supplies, 0.0) : SupplyReserve(rules_.supplies);
+    vessel_->suppliesWarned = 0;
     vessel_->nearestSystem = eps::NearestSystem(w, vessel_->ship.position);
     if (v.away) vessel_->phase = GamePhase::Away;  // su jugador no estaba: sigue fuera hasta que entre
 }
@@ -1516,6 +1561,8 @@ void GameSession::Respawn() {
     vessel_->drones.clear();
     vessel_->droneSite.reset();
     vessel_->droneYield = 0.0;
+    vessel_->supplies = SupplyReserve(rules_.supplies);  // la nave vuelve repuesta
+    vessel_->suppliesWarned = 0;
     CancelScan();
     BoardAll();
     bubble_->lostPieces.clear();
@@ -1568,6 +1615,15 @@ void GameSession::ResetCampaign() {
     bubble_->projectiles.clear();
     pilot_->kills = 0;
     pilot_->collected = 0;
+    pilot_->sheet = {};
+    pilot_->needs = {};
+    pilot_->activity = Activity::None;
+    pilot_->warned = {};
+    vessel_->supplies = SupplyReserve(rules_.supplies);
+    vessel_->suppliesWarned = 0;
+    vessel_->commander = CommandHolder::Owner;
+    vessel_->delegate.clear();
+    vessel_->commandOffer.clear();
     pilot_->known.assign(pilot_->known.size(), 0);
     pilot_->known[0] = 1;
     pilot_->visited = pilot_->known;
@@ -2036,7 +2092,7 @@ int GameSession::StationFrame() const {
 
 bool GameSession::Disembark() {
     const Station* s = DockedStation();
-    if (!s || !Docked() || pilot_->onFoot) {
+    if (!s || !Docked() || (pilot_->onFoot && !pilot_->aboard)) {
         Say("Hay que estar atracada para bajar.", Audience::Player);
         return false;
     }
@@ -2050,12 +2106,77 @@ bool GameSession::Disembark() {
     pilot_->avatar.position = bubble_->deck.spawn;
     pilot_->avatar.yaw = 1.5707963;  // de espaldas a la esclusa
     pilot_->onFoot = true;
+    pilot_->aboard = false;
     Say("A pie en " + s->name + ".", Audience::Player);
     return true;
 }
 
+// ---- Por dentro de la nave ----
+
+const DeckPlan& GameSession::InteriorOf(int vessel) const {
+    const ShipRules& r = fleet_[static_cast<std::size_t>(std::clamp(vessel, 0, static_cast<int>(fleet_.size()) - 1))].rules;
+    const double length = ShipClassOf(r.classId, r.variant).length;
+    const int key = static_cast<int>(r.classId) * 1000 + static_cast<int>(length * 50.0);  // tramos de 20 m
+    auto found = interiors_.find(key);
+    if (found == interiors_.end()) found = interiors_.emplace(key, MakeShipDeck(static_cast<int>(r.classId), length)).first;
+    return found->second;
+}
+
+bool GameSession::WalkAboard() {
+    if (pilot_->onFoot) return false;
+    if (vessel_->phase != GamePhase::Flying) {
+        Say("Con la nave así no se puede andar por dentro.", Audience::Player);
+        return false;
+    }
+    const DeckPlan& deck = InteriorOf(IndexOf(*vessel_));
+    pilot_->avatar = {};
+    pilot_->avatar.position = deck.spawn;
+    pilot_->avatar.yaw = 3.14159265;  // mirando a proa, al ventanal
+    pilot_->onFoot = true;
+    pilot_->aboard = true;
+    pilot_->station = -1;
+    pilot_->activity = Activity::None;
+    Say("Te levantas de los mandos. La nave sigue con su rumbo.", Audience::Player);
+    return true;
+}
+
+const DeckConsole* GameSession::NearConsole() const {
+    if (!Aboard()) return nullptr;
+    return ConsoleNear(Deck(), pilot_->avatar.position, rules_.foot.boardRange);
+}
+
+int GameSession::NearStation() const {
+    if (!Aboard() || pilot_->station >= 0) return -1;
+    constexpr double kReach = 1.6;  // m de la silla: los puestos estan a 3,3 m unos de otros
+    const DeckPlan& deck = Deck();
+    int best = -1;
+    double nearest = kReach;
+    for (std::size_t i = 0; i < deck.stations.size(); ++i) {
+        const Vec3d to = deck.stations[i].position - pilot_->avatar.position;
+        const double flat = std::hypot(to.x, to.z);
+        if (std::abs(to.y) < 0.6 && flat < nearest) {
+            nearest = flat;
+            best = static_cast<int>(i);
+        }
+    }
+    return best;
+}
+
+bool GameSession::NearAirlock() const {
+    if (!Aboard() || !Docked()) return false;
+    Vec3d to = Deck().airlock - pilot_->avatar.position;
+    to.y = 0.0;
+    return Length(to) <= rules_.foot.boardRange;
+}
+
+void GameSession::SetLook(int player, const AvatarLook& look) {
+    if (player < 0 || player >= static_cast<int>(players_.size())) return;
+    players_[static_cast<std::size_t>(player)].look = Sanitized(look);
+}
+
 bool GameSession::CanBoard() const {
     if (!pilot_->onFoot) return false;
+    if (pilot_->aboard) return NearConsole() != nullptr || NearAirlock();
     Vec3d to = bubble_->deck.airlock - pilot_->avatar.position;
     to.y = 0.0;
     return Length(to) <= rules_.foot.boardRange;
@@ -2063,6 +2184,75 @@ bool GameSession::CanBoard() const {
 
 bool GameSession::Board(bool anywhere) {
     if (!pilot_->onFoot) return false;
+    // Comiendo o durmiendo, E lo deja; ir a los mandos (anywhere) tambien, y sigue.
+    if (pilot_->activity != Activity::None) {
+        Say(pilot_->activity == Activity::Eating ? "Dejas la comida a medias." : "Te levantas de la cama.", Audience::Player);
+        pilot_->activity = Activity::None;
+        if (!anywhere) return true;
+    }
+    if (pilot_->aboard) {
+        // Dentro de la nave: una consola ocupa su puesto; la esclusa, atracada, baja a la estacion. Sentado en un puesto
+        // del puente, E levanta; junto a una silla libre de consola, se releva a su tripulante.
+        if (pilot_->station >= 0 && anywhere) pilot_->station = -1;  // a los mandos desde donde sea: se levanta sin mas
+        if (pilot_->station >= 0) {
+            const DeckStation& st = Deck().stations[static_cast<std::size_t>(pilot_->station)];
+            pilot_->station = -1;
+            // de pie, detras de la silla (en el lado del pasillo)
+            pilot_->avatar.position = st.position - Vec3d{std::sin(st.face), 0.0, std::cos(st.face)} * 0.75 + Vec3d{0.0, 0.01, 0.0};
+            pilot_->avatar.velocity = {};
+            Say("Te levantas del puesto. Su tripulante volvera enseguida.", Audience::Player);
+            return true;
+        }
+        const DeckConsole* console = NearConsole();
+        if (!console && !anywhere) {
+            if (const DeckSpot* spot = NearSpot()) return StartActivity(spot->kind == SpotKind::Meal ? Activity::Eating : Activity::Sleeping, false).ok;
+            if (const int k = NearStation(); k >= 0) {
+                for (const PlayerState& p : players_)
+                    if (&p != pilot_ && p.onFoot && p.aboard && p.vessel == pilot_->vessel && p.station == k) {
+                        Say("Ese puesto ya lo lleva otro.", Audience::Player);
+                        return false;
+                    }
+                const DeckStation& st = Deck().stations[static_cast<std::size_t>(k)];
+                pilot_->station = k;
+                // los ojos a la altura de quien se sienta (unos 1,2 m), metido hacia el pupitre como la silla
+                pilot_->avatar.position = st.position + Vec3d{std::sin(st.face), 0.0, std::cos(st.face)} * 0.3 - Vec3d{0.0, 0.45, 0.0};
+                pilot_->avatar.yaw = st.face;
+                pilot_->avatar.pitch = 0.0;
+                pilot_->avatar.velocity = {};
+                Say("Relevas al tripulante del puesto. E para levantarte.", Audience::Player);
+                return true;
+            }
+        }
+        if (!console && NearAirlock()) return Disembark();
+        int me = focusPlayer_;  // quien da la orden: el jugador en curso
+        for (std::size_t i = 0; i < players_.size(); ++i)
+            if (&players_[i] == pilot_) me = static_cast<int>(i);
+        if (!console && !anywhere) {
+            Say("Acércate a una consola: pilotaje en el puente, armas a babor del puente, ingeniería junto al reactor.", Audience::Player);
+            return false;
+        }
+        if (console && console->seat != static_cast<int>(Seat::Pilot)) {
+            const Seat seat = static_cast<Seat>(console->seat);
+            if ((pilot_->seats & SeatBit(seat)) == 0 && !TakeSeat(me, seat)) {
+                Say("La consola de " + console->name + " ya la lleva otro.", Audience::Player);
+                return false;
+            }
+            if (seat == Seat::Tactical) {
+                // Artilleria: se sale a la vista de la nave, con sus armas y escudos a mano.
+                pilot_->onFoot = false;
+                pilot_->aboard = false;
+                Say("En la consola de " + console->name + ": vista de nave. X para volver a andar.", Audience::Player);
+                return true;
+            }
+            Say("En la consola de " + console->name + ".", Audience::Player);
+            return true;  // se queda de pie junto a ella: el puesto es suyo
+        }
+        if (console && (pilot_->seats & SeatBit(Seat::Pilot)) == 0) TakeSeat(me, Seat::Pilot);
+        pilot_->onFoot = false;
+        pilot_->aboard = false;
+        Say(console ? "A los mandos." : "De vuelta a tu puesto.", Audience::Player);
+        return true;
+    }
     if (!anywhere && !CanBoard()) {
         Say("La esclusa está lejos.", Audience::Player);
         return false;
@@ -2073,8 +2263,16 @@ bool GameSession::Board(bool anywhere) {
     return true;
 }
 
-// Alguien de la tripulacion de la nave en curso esta a pie. Mientras sea asi, la nave no suelta amarras.
+// Alguien de la tripulacion de la nave en curso esta a pie en la estacion. Mientras sea asi, la nave no
+// suelta amarras. Quien anda por dentro de la nave no cuenta: va con ella.
 bool GameSession::AnyOnFoot() const {
+    const int mine = IndexOf(*vessel_);
+    for (const PlayerState& p : players_)
+        if (p.vessel == mine && p.onFoot && !p.aboard) return true;
+    return false;
+}
+
+bool GameSession::AnyWalking() const {
     const int mine = IndexOf(*vessel_);
     for (const PlayerState& p : players_)
         if (p.vessel == mine && p.onFoot) return true;
@@ -2087,8 +2285,9 @@ void GameSession::BoardAll() {
     bool any = false;
     for (PlayerState& p : players_) {
         if (p.vessel != mine || !p.onFoot) continue;
+        any = any || !p.aboard;
         p.onFoot = false;
-        any = true;
+        p.aboard = false;
     }
     if (any) bubble_->crew.clear();
 }
@@ -2098,11 +2297,18 @@ void GameSession::StepCrewOnFoot(double realSeconds) {
     const int mine = IndexOf(*vessel_);
     for (PlayerState& p : players_) {
         if (p.vessel != mine || !p.onFoot) continue;
+        if (p.activity == Activity::Sleeping) continue;  // acostado: ni mira ni anda
         p.avatar.yaw += p.footInput.yaw;
         p.avatar.pitch = std::clamp(p.avatar.pitch + p.footInput.pitch, -1.45, 1.45);
-        if (realSeconds > 0.0) StepHumanoid(p.avatar, p.footInput.move, bubble_->deck.area, body_, rules_.foot.gravity, realSeconds);
+        if (p.station >= 0) {
+            if (!p.aboard) p.station = -1;
+            continue;  // sentado en un puesto: mira, pero no anda
+        }
+        // Comiendo no se anda, pero la gravedad sigue: quien empezo en el aire cae.
+        const eps::HumanoidInput move = p.activity == Activity::None ? p.footInput.move : eps::HumanoidInput{};
+        if (realSeconds > 0.0) StepHumanoid(p.avatar, move, DeckOf(p).area, body_, rules_.foot.gravity, realSeconds);
     }
-    if (realSeconds <= 0.0) return;
+    if (realSeconds <= 0.0 || !AnyOnFoot()) return;
     for (Person& p : bubble_->crew) StepPerson(p, bubble_->deck, body_, rules_.foot.gravity, realSeconds, bubble_->fx);
 }
 
@@ -2479,7 +2685,7 @@ void GameSession::Impact(const std::string& name, const Vec3d& normal, const Vec
         if (star) return LoseShipTo("Nave vaporizada en " + name + ".");
         if (closing >= vessel_->rules.shatterSpeed) return LoseShipTo("Nave pulverizada contra " + name + ".");
         const double share = closing / vessel_->rules.shatterSpeed;
-        const double taken = vessel_->rules.hull * share * share * mode.damage;
+        const double taken = vessel_->rules.hull * share * share * mode.damage / Factor(VesselBonus(IndexOf(*vessel_)), CrewStat::Tenacity);
         vessel_->ship.hull = std::max(vessel_->ship.hull - taken, 0.0);
         Say("Impacto contra " + name + ".");
         WoundHull(taken, normal * -1.0, true);  // el golpe llega por el lado que da al cuerpo
@@ -2985,6 +3191,9 @@ int GameSession::AddVessel(double km, int classId, int variant) {
     p.vessel = static_cast<int>(fleet_.size()) - 1;
     p.id = "local-" + std::to_string(v.id);
     p.name = "Piloto " + std::to_string(v.id);
+    v.owner = p.id;
+    v.subcaptain = VesselSubcaptain(world_.seed, v.id);
+    v.supplies = SupplyReserve(rules_.supplies);
     p.known = guide.known;
     p.visited = guide.visited;
     p.scanned = guide.scanned;
@@ -3159,7 +3368,7 @@ bool GameSession::Fire(WeaponKind kind, const TargetRef& target) {
         p.owner = 0;
         p.ship = vessel_->id;
         p.target = a->id;
-        p.damage = spec.damage;
+        p.damage = spec.damage * Factor(VesselBonus(IndexOf(*vessel_)), CrewStat::Audacity);
         p.proximity = spec.proximity;
         p.life = spec.life;
         p.guided = spec.turn > 0.0;
@@ -3367,7 +3576,8 @@ void GameSession::Hurt(DamageType type, double amount, const std::string& source
             if (Anomaly* a = FindAnomaly(attacker)) DamageAnomaly(*a, type, hit.reflected, 0);
         }
     }
-    const double taken = hit.hull * mode.damage;
+    // La Tenacidad de quien manda resta casco perdido: con +15 % de resistencia, una parte de 1,15.
+    const double taken = hit.hull * mode.damage / Factor(VesselBonus(IndexOf(*vessel_)), CrewStat::Tenacity);
     vessel_->ship.hull = std::max(vessel_->ship.hull - taken, 0.0);
     if (impact) WoundAt(taken, *impact);
     else WoundHull(taken, toward);
@@ -3859,7 +4069,7 @@ bool GameSession::FireModule(int slot, const TargetRef& target, std::string* why
     p.owner = 0;
     p.ship = vessel_->id;
     p.target = a->id;
-    p.damage = w->damage;
+    p.damage = w->damage * Factor(VesselBonus(IndexOf(*vessel_)), CrewStat::Audacity);
     p.proximity = w->proximity;
     p.life = w->life;
     p.guided = w->turn > 0.0;
@@ -4419,7 +4629,8 @@ void GameSession::UpdateThermal(double proper, double realSeconds) {
         vessel_->ship.energy = std::max(vessel_->ship.energy - s.energy * hours, 0.0);
         if (d.field == ShieldKind::Dust) vessel_->ship.cargo.Add(Resource::Silicate, -std::min(r.dustUpkeep * hours, vessel_->ship.cargo.Get(Resource::Silicate)));
         heatIn += s.heat * proper;
-        d.charge[f] = std::min(d.charge[f] + ShieldRegen(r, d.field, d.shieldTier[f]) * proper, ShieldCapacity(r, d.field, d.shieldTier[f]));
+        const double regen = ShieldRegen(r, d.field, d.shieldTier[f]) * Factor(VesselBonus(IndexOf(*vessel_)), CrewStat::Firmness);
+        d.charge[f] = std::min(d.charge[f] + regen * proper, ShieldCapacity(r, d.field, d.shieldTier[f]));
     }
 
     // Curvatura: calienta al formarse la burbuja y, mientras dura, segun la velocidad.
@@ -4511,7 +4722,7 @@ void GameSession::UpdateRepair(double seconds) {
     if (!vessel_->orbiting || vessel_->orbiting->kind != Kind::Station) return;
     const Station* s = world_.stations.Find(vessel_->orbiting->index);
     // Atracada, se repara en cualquier estacion propia.
-    if (!s || (s->kind != StationKind::Power && !Docked())) return;
+    if (!s || (s->kind != StationKind::Main && !Docked())) return;
     vessel_->ship.hull = std::min(vessel_->ship.hull + vessel_->rules.repairPerHour * seconds / 3600.0, vessel_->rules.hull);
     // Las zonas se reparan al mismo ritmo. Una pieza perdida solo se rehace atracada: hace falta el muelle.
     const double rate = vessel_->rules.repairPerHour * seconds / 3600.0 / (vessel_->rules.hull * kZoneToughness);
@@ -4732,6 +4943,7 @@ void GameSession::StepBubble(int index, double realSeconds, const std::vector<Sh
         pilot_->strikeAge += realSeconds;
         everyoneWatching = everyoneWatching && CinematicView();
     }
+    const double played = realSeconds;  // el cuerpo cuenta lo jugado de verdad, sin camara lenta
     if (everyoneWatching) realSeconds *= rules_.cinematic.timeFactor;
 
     // El reloj de la burbuja (docs/multijugador.md, 2.3): manda la nave que mas despacio quiere ir, en
@@ -4758,6 +4970,14 @@ void GameSession::StepBubble(int index, double realSeconds, const std::vector<Sh
     }
     Use(eye);
     UpdateLostPieces(seconds, realSeconds);
+    // Quien manda cada nave y lo que su ficha le suma al manejo (el resto se mira donde se usa).
+    for (const std::size_t i : ships) {
+        CheckCommand(static_cast<int>(i));
+        fleet_[i].ship.crewHandling = Factor(VesselBonus(static_cast<int>(i)), CrewStat::Adaptability);
+    }
+
+    std::vector<double> aboard(count, 0.0);  // el reloj de a bordo de cada nave antes de avanzar
+    for (const std::size_t i : ships) aboard[i] = fleet_[i].ship.shipHours;
 
     for (const std::size_t i : ships) {
         // Cada jugador de a bordo: su tutorial y, si va a pie, su mando de andar.
@@ -4774,6 +4994,17 @@ void GameSession::StepBubble(int index, double realSeconds, const std::vector<Sh
         vessel_->directedLoss = 0.0;
         // La nave la lleva quien ocupa el puesto de piloto; si esta libre, nadie.
         StepVessel(input(HolderOf(static_cast<int>(i), Seat::Pilot)), k[i], t[i]);
+    }
+
+    // Los viveres, con el reloj de a bordo; el cuerpo de cada jugador, con lo jugado.
+    for (const std::size_t i : ships) {
+        use(i);
+        StepSupplies(fleet_[i].ship.shipHours - aboard[i]);
+        for (std::size_t p = 0; p < players_.size(); ++p) {
+            if (players_[p].vessel != static_cast<int>(i)) continue;
+            UsePlayer(static_cast<int>(p));
+            StepNeeds(played);
+        }
     }
 
     AdvanceBubble(index, realSeconds, seconds, t, focalPixels);
@@ -4886,8 +5117,8 @@ void GameSession::StepVessel(const ShipControls& controls, const StepClock& k, V
     if (t.flying) {
         const bool steering = controls.turnYaw != 0.0f || controls.turnPitch != 0.0f || controls.turnRoll != 0.0f || controls.throttleChange != 0.0;
         if (vessel_->autopilot && steering) CancelAutopilot();
-        if (AnyOnFoot()) StepCrewOnFoot(k.real);
-        else if (vessel_->orbiting && (vessel_->ship.throttle != 0.0 || controls.throttleChange != 0.0)) LeaveOrbit();
+        if (AnyWalking()) StepCrewOnFoot(k.real);
+        if (!AnyOnFoot() && vessel_->orbiting && (vessel_->ship.throttle != 0.0 || controls.throttleChange != 0.0)) LeaveOrbit();
         // A menos de stationCarry de una estacion, la estacion manda: la nave deja la orbita del astro,
         // queda quieta respecto a ella y va con ella (LeaveOrbit, CarrierFrame).
         if (vessel_->orbiting && vessel_->orbiting->kind != Kind::Station && !AnyOnFoot())
@@ -5062,7 +5293,16 @@ SnapshotData GameSession::MakeSnapshot(int player) const {
         w.visited = from.visited;
         w.scanned = from.scanned;
         w.onFoot = from.onFoot;
+        w.aboard = from.aboard;
         w.avatar = from.avatar;
+        w.look = from.look;
+        w.sheet = from.sheet;
+        w.needs = from.needs;
+        w.activity = from.activity;
+        w.activityLeft = from.activityLeft;
+        w.apartmentLight = from.apartmentLight;
+        w.apartmentBlindOpen = from.apartmentBlindOpen;
+        w.connected = from.connected;
         w.lastStrike = from.lastStrike;
         w.strikeAge = from.strikeAge;
         w.cinematic = from.cinematic;
@@ -5143,12 +5383,21 @@ void GameSession::ApplySnapshot(const SnapshotData& d) {
         to.visited = w.visited;
         to.scanned = w.scanned;
         to.onFoot = w.onFoot;
+        to.aboard = w.aboard;
         to.avatar = w.avatar;
+        to.look = Sanitized(w.look);
+        to.sheet = w.sheet;
+        to.needs = w.needs;
+        to.activity = w.activity;
+        to.activityLeft = w.activityLeft;
+        to.apartmentLight = w.apartmentLight;
+        to.apartmentBlindOpen = w.apartmentBlindOpen;
+        to.connected = w.connected;
         to.lastStrike = w.lastStrike;
         to.strikeAge = w.strikeAge;
         to.cinematic = w.cinematic;
         to.firstPerson = firstPerson;
-        anyOnFoot = anyOnFoot || w.onFoot;
+        anyOnFoot = anyOnFoot || (w.onFoot && !w.aboard);
     }
     // La cubierta sale de su tipo: no viaja.
     if (anyOnFoot && (b.deck.boxes.empty() || b.deckKind != d.deckKind)) b.deck = MakeDeck(d.deckKind);
@@ -5222,15 +5471,303 @@ int GameSession::AboardConnected(int vessel) const {
 
 bool GameSession::InCombat(int vessel) const { return fleet_[static_cast<std::size_t>(vessel)].combatAge < rules_.world.logoutCalm; }
 
+// ---- Ficha y mando (docs/diseno-mantenimiento-avatar.md, apartado 3) ----
+
+std::size_t GameSession::IndexOfPlayer(const PlayerState& p) const {
+    for (std::size_t i = 0; i < players_.size(); ++i)
+        if (&players_[i] == &p) return i;
+    return 0;
+}
+
+void GameSession::Rename(int player, const std::string& id) {
+    PlayerState& p = players_[static_cast<std::size_t>(player)];
+    if (p.id == id) return;
+    for (Vessel& v : fleet_) {
+        if (v.owner == p.id) v.owner = id;
+        if (v.delegate == p.id) v.delegate = id;
+        if (v.commandOffer == p.id) v.commandOffer = id;
+    }
+    p.id = id;
+}
+
+int GameSession::PlayerById(const std::string& id) const {
+    for (std::size_t i = 0; i < players_.size(); ++i)
+        if (players_[i].id == id) return static_cast<int>(i);
+    return -1;
+}
+
+bool GameSession::PresentAboard(const std::string& id, int vessel) const {
+    const int p = PlayerById(id);
+    return p >= 0 && players_[static_cast<std::size_t>(p)].vessel == vessel && players_[static_cast<std::size_t>(p)].connected;
+}
+
+int GameSession::CommanderOf(int vessel) const {
+    const Vessel& v = fleet_[static_cast<std::size_t>(vessel)];
+    if (v.commander == CommandHolder::Subcaptain) return -1;
+    if (v.commander == CommandHolder::Player && PresentAboard(v.delegate, vessel)) return PlayerById(v.delegate);
+    return PresentAboard(v.owner, vessel) ? PlayerById(v.owner) : -1;
+}
+
+CrewBonus GameSession::VesselBonus(int vessel) const {
+    const int commander = CommanderOf(vessel);
+    if (commander < 0) return SubcaptainBonus(fleet_[static_cast<std::size_t>(vessel)].subcaptain.sheet);  // un NPC no tiene estado
+    CrewBonus bonus = AvatarBonus(players_[static_cast<std::size_t>(commander)].sheet);
+    const double state = ConditionBonus(ConditionOfPlayer(commander), world_.mode, rules_.needs);
+    for (double& b : bonus) b += state;
+    return bonus;
+}
+
+std::vector<int> GameSession::CrewAboard(int vessel) const {
+    std::vector<int> mates;
+    for (std::size_t i = 0; i < players_.size(); ++i) {
+        const PlayerState& p = players_[i];
+        if (p.vessel == vessel && p.connected && p.id != fleet_[static_cast<std::size_t>(vessel)].owner) mates.push_back(static_cast<int>(i));
+    }
+    return mates;
+}
+
+void GameSession::CheckCommand(int vessel) {
+    Vessel& v = fleet_[static_cast<std::size_t>(vessel)];
+    if (!v.commandOffer.empty() && !PresentAboard(v.commandOffer, vessel)) v.commandOffer.clear();
+    if (v.commander != CommandHolder::Player || PresentAboard(v.delegate, vessel)) return;
+    v.commander = CommandHolder::Owner;
+    v.delegate.clear();
+    Vessel* const current = vessel_;
+    vessel_ = &v;  // el aviso es para la tripulacion de esa nave; la burbuja en curso no cambia
+    Say("Quien tenía el mando ya no está: vuelve al dueño de la nave.");
+    vessel_ = current;
+}
+
+// El dueño cede el mando entero, a uno solo, o lo recupera: nunca en combate. A otro jugador hay que
+// ofrecerselo, y manda cuando acepta.
+CommandResult GameSession::GiveCommand(CommandHolder holder, int mate) {
+    CommandResult r;
+    const int vessel = IndexOf(*vessel_);
+    const auto refuse = [&](const std::string& why) {
+        r.why = why;
+        Say(why, Audience::Player);
+        return r;
+    };
+    if (pilot_->id != vessel_->owner) return refuse("Solo el dueño de la nave puede ceder el mando.");
+    if (InCombat(vessel)) return refuse("En combate no se puede ceder ni recuperar el mando.");
+    if (holder == CommandHolder::Player) {
+        const std::vector<int> mates = CrewAboard(vessel);
+        if (mate < 0 || mate >= static_cast<int>(mates.size())) return refuse("No hay nadie a bordo a quien ofrecer el mando.");
+        const PlayerState& other = players_[static_cast<std::size_t>(mates[static_cast<std::size_t>(mate)])];
+        vessel_->commandOffer = other.id;
+        Say(pilot_->name + " ofrece el mando a " + other.name + ".");
+    } else {
+        const bool changed = vessel_->commander != holder;
+        const bool offered = !vessel_->commandOffer.empty();
+        vessel_->commander = holder;
+        vessel_->delegate.clear();
+        vessel_->commandOffer.clear();
+        if (changed && holder == CommandHolder::Subcaptain) Say("El sub capitán " + vessel_->subcaptain.name + " toma el mando.");
+        else if (changed) Say(pilot_->name + " recupera el mando.");
+        else if (offered) Say(pilot_->name + " retira la oferta del mando.");
+    }
+    r.ok = true;
+    return r;
+}
+
+CommandResult GameSession::AnswerCommand(bool accept) {
+    CommandResult r;
+    const auto refuse = [&](const std::string& why) {
+        r.why = why;
+        Say(why, Audience::Player);
+        return r;
+    };
+    if (vessel_->commandOffer.empty() || vessel_->commandOffer != pilot_->id) return refuse("Nadie te ha ofrecido el mando.");
+    if (accept) {
+        if (InCombat(IndexOf(*vessel_))) return refuse("En combate no se puede tomar el mando.");
+        vessel_->commander = CommandHolder::Player;
+        vessel_->delegate = pilot_->id;
+        Say(pilot_->name + " toma el mando.");
+    } else {
+        Say(pilot_->name + " rechaza el mando.");
+    }
+    vessel_->commandOffer.clear();
+    r.ok = true;
+    return r;
+}
+
+// ---- Nutricion, descanso y viveres (docs/diseno-mantenimiento-avatar.md, apartados 4 y 7) ----
+
+namespace {
+
+bool HasSpot(const DeckPlan& deck, SpotKind kind) {
+    return std::any_of(deck.spots.begin(), deck.spots.end(), [kind](const DeckSpot& s) { return s.kind == kind; });
+}
+
+std::string NeedWarning(Need need, NeedLevel level, double emptyFor, const NeedRules& rules) {
+    const bool food = need == Need::Nutrition;
+    switch (level) {
+        case NeedLevel::Low: return food ? "Empiezas a tener hambre." : "Empiezas a tener sueño.";
+        case NeedLevel::Poor: return food ? "Tienes hambre: estás descuidado. Come en el comedor." : "Tienes sueño: estás descuidado. Duerme en un camarote.";
+        case NeedLevel::Bad: return food ? "Mucha hambre: ve a comer." : "Mucho sueño: ve a dormir.";
+        case NeedLevel::Empty: {
+            const int minutes = std::max(static_cast<int>(std::ceil((rules.criticalAfter - emptyFor) / 60.0)), 1);
+            return std::string(food ? "Nutrición" : "Descanso") + " a cero: en " + std::to_string(minutes) + " min tu estado será crítico.";
+        }
+        case NeedLevel::Critical: return food ? "Estado crítico: come ya." : "Estado crítico: duerme ya.";
+        default: return {};
+    }
+}
+
+}  // namespace
+
+const DeckSpot* GameSession::NearSpot() const {
+    if (!Aboard() || pilot_->station >= 0) return nullptr;
+    return SpotNear(Deck(), pilot_->avatar.position, rules_.needs.spotRange);
+}
+
+bool GameSession::CanEat(std::string* why) const {
+    const auto no = [why](const char* reason) {
+        if (why) *why = reason;
+        return false;
+    };
+    if (!Aboard()) return no("Para comer hay que estar dentro de la nave.");
+    if (!HasSpot(Deck(), SpotKind::Meal)) return no("Esta nave no tiene comedor.");
+    if (vessel_->phase != GamePhase::Flying) return no("Con la nave así no se puede comer.");
+    if (InCombat(IndexOf(*vessel_))) return no("En combate no se puede comer.");
+    if (vessel_->supplies <= 0.0 && !vessel_->creative) return no("Sin víveres: las expendedoras están vacías.");
+    return true;
+}
+
+// Se duerme atracada, con la nave detenida y sin peligro, o con otra persona a los mandos.
+bool GameSession::SafeToSleep() const {
+    if (vessel_->dockPhase == DockPhase::Docked) return true;
+    const int mine = IndexOf(*vessel_);
+    for (const PlayerState& p : players_)
+        if (&p != pilot_ && p.vessel == mine && p.connected && !p.onFoot && (p.seats & SeatBit(Seat::Pilot)) != 0) return true;
+    const ShipState& s = vessel_->ship;
+    const bool stopped = !vessel_->autopilot && s.warpSpeed <= 0.0 && (vessel_->orbiting || s.speed < rules_.needs.stoppedSpeed);
+    const bool danger = vessel_->warning || vessel_->inHeatZone || s.defense.heat > rules_.thermal.limit;
+    return stopped && !danger;
+}
+
+bool GameSession::CanSleep(std::string* why) const {
+    const auto no = [why](const char* reason) {
+        if (why) *why = reason;
+        return false;
+    };
+    if (!Aboard()) return no("Para dormir hay que estar dentro de la nave.");
+    if (!HasSpot(Deck(), SpotKind::Bed)) return no("Esta nave no tiene camarotes.");
+    if (vessel_->phase != GamePhase::Flying) return no("Con la nave así no se puede dormir.");
+    if (InCombat(IndexOf(*vessel_))) return no("En combate no se puede dormir.");
+    if (!SafeToSleep()) return no("Para dormir, la nave tiene que estar atracada o detenida y sin peligro, o llevar a otro a los mandos.");
+    return true;
+}
+
+CommandResult GameSession::StartActivity(Activity activity, bool anywhere) {
+    CommandResult r;
+    const bool eating = activity == Activity::Eating;
+    std::string why;
+    bool can = eating ? CanEat(&why) : CanSleep(&why);
+    if (can && !anywhere) {
+        const DeckSpot* spot = NearSpot();
+        can = spot && spot->kind == (eating ? SpotKind::Meal : SpotKind::Bed);
+        if (!can) why = eating ? "Acércate a la barra del comedor." : "Acércate a la cama de un camarote.";
+    }
+    if (!can) {
+        r.why = why;
+        Say(why, Audience::Player);
+        return r;
+    }
+    pilot_->activity = activity;
+    pilot_->activityLeft = Duration(activity, rules_.needs);
+    pilot_->station = -1;
+    pilot_->avatar.velocity = {};
+    Say(eating ? "Pides una ración con su bebida." : "Te acuestas. E para levantarte.", Audience::Player);
+    r.ok = true;
+    return r;
+}
+
+// El cuerpo del jugador en curso, en su nave. Solo cuenta lo jugado: ni desconectado, ni con la nave
+// perdida, ni en combate.
+void GameSession::StepNeeds(double seconds) {
+    PlayerState& p = *pilot_;
+    if (!p.connected || vessel_->phase != GamePhase::Flying) {
+        p.activity = Activity::None;
+        return;
+    }
+    const NeedRules& rules = rules_.needs;
+    if (p.activity != Activity::None) {
+        const bool eating = p.activity == Activity::Eating;
+        std::string why;
+        if (!p.onFoot || !p.aboard) {
+            p.activity = Activity::None;
+        } else if (eating ? !CanEat(&why) : !CanSleep(&why)) {
+            p.activity = Activity::None;
+            Say((eating ? "Dejas la comida. " : "Te despiertas. ") + why, Audience::Player);
+        }
+    }
+    if (InCombat(IndexOf(*vessel_))) return;
+    Pass(p.needs, seconds, rules);
+    if (p.activity != Activity::None) {
+        p.activityLeft -= seconds;
+        if (p.activityLeft <= 0.0) {
+            const bool eating = p.activity == Activity::Eating;
+            p.needs.Fill(eating ? Need::Nutrition : Need::Rest);
+            p.activity = Activity::None;
+            p.activityLeft = 0.0;
+            Say(eating ? "Has comido: nutrición al máximo." : "Has dormido: descanso al máximo.", Audience::Player);
+        }
+    }
+    // Avisos: uno al cruzar cada marca y, desde la insistente, uno cada cierto tiempo.
+    for (std::size_t i = 0; i < p.warned.size(); ++i) {
+        const Need need = static_cast<Need>(i);
+        const NeedLevel level = LevelOf(p.needs, need, rules);
+        bool say = level > p.warned[i];
+        if (level != p.warned[i]) {
+            p.remind[i] = 0.0;
+        } else if (level >= NeedLevel::Bad) {
+            p.remind[i] += seconds;
+            say = p.remind[i] >= (level == NeedLevel::Bad ? rules.insistentEvery : rules.urgentEvery);
+            if (say) p.remind[i] = 0.0;
+        }
+        p.warned[i] = level;
+        if (say) Say(NeedWarning(need, level, p.needs.EmptyFor(need), rules), Audience::Player);
+    }
+}
+
+// Lo que come el personal de la nave en curso en esas horas de a bordo. Atracada, repone la reserva:
+// por ahora en cualquier estacion propia, hasta que exista el modulo Habitat.
+void GameSession::StepSupplies(double shipHours) {
+    Vessel& v = *vessel_;
+    if (v.phase != GamePhase::Flying) return;
+    const SupplyRules& rules = rules_.supplies;
+    if (v.dockPhase == DockPhase::Docked) {
+        const double full = SupplyReserve(rules);
+        if (SupplyMonths(rules, rules.shipCrew, full - v.supplies) > 0.01) Say("Atracada: la reserva de víveres se repone.");
+        v.supplies = std::max(v.supplies, full);
+        v.suppliesWarned = 0;
+        return;
+    }
+    if (!v.creative) v.supplies = std::max(v.supplies - SupplyUse(rules, rules.shipCrew, shipHours), 0.0);
+    const double months = SupplyMonths(rules, rules.shipCrew, v.supplies);
+    const int stage = v.supplies <= 0.0 ? 3 : months < rules.warnMonths[1] ? 2 : months < rules.warnMonths[0] ? 1 : 0;
+    if (stage > v.suppliesWarned) {
+        if (stage == 3) Say("Sin víveres: las expendedoras están vacías. Atraca para reponerlos.");
+        else Say("Quedan víveres para menos de " + std::to_string(static_cast<int>(rules.warnMonths[static_cast<std::size_t>(stage - 1)])) + (stage == 2 ? " mes." : " meses.") + " Se reponen al atracar.");
+    }
+    v.suppliesWarned = stage;
+}
+
 void GameSession::RestorePlayer(int player, const PlayerSave& saved) {
     if (player < 0 || player >= static_cast<int>(players_.size())) return;
     const World& w = bubbles_.front().engine->GetWorld();
     PlayerState& p = players_[static_cast<std::size_t>(player)];
-    p.id = SafePlayerId(saved.id);
+    Rename(player, SafePlayerId(saved.id));
     p.name = saved.name;
     p.analysisUsed = saved.analysisUsed;
     p.cursorUsed = saved.cursorUsed;
     p.kills = saved.kills;
+    p.look = Sanitized(saved.look);
+    p.sheet = saved.sheet;
+    p.needs = saved.needs;
+    p.activity = Activity::None;
+    p.warned = {};
     p.collected = saved.collected;
     p.known = saved.knownSystems;
     p.known.resize(w.state.size(), 0);
@@ -5253,7 +5790,7 @@ bool GameSession::RestoreWorld(const WorldSave& world, std::string* error) {
         if (fleet_[i].phase == GamePhase::Flying) fleet_[i].phase = GamePhase::Away;
         players_[i].connected = false;
         players_[i].seats = 0;
-        players_[i].id = "local-" + std::to_string(fleet_[i].id);
+        Rename(static_cast<int>(i), "local-" + std::to_string(fleet_[i].id));
         players_[i].dialogue.Stop();
     }
     return true;
@@ -5265,11 +5802,13 @@ void GameSession::PlayerLeft(int player) {
     if (!p.connected) return;
     p.connected = false;
     p.seats = 0;
+    p.activity = Activity::None;
     const int vessel = p.vessel;
     PlayerState* last = nullptr;
     for (PlayerState& other : players_)
         if (other.vessel == vessel && other.connected) last = &other;
     if (AboardConnected(vessel) == 1) last->seats = kAllSeats;  // el que queda solo lo lleva todo
+    CheckCommand(vessel);
     if (AboardConnected(vessel) > 0) return;
     // No queda nadie: la nave se para y espera. Saldra del mundo cuando deje de estar en combate.
     const Using ship(*this, vessel);
@@ -5573,7 +6112,7 @@ CommandResult GameSession::Execute(const ShipCommand& c) {
         case T::DeployPower: r.ok = DeployPower(c.target); break;
         case T::DeployShipyard: r.ok = DeployShipyard(); break;
         case T::Interact: r.ok = Interact(c.target); break;
-        case T::UpgradeStation: r.ok = c.index >= static_cast<int>(ModuleKind::Collector) && UpgradeStation(c.value, static_cast<ModuleKind>(c.index)); break;
+        case T::UpgradeStation: r.ok = c.index >= static_cast<int>(ModuleKind::Generator) && UpgradeStation(c.value, static_cast<ModuleKind>(c.index)); break;
         case T::DeployDrones: r.ok = DeployDrones(c.target); break;
         case T::RecallDrones:
             RecallDrones();
@@ -5625,6 +6164,9 @@ CommandResult GameSession::Execute(const ShipCommand& c) {
             break;
         case T::Disembark: r.ok = Disembark(); break;
         case T::Board: r.ok = Board(c.value != 0); break;
+        case T::Eat: r = StartActivity(Activity::Eating, c.value != 0); break;
+        case T::Sleep: r = StartActivity(Activity::Sleeping, c.value != 0); break;
+        case T::WalkAboard: r.ok = WalkAboard(); break;
         case T::InstallModule:
             if (within(static_cast<int>(ShipModuleKind::Count))) r.ok = InstallModule(c.index, static_cast<ShipModuleKind>(c.value), &r.why);
             else r.why = "Tipo desconocido";
@@ -5660,6 +6202,12 @@ CommandResult GameSession::Execute(const ShipCommand& c) {
         case T::Cinematic:
             SetCinematic(c.value != 0);
             r.ok = true;
+            break;
+        case T::GiveCommand:
+            if (within(static_cast<int>(CommandHolder::Count))) r = GiveCommand(static_cast<CommandHolder>(c.value), c.index);
+            break;
+        case T::AnswerCommand:
+            if (within(2)) r = AnswerCommand(c.value != 0);
             break;
         case T::Count: break;
     }

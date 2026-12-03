@@ -1,0 +1,21 @@
+Pieles del tripulante de Nebulosa (Epsilon Infinite)
+====================================================
+
+areola.png es obra propia: la dibuja assets/modelos/avatar/generar_areola.py desde cero, sin ninguna imagen
+de terceros. Va bajo Creative Commons Atribucion-CompartirIgual 4.0 (CC BY-SA 4.0), Copyright (C) 2026
+Chircoric.
+
+piel_color_clara_0..2.png y piel_color_oscura_0..2.png salen de seis pieles fotograficas del sistema de
+MakeHuman (young, middleage y old de caucasian_female y de african_female), que sus autores publicaron como
+CC0 1.0 en septiembre de 2020:
+
+  Data Collection AB, Joel Palmius y Jonas Hauquier. https://www.makehumancommunity.org
+  «This asset was explicitly released as CC0 in september 2020»
+
+El material original sigue siendo CC0. Lo hecho aqui sobre el (dividir por el tono medio, borrar el pelo
+rapado, los ojos pintados y la zona de la cadera, con assets/modelos/avatar/generar_piel_mh.py) y
+piel_normal.png y piel_orm.png, hechas por el mismo guion, van bajo CC BY-SA 4.0, Copyright (C) 2026
+Chircoric.
+
+SPDX-License-Identifier: CC-BY-SA-4.0
+Texto legal: LICENSES/CC-BY-SA-4.0.txt del repositorio, o https://creativecommons.org/licenses/by-sa/4.0/legalcode.es

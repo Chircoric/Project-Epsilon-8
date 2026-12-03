@@ -1,13 +1,15 @@
 Modelos y texturas de Nebulosa (Epsilon Infinite)
 ==========================================
 
-Todo lo de esta carpeta (modelos .gltf y .bin, y las texturas de texturas/) es obra original
-de Chircoric, bajo la licencia Creative Commons Atribucion-CompartirIgual 4.0 (CC BY-SA 4.0).
+Todo lo de esta carpeta (modelos .gltf y .bin, y las texturas de texturas/ y texturas_puente/) es obra original
+de Chircoric, bajo la licencia Creative Commons Atribucion-CompartirIgual 4.0 (CC BY-SA 4.0), salvo el material
+CC0 de MakeHuman del que parten el cuerpo y diez peinados de avatar.bin y las imagenes de pelo/ (ver
+pelo/LICENCIA-pelo.txt y LICENCIAS.md del repositorio).
 
 SPDX-License-Identifier: CC-BY-SA-4.0
 Copyright (C) 2026 Chircoric
 
 Texto legal: LICENSES/CC-BY-SA-4.0.txt del repositorio, o https://creativecommons.org/licenses/by-sa/4.0/legalcode.es
 
-Las texturas (color, normal y orm) se generan por codigo; no hay texturas de terceros.
+Las texturas (color, normal y orm) se generan por codigo; las unicas de terceros son las del pelo (CC0).
 Los fuentes .blend y los scripts de construccion estan en assets/modelos/ del repositorio.

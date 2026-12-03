@@ -18,10 +18,13 @@
 
 #include "epsilon/Engine.h"
 #include "game/Anomalies.h"
+#include "game/Avatar.h"
 #include "game/Balance.h"
 #include "game/Combat.h"
+#include "game/Crew.h"
 #include "game/Defense.h"
 #include "game/Economy.h"
+#include "game/Needs.h"
 #include "game/OnFoot.h"
 #include "game/Ship.h"
 #include "game/ShipWreck.h"
@@ -152,6 +155,11 @@ enum class CommandType : int {
     AnalysisUsed,
     CursorUsed,
     Cinematic,        // value: 0 o 1
+    WalkAboard,       // levantarse y andar por dentro de la nave
+    GiveCommand,      // el dueño cede el mando: value: CommandHolder; index: cual de los de a bordo (CrewAboard), desde 0
+    AnswerCommand,    // value: 1 acepta el mando que le han ofrecido, 0 lo rechaza
+    Eat,              // come en el comedor de su nave. value: 1 = desde cualquier punto (pruebas)
+    Sleep,            // duerme en un camarote de su nave. value: 1 = desde cualquier punto (pruebas)
     Count
 };
 
@@ -311,6 +319,17 @@ struct Vessel {
     bool inHeatZone = false;
     bool creative = false;
 
+    // Quien manda (docs/diseno-mantenimiento-avatar.md, apartado 3): las mejoras de su ficha se aplican a la nave.
+    std::string owner;         // el id del jugador dueño
+    CommandHolder commander = CommandHolder::Owner;
+    std::string delegate;      // con CommandHolder::Player, el jugador que lo lleva
+    std::string commandOffer;  // a quien se le ha ofrecido y aun no ha contestado
+    Subcaptain subcaptain;     // el NPC de esta nave: manda cuando no lo hace un jugador
+
+    // Viveres (apartado 7): lo que come su personal, segun el reloj de a bordo.
+    double supplies = 0;       // kt
+    int suppliesWarned = 0;    // cuantos avisos de escasez lleva dados: no se guarda
+
     // Atraque.
     DockPhase dockPhase = DockPhase::None;
     int dockWanted = -1;       // estacion a la que atracar al acabar la ruta
@@ -389,7 +408,24 @@ struct PlayerState {
     std::set<std::uint64_t> scanned;
     int kills = 0;
     bool onFoot = false, firstPerson = false;
+    // Su apartamento en el anillo: el ventanal rotor1_anillo_ventana_jugador_N del modelo (N = indice + 1). Con la
+    // luz encendida y la persiana abierta brilla por fuera mas que los vecinos; si no, se ve apagado.
+    bool apartmentLight = false, apartmentBlindOpen = true;
+    // A pie dentro de su propia nave (la cubierta interior de su clase, InteriorOf) y no en la estacion.
+    // Se puede ir por dentro con la nave volando: no la retiene ni frena el tiempo.
+    bool aboard = false;
     eps::HumanoidState avatar;
+    // Sentado en un puesto del puente (indice en DeckPlan::stations), relevando a su tripulante; -1, de pie. Sentado no
+    // anda: mira alrededor y E le levanta.
+    int station = -1;
+    AvatarLook look;            // como se le ve a pie (Avatar.h): lo elige el jugador
+    CrewSheet sheet;            // sus cuatro estadisticas; empiezan a cero (Crew.h)
+    Needs needs;                // nutricion y descanso (Needs.h); empiezan llenas
+    Activity activity = Activity::None;
+    double activityLeft = 0;    // s para acabar de comer o de dormir
+    // Los avisos: hasta que marca se ha avisado de cada barra y cuanto hace del ultimo. No se guardan.
+    std::array<NeedLevel, kNeedCount> warned{};
+    std::array<double, kNeedCount> remind{};
     StrikeMark lastStrike;
     double strikeAge = 1e9;     // s reales desde su ultimo impacto en una anomalia
     bool cinematic = false;
@@ -434,7 +470,7 @@ struct Bubble {
     std::mt19937 fx;
     // La cubierta de la estacion donde hay alguien a pie.
     DeckPlan deck;
-    StationKind deckKind = StationKind::Power;
+    StationKind deckKind = StationKind::Main;
     std::vector<Person> crew;
 };
 
@@ -451,8 +487,15 @@ struct PlayerWire {
     std::deque<std::string> log;
     std::vector<char> known, visited;
     std::set<std::uint64_t> scanned;
-    bool onFoot = false;
+    bool onFoot = false, aboard = false;
     eps::HumanoidState avatar;
+    AvatarLook look;
+    CrewSheet sheet;
+    Needs needs;
+    Activity activity = Activity::None;
+    double activityLeft = 0;
+    bool apartmentLight = false, apartmentBlindOpen = true;
+    bool connected = true;
     StrikeMark lastStrike;
     double strikeAge = 1e9;
     bool cinematic = false;
@@ -471,7 +514,7 @@ struct SnapshotData {
     std::vector<ImpactFlash> impacts;
     std::vector<LostPiece> lostPieces;
     std::vector<Wreck> wrecks;
-    StationKind deckKind = StationKind::Power;
+    StationKind deckKind = StationKind::Main;
     std::vector<Person> crew;
     std::vector<Station> stations;
     int nextStation = 1;
@@ -514,6 +557,15 @@ public:
     int VesselId() const { return vessel_->id; }
     const Vessel& VesselAt(int index) const { return fleet_[static_cast<std::size_t>(index)]; }
     const PlayerState& PlayerAt(int index) const { return players_[static_cast<std::size_t>(index)]; }
+    void SetApartment(int player, bool light, bool blindOpen) {
+        PlayerState& p = players_[static_cast<std::size_t>(player)];
+        p.apartmentLight = light;
+        p.apartmentBlindOpen = blindOpen;
+    }
+    // Las puertas de acero de los ventanales del anillo (parachoques): cerradas mientras la nave del foco
+    // esta en combate; la consola las puede forzar para pruebas.
+    bool WindowShuttersClosed() const { return shutterTest_ || InCombat(IndexOf(*vessel_)); }
+    void SetShutterTest(bool closed) { shutterTest_ = closed; }
 
     // ---- Tripulacion (fase 3b): varios jugadores en la misma nave ----
     // El jugador del foco es el que mira y maneja desde fuera: suyos son Log(), el tutorial, el cuerpo a
@@ -580,10 +632,34 @@ public:
     bool RestoreWorld(const WorldSave& world, std::string* error = nullptr);
     // El identificador y el nombre de un jugador cualquiera (el servidor, al entrar uno nuevo).
     void NamePlayer(int player, const std::string& id, const std::string& name) {
-        players_[static_cast<std::size_t>(player)].id = SafePlayerId(id);
+        Rename(player, SafePlayerId(id));
         players_[static_cast<std::size_t>(player)].name = name;
     }
     std::uint32_t Seed() const { return world_.seed; }
+
+    // ---- Ficha y mando (docs/diseno-mantenimiento-avatar.md, apartado 3) ----
+    // Quien lleva el mando de una nave: el jugador (su indice) o -1, el sub capitan NPC. Lo lleva su dueño
+    // si va a bordo y conectado, o aquel a quien se lo haya cedido; si no, el sub capitan.
+    int CommanderOf(int vessel) const;
+    CrewBonus VesselBonus(int vessel) const;  // lo que su mando le suma a la nave
+    // Los otros jugadores conectados a bordo, a quienes el dueño puede ceder el mando (indices en orden).
+    std::vector<int> CrewAboard(int vessel) const;
+    int PlayerById(const std::string& id) const;  // -1 si no esta en la partida
+    bool OwnsVessel(int player, int vessel) const { return players_[static_cast<std::size_t>(player)].id == fleet_[static_cast<std::size_t>(vessel)].owner; }
+    // La ficha de un jugador o la del sub capitan de una nave. Por ahora solo las cambian la consola y las pruebas.
+    void SetSheet(int player, const CrewSheet& sheet) { players_[static_cast<std::size_t>(player)].sheet = sheet; }
+    void SetSubcaptainSheet(int vessel, const CrewSheet& sheet) { fleet_[static_cast<std::size_t>(vessel)].subcaptain.sheet = sheet; }
+
+    // ---- Nutricion, descanso y viveres (mismo documento, apartados 4 y 7) ----
+    Condition ConditionOfPlayer(int player) const { return ConditionOf(players_[static_cast<std::size_t>(player)].needs, rules_.needs); }
+    // El sitio para comer o dormir que el jugador del foco tiene a mano dentro de su nave, o nullptr.
+    const DeckSpot* NearSpot() const;
+    // Si el jugador del foco puede comer o dormir ahora, esté donde esté dentro de la nave; si no, why dice por que.
+    bool CanEat(std::string* why = nullptr) const;
+    bool CanSleep(std::string* why = nullptr) const;
+    // Por ahora solo las cambian la consola y las pruebas.
+    void SetNeeds(int player, const Needs& needs) { players_[static_cast<std::size_t>(player)].needs = needs; }
+    void SetSupplies(int vessel, double kilotonnes) { fleet_[static_cast<std::size_t>(vessel)].supplies = std::max(kilotonnes, 0.0); }
 
     // Ejecuta una orden del jugador. Es la unica puerta por la que la interfaz y la consola cambian
     // la partida; los metodos de abajo siguen ahi para las pruebas y para la propia sesion.
@@ -693,11 +769,43 @@ public:
     bool OnFoot() const { return pilot_->onFoot; }
     bool CanBoard() const;
     const eps::HumanoidState& Player() const { return pilot_->avatar; }
+    eps::HumanoidState& Player() { return pilot_->avatar; }  // para las pruebas (comando «pisar»)
     const eps::HumanoidRules& PersonRules() const { return body_; }
     const std::vector<Person>& Crew() const { return bubble_->crew; }
-    const DeckPlan& Deck() const { return bubble_->deck; }
+    // La cubierta que pisa el jugador del foco: el interior de su nave o la de la estacion.
+    const DeckPlan& Deck() const { return pilot_->aboard ? InteriorOf(IndexOf(*vessel_)) : bubble_->deck; }
+
+    // Por dentro de la nave: levantarse de los mandos y andar por su interior, tambien en vuelo. La nave
+    // sigue con lo que llevaba (rumbo, piloto automatico); nadie la gira mientras el piloto no vuelva a
+    // su consola. Con E junto a una consola se ocupa su puesto (la de pilotaje devuelve a los mandos);
+    // junto a la esclusa, con la nave atracada, se baja a la estacion.
+    bool WalkAboard();
+    bool Aboard() const { return pilot_->onFoot && pilot_->aboard; }
+    const DeckPlan& InteriorOf(int vessel) const;
+    const DeckConsole* NearConsole() const;  // la del jugador del foco, a mano
+    // El puesto con silla del puente que el jugador del foco tiene a mano para relevar a su tripulante (-1, ninguno), y
+    // en el que esta sentado (-1, de pie).
+    int NearStation() const;
+    int SeatedStation() const { return pilot_->station; }
+    bool NearAirlock() const;                // en la nave: junto a la esclusa y atracada
+
+    // El aspecto de cada jugador. Lo pone el servidor con lo que dice el cliente (saludo o mensaje Look).
+    void SetLook(int player, const AvatarLook& look);
+    const AvatarLook& Look() const { return pilot_->look; }
     StationKind DeckKind() const { return bubble_->deckKind; }
     eps::Vec3d DeckOrigin() const { return vessel_->ship.position; }  // km: la cubierta va donde esta la nave
+    // Giro de la cubierta en el mundo. A bordo va con la nave (su proa, +Z, es la -Z de la cubierta),
+    // asi que por las ventanas se ve lo que la nave tiene delante y a los lados. En una estacion, ninguno.
+    eps::Quatd DeckRotation() const { return Aboard() ? ShipDeckRotation() : eps::Quatd{}; }
+    // Un punto de la cubierta (m) en el mundo (km).
+    eps::Vec3d DeckPoint(const eps::Vec3d& metres) const { return (Aboard() ? ShipDeckOrigin() : DeckOrigin()) + DeckRotation().ToMatrix().TransformDirection(DeckToWorld(metres)); }
+    // Lo mismo para el interior de la nave aunque no se ande por el: la vista desde la silla del capitan.
+    eps::Quatd ShipDeckRotation() const { return vessel_->ship.orientation * eps::Quatd::FromAxisAngle({0, 1, 0}, 3.14159265358979); }
+    // El origen de la cubierta de la nave (km): no es el de la nave sino el del puente, que esta tras el ventanal
+    // (DeckPlan::origin). Lo que se dibuje con el giro de la cubierta de la nave parte de aqui.
+    eps::Vec3d ShipDeckOrigin() const { return DeckOrigin() + ShipDeckRotation().ToMatrix().TransformDirection(DeckToWorld(ShipInterior().origin)); }
+    eps::Vec3d ShipDeckPoint(const eps::Vec3d& metres) const { return ShipDeckOrigin() + ShipDeckRotation().ToMatrix().TransformDirection(DeckToWorld(metres)); }
+    const DeckPlan& ShipInterior() const { return InteriorOf(IndexOf(*vessel_)); }
     bool FirstPerson() const { return pilot_->firstPerson; }
     void ToggleFootView() { pilot_->firstPerson = !pilot_->firstPerson; }
 
@@ -729,7 +837,7 @@ public:
     // Partidas guardadas. Si la nave acaba de perderse, se guarda como esta, con una marca: al cargar, reaparece.
     // Quien juega: su identificador (el nombre de su archivo en la partida) y como se llama.
     void SetPlayer(const std::string& id, const std::string& name) {
-        pilot_->id = SafePlayerId(id);
+        Rename(static_cast<int>(IndexOfPlayer(*pilot_)), SafePlayerId(id));
         pilot_->name = name;
     }
     const std::string& PlayerId() const { return pilot_->id; }
@@ -868,6 +976,14 @@ public:
     void SetCinematic(bool on);
     // La toma esta en marcha: modo activo e impacto reciente (segundos reales).
     bool CinematicView() const;
+    // Modo foto (orden "foto" de la consola): sin interfaz, sin nave, sin niebla y con la camara
+    // en el ojo de la nave, para comparar el aspecto de un astro con otras imagenes.
+    // Es compartido entre sesiones: la consola actua sobre la autoridad y el dibujo lee la del cliente.
+    static inline bool photo = false;
+    // Vista cine (tecla P, orden "cine"): esconde la interfaz, la reticula y la propia nave para mirar
+    // o capturar el paisaje. A diferencia del modo foto no mueve la nave ni quita la niebla, y se sigue
+    // pilotando con las mismas teclas.
+    static inline bool cinema = false;
     double StrikeAge() const { return pilot_->strikeAge; }
     // Donde va la camara de la toma y hacia donde mira (+Z adelante, -Y arriba). false sin toma.
     bool CinematicShot(eps::Vec3d& eye, eps::Quatd& look) const;
@@ -1069,10 +1185,25 @@ private:
     void UsePlayer(int player);  // el jugador, con su nave
     int HolderOf(int vessel, Seat seat) const;
     int PrimaryOf(int vessel) const;
-    bool AnyOnFoot() const;
+    bool AnyOnFoot() const;   // alguien de la nave en curso, a pie en la estacion (no dentro de la nave)
+    bool AnyWalking() const;  // alguien de la nave en curso, a pie donde sea
+    const DeckPlan& DeckOf(const PlayerState& p) const { return p.aboard ? InteriorOf(p.vessel) : bubble_->deck; }
+    mutable std::map<int, DeckPlan> interiors_;  // un interior por clase y tamano: sale de la clase, no viaja
     void BoardAll();
     void StepCrewOnFoot(double realSeconds);
     void SyncCrew(int vessel);
+    std::size_t IndexOfPlayer(const PlayerState& p) const;
+    // Cambia el id de un jugador: sus naves y lo que tenga del mando pasan al nuevo.
+    void Rename(int player, const std::string& id);
+    bool PresentAboard(const std::string& id, int vessel) const;  // jugador conectado en esa nave
+    void CheckCommand(int vessel);  // si quien tenia el mando ya no esta, vuelve a su dueño
+    CommandResult GiveCommand(CommandHolder holder, int mate);
+    CommandResult AnswerCommand(bool accept);
+    // Nutricion, descanso y viveres, sobre el jugador y la nave en curso.
+    bool SafeToSleep() const;
+    CommandResult StartActivity(Activity activity, bool anywhere);
+    void StepNeeds(double seconds);       // s reales jugados
+    void StepSupplies(double shipHours);  // horas del reloj de a bordo
     CommandResult Execute(const ShipCommand& command);  // la orden, ya comprobado quien la da
     int IndexOf(const Vessel& v) const;
     // Trabaja sobre otra nave mientras viva, y luego vuelve a la que estaba en curso.
@@ -1089,6 +1220,7 @@ private:
         PlayerState* pilot;
     };
     bool saveWanted_ = false, saveLost_ = false;
+    static inline bool shutterTest_ = false;  // prueba de consola: vale para todo el proceso (servidor y copia que se dibuja)
 
     // Paso fijo: tiempo real aun sin simular y mando acumulado desde el ultimo paso.
     double fixedPending_ = 0;

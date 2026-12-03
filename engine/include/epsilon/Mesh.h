@@ -17,11 +17,25 @@ struct MeshVertex {
     Vec3f position;
     Vec3f normal;
     float u = 0, v = 0;
+    float u2 = 0, v2 = 0;  // segunda UV, sin repetir: la del mapa horneado (relieve fino, oclusion, aristas)
 };
+
+// El cierre de los parpados de un vertice (cuanto baja en Y y avanza en Z al cerrar) en un float, para v2:
+// dos medios flotantes. mesh.hlsl lo deshace solo en las instancias con blinkSeed > 0.
+float PackBlink(float dy, float dz);
+// Cuanto cierra los parpados un tripulante en el instante t (s), de 0 a 1: un parpadeo cada 2 a 6 s, de
+// 0,2 s, distinto segun la semilla.
+float BlinkAmount(double t, float seed);
+// Pruebas: con 0 a 1, todos los tripulantes se quedan con los parpados asi; con un negativo, parpadean solos.
+void ForceBlink(float amount);
 
 struct MeshData {
     std::vector<MeshVertex> vertices;
     std::vector<std::uint32_t> indices;  // tres por triangulo
+    // Con censorBlur > 0 la malla es piel a la vista: el backend la dibuja y despues cambia por una copia
+    // muy desenfocada los pixeles visibles segun el peso de cada vertice, que va en u2 (0 nitido, 1
+    // tapado del todo). censorBlur es el radio del desenfoque, en unidades de la malla.
+    float censorBlur = 0;
 };
 
 // Mayor distancia de un vertice al origen de la malla.

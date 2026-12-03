@@ -9,9 +9,14 @@
 
 #include <string>
 
+#include "game/Avatar.h"
+
 namespace game {
 
-enum class GraphicsQuality : int { Low, Medium, High, Ultra, Count };
+// Seis niveles, del mas ligero al mas pesado. Minima, para graficas integradas; Cinematica, para fotos y
+// video: supermuestreo y todo al maximo, sin buscar 60 fps. En ajustes.txt va como "graficos N" (0..5);
+// la linea antigua "calidad N" (0 Baja .. 3 Ultra) se sigue leyendo.
+enum class GraphicsQuality : int { Minimal, Low, Medium, High, Ultra, Cinematic, Count };
 
 struct QualityProfile {
     const char* name;
@@ -63,13 +68,30 @@ struct GraphicsOptions {
     int hullDamage = 2;     // 0..3: como QualityProfile::hullDamage
     bool shadows = true;    // la nave se da sombra a si misma
     int destruction = 1;    // 0..2: DestructionLevel
+    // Las camaras de la nave en las pantallas del puente (modo realista): tres vistas mas que dibujar.
+    // Apagadas, los monitores se quedan en negro.
+    bool shipCameras = true;
+    // Suavizado temporal (SdlGpuBackend::SetTaa): junta los fotogramas para quitar dientes y parpadeos.
+    bool taa = true;
+    // Oclusion ambiental en pantalla (SdlGpuBackend::SetAmbientOcclusion): rincones y juntas mas oscuros.
+    bool ambientOcclusion = true;
+    // Horneado de los planetas cercanos (SdlGpuBackend::SetPlanetBake): al acercarse, la superficie de un planeta
+    // solido se pinta una vez en una textura y se lee en vez de calcularla en cada fotograma. planetBake es el
+    // indice en kPlanetBakeWidths (0 = apagado) y bakeDistance el de kBakeDistances (a cuantos radios empieza).
+    int planetBake = 3;
+    int bakeDistance = 1;
     bool operator==(const GraphicsOptions&) const = default;
 };
 
 // Cada opcion de la pestaña, para HudActionType::Graphics.
-enum class GraphicsOption : int { RenderScale, Bloom, Film, Surfaces, Lighting, HullDamage, Shadows, Destruction };
+enum class GraphicsOption : int { RenderScale, Bloom, Film, Surfaces, Lighting, HullDamage, Shadows, Destruction, ShipCameras, PlanetBake, BakeDistance, Taa, AmbientOcclusion };
 
-inline constexpr int kRenderScales[] = {50, 67, 75, 100};
+// Por encima de 100, supermuestreo: la escena se pinta mas grande y se reduce al componer.
+inline constexpr int kRenderScales[] = {50, 67, 75, 100, 150, 200};
+inline constexpr int kRenderScaleCount = static_cast<int>(sizeof(kRenderScales) / sizeof(kRenderScales[0]));
+inline constexpr int kMaxRenderScale = kRenderScales[kRenderScaleCount - 1];
+inline constexpr int kPlanetBakeWidths[] = {0, 1024, 2048, 4096};   // ancho de la textura; el alto es la mitad
+inline constexpr int kBakeDistances[] = {4, 8, 16, 32};             // en radios del planeta
 
 GraphicsOptions OptionsOf(GraphicsQuality quality);
 
@@ -86,12 +108,15 @@ inline constexpr int kUiScaleCount = static_cast<int>(sizeof(kUiScales) / sizeof
 enum class HudPanel : int {
     Ship, Cargo, Sensors, Target, Radar, Structure, Suns,   // modo experto
     MiniShip, MiniSignals, MiniTarget, MiniDetails,          // modo minimalista
+    Captain, MiniCaptain,                                    // quien manda la nave; las nuevas, siempre al final
     Count
 };
 
 inline constexpr unsigned PanelBit(HudPanel p) { return 1u << static_cast<int>(p); }
-// De serie, todo abierto menos la ventana de detalles del modo minimalista.
-inline constexpr unsigned kDefaultFolded = PanelBit(HudPanel::MiniDetails);
+// De serie, todo abierto menos la ventana de detalles del modo minimalista y la del capitan.
+inline constexpr unsigned kDefaultFolded = PanelBit(HudPanel::MiniDetails) | PanelBit(HudPanel::Captain) | PanelBit(HudPanel::MiniCaptain);
+// Las que habia antes de que ajustes.txt dijera cuantas conocia: las posteriores salen como de serie.
+inline constexpr int kPanelsBeforeCount = static_cast<int>(HudPanel::Captain);
 
 struct GameSettings {
     GraphicsQuality quality = GraphicsQuality::High;
@@ -107,10 +132,19 @@ struct GameSettings {
     // Identificador de este jugador en las partidas (su archivo en jugadores/). El juego lo crea al
     // azar la primera vez; vacio = aun no tiene.
     std::string playerId;
+    std::string playerName;  // vacio: "Piloto"
+    // Su aspecto a pie (Avatar.h): el mismo en todas las partidas, propias o de otros.
+    AvatarLook look;
+    // Armaduras desbloqueadas, un bit por AvatarArmor. Las de serie (kArmorFree) siempre lo estan.
+    std::uint32_t armorUnlocked = kArmorFree;
     // Sin elegir, la partida se ve como siempre: en modo experto.
     bool Minimal() const { return uiStyle == UiStyle::Minimal; }
     bool Folded(HudPanel p) const { return (folded & PanelBit(p)) != 0; }
 };
+
+// Pliega o despliega una ventana. La del capitan no cabe en su columna con otra grande abierta (la
+// bodega en experto, la nave en minimalista): al abrir una de las dos se pliega la otra.
+void TogglePanel(GameSettings& settings, HudPanel panel);
 
 // Una linea por dato, como la partida. Lo que no se entiende se ignora y queda por defecto.
 std::string WriteSettings(const GameSettings& settings);

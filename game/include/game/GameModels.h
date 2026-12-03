@@ -8,15 +8,40 @@
 #pragma once
 
 #include <functional>
+#include <map>
 
 #include "epsilon/Models.h"
 #include "game/Anomalies.h"
+#include "game/Avatar.h"
 #include "game/HullZones.h"
 #include "game/ShipModules.h"
 #include "game/OnFoot.h"
 #include "game/Stations.h"
+#include "game/SurfaceMaterials.h"
 
 namespace game {
+
+// El puente modelado en Blender: sus piezas (en los ejes de la cubierta) y las texturas propias que traen (las
+// pantallas, el suelo, la boveda...), por la ruta de su imagen. Las piezas con imagen conservan su UV del glTF;
+// las demas llevan la textura de su Surface, proyectada en metros.
+struct BridgeAsset {
+    std::vector<eps::ImportedPart> parts;
+    std::map<std::string, eps::TextureId> textures;
+    // Los fotogramas de la animacion de las pantallas (pantallas_puente_color.png y _anim_N.png): en Ultra se ciclan.
+    // El primero es la imagen fija. Vacio: pantallas quietas.
+    std::vector<eps::TextureId> screenFrames;
+};
+
+// El apartamento A (apartamento.gltf): sus piezas, en sus ejes y en metros, y sus texturas por la ruta de su imagen.
+// La pieza "ventanal" lleva UV de 0 a 1 y recibe la imagen de la camara de fuera (ApartmentView).
+struct ApartmentAsset {
+    std::vector<eps::ImportedPart> parts;
+    std::map<std::string, eps::TextureId> textures;
+};
+
+// Las piezas de puente.gltf que no van en el interior fijo: las de las sillas de puesto (las coloca y gira el juego)
+// y los cristales holograficos (se dibujan sumando su luz).
+inline bool BridgeLivePart(const std::string& name) { return name.rfind("silla_puesto", 0) == 0 || name.rfind("holo_", 0) == 0; }
 
 struct GameAssets {
     eps::ModelRef ship;      // cada pieza lleva sus triangulos en collision: ahi se clavan los crateres
@@ -42,6 +67,10 @@ struct GameAssets {
     eps::ModelRef origami;
     std::shared_ptr<const eps::ModelAnimation> origamiDeploy;
     std::vector<int> origamiTrack;
+    // Estacion principal, de nivel 2 (modelos/estacion_principal.gltf): modular, con ocho huecos de
+    // modulo (nodos hueco_1..hueco_8) y la esclusa de atraque (nodo atraque). Eje en Y; ~0,4 km de largo.
+    // Sin el archivo, es nulo.
+    eps::ModelRef mainStation;
     // Bahia de drones (modelos/bahia_drones.gltf) y dron minero (modelos/dron.gltf), en metros, ejes
     // del motor: la bahia con la base en el origen y -Y hacia fuera del casco; el dron con la proa a +Z
     // y -Y arriba. droneSpots son los puestos de los drones posados (nodos "dron_1", "dron_2").
@@ -65,12 +94,49 @@ struct GameAssets {
     std::vector<eps::MeshId> debris;  // polvo de la nebulosa y restos
     eps::ModelRef powerDeck;              // la cubierta, en metros: lo mismo que se pisa
     eps::ModelRef pilot, crew;            // personas de 1,8 m, con los pies en el origen
+    // Los modulos del interior de las naves (modelos/interior.gltf), sin subir: cada plano los coloca
+    // y estira a su medida (BuildInteriorModel). Vacio: el interior se dibuja con sus cajas.
+    std::shared_ptr<const std::vector<eps::ImportedPart>> interior;
+    // El puente grande modelado en Blender (modelos/puente.gltf, assets/modelos/puente), en los ejes de la
+    // cubierta. Vacio: el puente se dibuja con las piezas de MakeBridgeShell.
+    std::shared_ptr<BridgeAsset> bridge;
+    std::shared_ptr<ApartmentAsset> apartment;  // nulo sin apartamento.gltf
+    // Texturas de material del interior (MakeSurfaceImages), por Surface, con sus mapas puestos con
+    // SetTextureMaps. 0 = sin textura: la pieza se dibuja lisa.
+    std::array<eps::TextureId, kSurfaceCount> surfaces{};
+    // Mapas horneados de cada modulo (modelos/interior_horneado_<modulo>.png), por nombre de modulo:
+    // relieve fino, oclusion y aristas vivas sobre la UV del glTF. Los modulos sin imagen no tienen.
+    std::map<std::string, eps::TextureId> interiorBakes;
 };
 
 using MeshUpload = std::function<eps::MeshId(const eps::MeshData&)>;
 
 // hull es una textura de chapas; 0 = color liso.
 GameAssets BuildGameAssets(const MeshUpload& upload, eps::TextureId hull = 0);
+
+// Una persona con ese aspecto (Avatar.h), de pies en el origen y mirando a +Z, en metros.
+eps::ModelRef BuildAvatar(const MeshUpload& upload, const AvatarLook& look, const std::string& name);
+// La misma persona sentada: la cadera a 0,55 m sobre el origen (el asiento de una silla de puesto), mirando a +Z.
+eps::ModelRef BuildSeatedAvatar(const MeshUpload& upload, const AvatarLook& look, const std::string& name);
+// El arnes de cinco puntos de una silla de puesto, hecho a la medida de esa persona sentada (su altura y su
+// complexion): tirantes sobre los hombros, cinturon, cincha y la hebilla del pecho. Mismo origen que BuildSeatedAvatar.
+eps::ModelRef BuildSeatHarness(const MeshUpload& upload, const AvatarLook& look, const std::string& name);
+// Una cubierta tal como se pisa: una caja por cada DeckBox, con algo de luz propia.
+eps::ModelRef BuildDeckModel(const MeshUpload& upload, const DeckPlan& deck, const std::string& name);
+// El interior de una nave con los modulos glTF en los sitios de deck.modules, estirados por encima de
+// 3 m hasta deck.height. Junta las piezas de un mismo material en una sola malla; las «lampara» quedan
+// sueltas, para que alumbren desde su sitio. Cada vertice lleva UV en metros / kSurfaceTile, proyectadas
+// por la cara a la que mas mira; con surfaces, cada lote lleva la textura de su Surface. La UV del glTF
+// pasa a la segunda UV: con bakes, las piezas de un modulo horneado llevan su mapa (ModelPart::bake).
+// Con deck.bridge, el puente sale de bridge (puente.gltf) si lo hay, y de MakeBridgeShell lo que el glTF no
+// trae (la esclusa); sin bridge, todo de MakeBridgeShell. nullptr si ningun modulo coincide.
+eps::ModelRef BuildInteriorModel(const MeshUpload& upload, const std::vector<eps::ImportedPart>& modules, const DeckPlan& deck, const std::string& name,
+                                 const std::array<eps::TextureId, kSurfaceCount>* surfaces = nullptr,
+                                 const std::map<std::string, eps::TextureId>* bakes = nullptr,
+                                 const BridgeAsset* bridge = nullptr);
+// Lee folder + "interior.gltf" en assets.interior y folder + "puente.gltf" en assets.bridge; si falta
+// alguno, deja una linea en log.
+void LoadInteriorModules(GameAssets& assets, const std::string& folder, std::string* log = nullptr, const std::function<eps::TextureId(const std::string&)>& texture = {});
 
 const eps::ModelRef& ModelFor(const GameAssets& assets, const Anomaly& anomaly);
 const eps::ModelRef& AlienModelAsset(const GameAssets& assets, AlienModel model);

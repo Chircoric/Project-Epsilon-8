@@ -4,9 +4,11 @@
 //
 //   (La estacion de mineria ya no existe: la mineria la hacen los drones, GameSession::DeployDrones.
 //   Las partidas viejas que la tenian la pierden al cargarse.)
-//   Central: se coloca en la orbita de una estrella o un agujero negro. Con su energia mueve
-//            aceleradores de particulas que fabrican antimateria, y acumula esta y la materia
-//            que suelta la estrella.
+//   Principal: la estacion de nivel 2, producto de la origami (que la fabrica con el material que lleve
+//            o se le entregue). Se coloca en la orbita de una estrella o un agujero negro y nace con un
+//            generador de antimateria: con la energia de la estrella mueve aceleradores de particulas
+//            que fabrican antimateria, y acumula esta y la materia que suelta la estrella.
+//   (La central ya no existe: era el mismo papel, desplegado desde la nave.)
 //   Origami: la estacion de nivel 1. Viaja plegada alrededor de las bodegas de la nave y se despliega
 //            una sola vez, en cualquier punto de un sistema: un anillo de 1 km con esclusas y brazos
 //            que construiran naves con el material que se le entregue. No es modular todavia.
@@ -27,8 +29,11 @@
 namespace game {
 
 // Los numeros son los de las partidas guardadas: 0 era la mina, y los modulos 0 y 1 el taladro y la tolva.
-enum class StationKind : int { Power = 1, Shipyard = 2 };
+// Main es la estacion principal (nivel 2): la fabrica la origami y lleva modulos, entre ellos el
+// generador de antimateria. La central (1) se retiro: las partidas viejas la pierden al cargarse.
+enum class StationKind : int { Main = 3, Shipyard = 2 };
 constexpr int kRetiredMiningKind = 0;
+constexpr int kRetiredPowerKind = 1;
 
 // En que punto de su vida esta (docs/multijugador.md, 9.1). Los numeros van al guardado.
 enum class StationState : int {
@@ -40,9 +45,9 @@ enum class StationState : int {
 inline bool Vulnerable(StationState state) { return state == StationState::Active || state == StationState::Upgrading; }
 
 enum class ModuleKind : int {
-    Collector = 2,  // central: capta mas energia, y por tanto hace mas antimateria
-    Capacitor,      // central: guarda mas
-    Scoop,          // central: recoge mas materia
+    Generator = 2,  // generador de antimateria: sin el la estacion no fabrica; cada nivel aprovecha mas energia
+    Capacitor,      // guarda mas
+    Scoop,          // recoge mas materia
     Count
 };
 
@@ -50,7 +55,7 @@ const char* Name(ModuleKind kind);
 bool Fits(ModuleKind module, StationKind station);
 
 struct Module {
-    ModuleKind kind = ModuleKind::Collector;
+    ModuleKind kind = ModuleKind::Generator;
     int level = 1;
 };
 
@@ -67,7 +72,7 @@ struct StationSite {
 
 struct Station {
     int id = 0;
-    StationKind kind = StationKind::Power;
+    StationKind kind = StationKind::Main;
     StationSite site;
     std::string name;
     std::vector<Module> modules;

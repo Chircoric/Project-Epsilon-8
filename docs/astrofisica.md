@@ -236,6 +236,12 @@ Simplificaciones:
 
 Los colores imitan las líneas de emisión más conocidas: el rojo del hidrógeno y el verde azulado del oxígeno. Densidad, forma y brillo son artísticos, y la nube no se ilumina con las estrellas que contiene. La central mide un 30 % del radio de la galaxia, mucho más que una nebulosa real entre estrellas tan próximas.
 
+### Heliosfera
+
+El viento de cada estrella abre una burbuja de radio R = √(Ṁ v / 4πP), donde su empuje iguala la presión exterior (`HeliosphereRadius`). La presión se da como P/k, en K/cm³. El choque de terminación queda a 94/121,6 del radio. Es un balance estático. La tabla de vientos por clase y sus fuentes están en [diseno-heliosfera-color.md](diseno-heliosfera-color.md).
+
+El juego todavía no la usa: falta que la nebulosa tenga presión por posición. El mismo documento define el color de los planetas como indicador de minería.
+
 ## Referencia: Sistema Solar
 
 Datos de la NASA, que las pruebas usan para validar la tercera ley de Kepler.

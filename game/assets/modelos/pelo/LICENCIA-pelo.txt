@@ -1,0 +1,15 @@
+Texturas de los peinados de Nebulosa (Epsilon Infinite)
+=======================================================
+
+Salen de las texturas de diez peinados del sistema de MakeHuman (short01 a short04, bob01, bob02, long01,
+ponytail01, braid01 y afro01), que sus autores publicaron como CC0 1.0 en septiembre de 2020:
+
+  Data Collection AB, Joel Palmius y Jonas Hauquier. https://www.makehumancommunity.org
+  «This asset was explicitly released as CC0 in september 2020»
+
+El material original sigue siendo CC0. Lo hecho aqui sobre el (reducirlas, pasarlas a gris y ajustar su
+opacidad, con assets/modelos/avatar/construir_pelo.py) va bajo Creative Commons Atribucion-CompartirIgual
+4.0 (CC BY-SA 4.0), Copyright (C) 2026 Chircoric.
+
+SPDX-License-Identifier: CC-BY-SA-4.0
+Texto legal: LICENSES/CC-BY-SA-4.0.txt del repositorio, o https://creativecommons.org/licenses/by-sa/4.0/legalcode.es

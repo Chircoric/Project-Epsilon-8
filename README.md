@@ -259,7 +259,10 @@ Cada capa solo conoce a la de abajo, así que puedes cambiar el juego o la API g
 | sdl | `SdlGpuBackend.h`, `.cpp` | Convierte el paquete en comandos de GPU |
 | sdl | `shaders/epsilon.hlsl` | Sprites, líneas y fondo |
 | sdl | `shaders/sphere.hlsl` | Esferas y superficies procedurales |
-| sdl | `shaders/mesh.hlsl` | Mallas con instancias |
+| sdl | `shaders/mesh.hlsl` | Mallas con instancias: GGX, sombras y reflejo del entorno |
+| sdl | `shaders/environment.hlsl` | El entorno de la cámara en un cubemap, para los reflejos |
+| sdl | `shaders/taa.hlsl` | Suavizado temporal: junta los fotogramas con temblor de subpíxel y reproyección |
+| sdl | `shaders/ao.hlsl` | Oclusión ambiental (GTAO) desde la profundidad; solo apaga la luz de ambiente |
 | sdl | `shaders/nebula.hlsl` | Nubes volumétricas |
 | sdl | `shaders/blackhole.hlsl` | Lente gravitacional y disco |
 | sdl | `shaders/post.hlsl` | Bloom, curva de tono y efectos de lente |

@@ -14,12 +14,13 @@ Cada archivo de código lleva su cabecera `SPDX-License-Identifier`.
 
 ## Recursos propios (CC BY-SA 4.0)
 
-Todos los modelos, texturas y sonidos son obra original, hecha para el juego:
+Los modelos, texturas y sonidos son obra original, hecha para el juego, salvo lo CC0 de terceros que se anota más abajo:
 
 - **Modelos**: hechos en Blender y exportados a glTF. Los fuentes `.blend` y los scripts que los construyen están en `assets/modelos/`.
 - **Texturas PBR** (`color`, `normal` y `orm`): generadas por código con numpy desde el texto `nave_texturas` del `.blend` de la nave, y las de `franja_aviso`, `compuerta_carga` y `montaje_torreta` con scripts propios. No hay texturas de bancos externos (ambientCG, Poly Haven y similares).
 - **Sonidos**: sintetizados con `tools/sfx_ui.py`, sin muestras de terceros. Ver `game/assets/audio/ui/LICENCIA-audio.txt`.
 - **Sprites de planetas** de `assets/modelos/*.png`: generados con `tools/generar_modelos.py`.
+- **Peinados de prueba** de `assets/modelos/avatar/referencias/peinados/`: generados a partir de descripciones propias con Tripo3D, en un plan de pago (2026-12-01).
 
 Para reutilizarlos hay que dar crédito, indicar los cambios y compartir lo derivado con la misma licencia. Crédito sugerido:
 
@@ -33,7 +34,12 @@ Cada recurso CC0 de terceros se anota en esta tabla **antes** de subirlo, con su
 
 | Archivo | Autor y origen | Licencia declarada | Fecha |
 |---|---|---|---|
-| (ninguno todavía) | | | |
+| Malla base `hm08` de MakeHuman (`data/3dobjs/base.obj` de la extensión MPFB 2, compilación 20261010) y sus deformaciones del sistema (`data/targets/`), de las que sale el cuerpo de `assets/modelos/avatar/avatar.blend` | Data Collection AB, Joel Palmius y Jonas Hauquier; makehumancommunity.org, vía la extensión MPFB de extensions.blender.org | `base.obj`: «This asset was explicitly released as CC0 in september 2020». Las deformaciones no llevan cabecera propia: son parte de los mismos recursos del sistema publicados como CC0. No se usan los pesos de esqueleto de MPFB; las texturas de piel, en la fila de abajo | 2026-11-29 |
+| Diez peinados del sistema de MakeHuman (`data/hair/` de la extensión MPFB 2: `short01` a `short04`, `bob01`, `bob02`, `long01`, `ponytail01`, `braid01` y `afro01`; su malla, su `.mhclo` y su textura), de los que salen las piezas `pelo_*` de `avatar.blend` y `avatar.bin` y las imágenes de `game/assets/modelos/pelo/` (reducidas y pasadas a gris) | Data Collection AB, Joel Palmius y Jonas Hauquier; makehumancommunity.org, vía la extensión MPFB de extensions.blender.org | En cada `.mhclo` y `.mhmat`: «This asset was explicitly released as CC0 in september 2020» | 2026-12-01 |
+| Seis pieles fotográficas del sistema de MakeHuman (`data/skins/` de la extensión MPFB 2: `young`, `middleage` y `old` de `caucasian_female` y de `african_female`), de las que salen `game/assets/modelos/piel/piel_color_*.png` (divididas por su tono medio, sin el pelo rapado ni la zona de la cadera; `assets/modelos/avatar/generar_piel_mh.py`) | Data Collection AB, Joel Palmius y Jonas Hauquier; makehumancommunity.org, vía la extensión MPFB de extensions.blender.org | En cada `.mhmat`: «This asset was explicitly released as CC0 in september 2020» | 2026-12-01 |
+| Ojos `high-poly`, pestañas `eyelashes01` a `04` y cejas `eyebrow001`, `002`, `004`, `006`, `009` y `010` del sistema de MakeHuman (`data/eyes`, `data/eyelashes`, `data/eyebrows` de MPFB 2: malla, `.mhclo` y textura), de los que salen las piezas `ojos`, `iris`, `pestanas_*` y `cejas_*` de `avatar.blend` y las imágenes de `game/assets/modelos/ojos/` (`assets/modelos/avatar/construir_ojos.py`) | Data Collection AB, Joel Palmius y Jonas Hauquier; makehumancommunity.org, vía la extensión MPFB de extensions.blender.org | En cada `.mhclo` y `.mhmat`: «This asset was explicitly released as CC0 in september 2020» | 2026-12-01 |
+
+La imagen `game/assets/modelos/piel/areola.png` (los pezones masculinos) no es de terceros: la dibuja `assets/modelos/avatar/generar_areola.py` desde cero y va bajo CC BY-SA 4.0, con su `LICENCIA-piel.txt` al lado.
 
 Lo CC0 sigue siendo CC0: tu parte derivada (caras, horneados, cortes) va bajo CC BY-SA 4.0, pero el material base no queda restringido.
 

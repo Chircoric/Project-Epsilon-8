@@ -32,6 +32,7 @@ Engine::Engine(const EngineConfig& config, const AstroArt& art)
     commands_.AddVariable("vineta.fuerza", &input_.post.vignette);
     commands_.AddVariable("aberracion.fuerza", &input_.post.aberration);
     commands_.AddVariable("grano.fuerza", &input_.post.grain);
+    commands_.AddVariable("destello.fuerza", &input_.post.flare);
     commands_.AddVariable("detalle", &input_.lod.detailBias);
     commands_.AddVariable("colision.rocas", &rockRate_);
     commands_.Add("impactos", "lista los choques pendientes y los ultimos ocurridos", [this](const CommandRegistry::Args&) {

@@ -60,6 +60,8 @@ struct ImportedPart {
     Color color;
     std::string texturePath;    // vacio si no tiene textura o va incrustada
     float emissive = 0;         // brillo propio: el mayor canal de emissiveFactor por su intensidad
+    std::string material;       // nombre del material en el archivo (vacio si no tiene)
+    float metallic = 1, roughness = 1;  // factores de pbrMetallicRoughness (los de serie de glTF)
 };
 
 // glTF 2.0 (.gltf o .glb). Requiere compilar con cgltf; sin el devuelve false.
@@ -104,13 +106,17 @@ struct ModelPart {
     std::string name;
     MeshId mesh = kNoMesh;
     TextureId texture = 0;
+    TextureId bake = 0;     // mapa horneado sobre la segunda UV de la malla; 0, ninguno
     Vec3f position;         // m, respecto al modelo
     Quatf rotation;
     float scale = 1;        // malla > metros
     float radius = 1;       // m, radio de la parte ya escalada
     Color color;
     float emissive = 0;
+    Vec3f extent{0, 0, 0};  // m: media caja de la malla, si se conoce; una lampara alargada alumbra como un tubo
     bool billboard = false; // modelo 2D: siempre mira a la camara
+    bool soft = false;      // se funde por el alfa de su textura (MeshInstance::soft)
+    bool blink = false;     // lleva el cierre de los parpados en v2 (MeshInstance::blinkSeed)
     float spriteWidth = 1, spriteHeight = 1;  // m, solo en modelos 2D
     std::shared_ptr<const MeshData> collision;  // si existe, el rayo usa estos triangulos
 };
