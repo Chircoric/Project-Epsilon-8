@@ -16,12 +16,17 @@
 #include <string>
 
 #include "game/Armament.h"
+#include "game/ApartmentView.h"
+#include "game/AvatarMesh.h"
+#include "game/BridgeDeck.h"
 #include "game/Console.h"
 #include "game/Defense.h"
 #include "game/Economy.h"
 #include "game/GameLayer.h"
 #include "game/GameModels.h"
+#include "game/InteriorModulos.h"
 #include "game/Net.h"
+#include "game/PuenteChoques.h"
 #include "game/SaveGame.h"
 #include "game/Session.h"
 #include "game/Settings.h"
@@ -56,6 +61,10 @@ static std::unique_ptr<Engine> MakeEngine(const Balance& rules, std::uint32_t se
 static void Run(GameSession& g, double realSeconds) {
     for (double t = 0; t < realSeconds; t += 0.05) g.Step(0.05, {});
 }
+
+// Deja a ese jugador en estado Normal, sin bono ni castigo, para medir otra cosa: con las barras
+// llenas, como empieza, su nave suma el bono de Optimo.
+static void NeutralNeeds(GameSession& g, int player = 0) { g.SetNeeds(player, Needs{{40.0, 40.0}}); }
 
 // Vuela hasta llegar; devuelve false si no llega en el tiempo dado.
 static bool Fly(GameSession& g, const TargetRef& target, DriveMode mode, double maxRealSeconds) {
@@ -417,18 +426,18 @@ static void TestStationRules() {
     paid.Add(Resource::Silicate, 1.0e4);
     StationSite star;
     star.star = 0;
-    const int central = power.Deploy(StationKind::Power, star, "c", yield, paid, &error);
+    const int central = power.Deploy(StationKind::Main, star, "c", yield, paid, &error);
     CHECK(central > 0);
     CHECK(paid.Get(Resource::Metal) == 1.0e4);  // la primera central es gratis
-    CHECK(!power.NextIsFree(StationKind::Power));
-    CHECK(power.Deploy(StationKind::Power, star, "c", yield, paid, &error) < 0);  // solo una por sitio
+    CHECK(!power.NextIsFree(StationKind::Main));
+    CHECK(power.Deploy(StationKind::Main, star, "c", yield, paid, &error) < 0);  // solo una por sitio
     CHECK(paid.Get(Resource::Metal) == 1.0e4);
     StationSite second;
     second.star = 1;
-    CHECK(power.Deploy(StationKind::Power, second, "c", yield, paid, &error) > 0);
+    CHECK(power.Deploy(StationKind::Main, second, "c", yield, paid, &error) > 0);
     CHECK(paid.Get(Resource::Metal) == 1.0e4 - rules.stations.powerMetal);  // la segunda ya cuesta
     CHECK(paid.Get(Resource::Silicate) == 1.0e4 - rules.stations.powerSilicate);
-    CHECK(power.Count(StationKind::Power) == 2);
+    CHECK(power.Count(StationKind::Main) == 2);
     power.Produce(3.0);
     CHECK(std::abs(power.Find(central)->storedAntimatter - 3.0) < 1e-6);
     CHECK(std::abs(power.Find(central)->stored.Get(Resource::StellarMatter) - 15.0) < 1e-6);
@@ -453,13 +462,13 @@ static void TestStationRules() {
     // Un modulo mejora, cuesta mas en cada nivel y tiene tope.
     const double slow = power.AntimatterPerHour(*power.Find(central));
     paid.Add(Resource::Metal, 1.0e6);
-    CHECK(power.AddOrUpgradeModule(central, ModuleKind::Collector, paid, &error));
+    CHECK(power.AddOrUpgradeModule(central, ModuleKind::Generator, paid, &error));
     CHECK(power.AntimatterPerHour(*power.Find(central)) > slow);
-    const double cost1 = power.ModuleCost(*power.Find(central), ModuleKind::Collector).Get(Resource::Metal);
-    CHECK(power.AddOrUpgradeModule(central, ModuleKind::Collector, paid, &error));
-    CHECK(power.ModuleCost(*power.Find(central), ModuleKind::Collector).Get(Resource::Metal) > cost1);
+    const double cost1 = power.ModuleCost(*power.Find(central), ModuleKind::Generator).Get(Resource::Metal);
+    CHECK(power.AddOrUpgradeModule(central, ModuleKind::Generator, paid, &error));
+    CHECK(power.ModuleCost(*power.Find(central), ModuleKind::Generator).Get(Resource::Metal) > cost1);
     CHECK(!power.AddOrUpgradeModule(central, static_cast<ModuleKind>(0), paid, &error));  // el taladro de la mina ya no existe
-    for (int i = 0; i < 6; ++i) power.AddOrUpgradeModule(central, ModuleKind::Collector, paid, &error);
+    for (int i = 0; i < 6; ++i) power.AddOrUpgradeModule(central, ModuleKind::Generator, paid, &error);
     CHECK(power.Find(central)->modules[0].level == rules.stations.moduleMaxLevel);
     const double storedBefore = power.Find(central)->storedAntimatter;
     CHECK(power.AddOrUpgradeModule(central, ModuleKind::Capacitor, paid, &error));
@@ -826,7 +835,7 @@ static void TestShipyardAndDrones() {
     std::printf("  origami a %.2f km de la nave tras desplegarse\n", apart);
     CHECK(apart > 1.0 && apart < 3.0);
     CHECK(g.Stations().Find(id)->modules.empty());
-    CHECK(!g.UpgradeStation(id, ModuleKind::Collector));  // no es modular todavia
+    CHECK(!g.UpgradeStation(id, ModuleKind::Generator));  // no es modular todavia
 
     // Atracada, se le entrega el metal y el silicato que pase de la reserva del escudo de arena.
     g.Ship().cargo.Add(Resource::Metal, 300.0);
@@ -1490,6 +1499,88 @@ static void TestWarpAxis() {
 }
 
 // La configuracion vuelve igual del archivo, y cada calidad cuesta menos que la siguiente.
+// Texturas de material del interior: que cada material vaya a su superficie, que las imagenes
+// empalmen por los bordes y que el interior lleve UV en metros y la textura de su superficie.
+static void TestSurfaces() {
+    CHECK(SurfaceOf("panel", 0.3f, 0.35f, 0.0f) == Surface::Paint);
+    CHECK(SurfaceOf("panel.001", 0.3f, 0.35f, 0.0f) == Surface::Paint);
+    CHECK(SurfaceOf("metal", 0.9f, 0.3f, 0.0f) == Surface::Metal);
+    CHECK(SurfaceOf("chapa", 0.6f, 0.55f, 0.0f) == Surface::Deck);
+    CHECK(SurfaceOf("armario", 0.2f, 0.55f, 0.0f) == Surface::Powder);
+    CHECK(SurfaceOf("cristal", 0.3f, 0.05f, 1.0f) == Surface::Glass);
+    CHECK(SurfaceOf("acento", 0.3f, 0.5f, 2.2f) == Surface::Plain);
+    CHECK(SurfaceOf("desconocido", 0.9f, 0.3f, 0.0f) == Surface::Metal);
+    CHECK(SurfaceOf("", 0.3f, 0.5f, 0.0f) == Surface::Plain);
+    CHECK(MakeSurfaceImages(Surface::Plain).size == 0);
+
+    const auto channel = [](std::uint32_t pixel, int k) { return static_cast<int>((pixel >> (8 * k)) & 0xFFu); };
+    for (int k = 1; k < kSurfaceCount; ++k) {
+        const SurfaceImages img = MakeSurfaceImages(static_cast<Surface>(k));
+        const auto n = static_cast<std::size_t>(img.size) * static_cast<std::size_t>(img.size);
+        CHECK(img.size > 0 && img.color.size() == n && img.normal.size() == n && img.orm.size() == n);
+        if (img.size < 64) continue;
+        // El borde izquierdo y el derecho se parecen tanto como dos columnas vecinas: no hay costura.
+        double seam = 0, inner = 0;
+        for (int y = 0; y < img.size; ++y) {
+            const std::size_t row = static_cast<std::size_t>(y) * static_cast<std::size_t>(img.size);
+            seam += std::abs(channel(img.orm[row], 1) - channel(img.orm[row + img.size - 1], 1));
+            inner += std::abs(channel(img.orm[row + 1], 1) - channel(img.orm[row], 1));
+        }
+        CHECK(seam <= inner * 1.5 + img.size);
+    }
+    // El metal es metal de verdad y pulido; la pintura no es metal y brilla satinada.
+    const SurfaceImages metal = MakeSurfaceImages(Surface::Metal), paint = MakeSurfaceImages(Surface::Paint);
+    double metalRough = 0, paintRough = 0, paintMetal = 0;
+    for (std::size_t i = 0; i < metal.orm.size(); ++i) {
+        CHECK(channel(metal.orm[i], 2) == 255);
+        metalRough += channel(metal.orm[i], 1) / 255.0;
+    }
+    for (const std::uint32_t p : paint.orm) {
+        paintRough += channel(p, 1) / 255.0;
+        paintMetal += channel(p, 2) / 255.0;
+    }
+    metalRough /= static_cast<double>(metal.orm.size());
+    paintRough /= static_cast<double>(paint.orm.size());
+    paintMetal /= static_cast<double>(paint.orm.size());
+    CHECK(metalRough > 0.15 && metalRough < 0.35);
+    CHECK(paintRough > 0.30 && paintRough < 0.50);
+    CHECK(paintMetal < 0.02);
+
+    // Un modulo de una pieza: un suelo de 4 x 4 m a 1 m de altura, de chapa.
+    ImportedPart floor;
+    floor.name = "x_suelo";
+    floor.material = "chapa";
+    floor.metallic = 0.6f;
+    floor.roughness = 0.55f;
+    floor.color = {0.3f, 0.31f, 0.34f, 1.0f};
+    for (const auto& [x, z] : {std::pair{-2.0f, 0.0f}, {2.0f, 0.0f}, {2.0f, 4.0f}, {-2.0f, 4.0f}}) {
+        MeshVertex v;
+        v.position = {x, -1.0f, z};
+        v.normal = {0, -1, 0};
+        floor.mesh.vertices.push_back(v);
+    }
+    floor.mesh.indices = {0, 1, 2, 0, 2, 3};
+    DeckPlan plan;
+    plan.height = 4.0;
+    plan.modules = {{"x", 10.0, false}};
+    std::vector<MeshData> uploaded;
+    const MeshUpload upload = [&](const MeshData& m) {
+        uploaded.push_back(m);
+        return static_cast<MeshId>(uploaded.size() - 1);
+    };
+    std::array<TextureId, kSurfaceCount> surfaces{};
+    surfaces[static_cast<std::size_t>(Surface::Deck)] = 42;
+    const ModelRef model = BuildInteriorModel(upload, {floor}, plan, "prueba", &surfaces);
+    CHECK(model && model->parts.size() == 1 && uploaded.size() == 1);
+    if (model && !uploaded.empty()) {
+        CHECK(model->parts[0].texture == 42);
+        // El suelo se proyecta en X y Z, ya con el modulo en su sitio (z + 10): metros / kSurfaceTile.
+        const MeshVertex& far = uploaded[0].vertices[2];
+        CHECK(std::abs(far.u - 2.0f / kSurfaceTile) < 1e-4f && std::abs(far.v - 14.0f / kSurfaceTile) < 1e-4f);
+    }
+    CHECK(BuildInteriorModel(upload, {floor}, plan, "lisa")->parts[0].texture == 0);
+}
+
 static void TestSettings() {
     GameSettings s;
     s.quality = GraphicsQuality::Low;
@@ -1524,7 +1615,36 @@ static void TestSettings() {
     CHECK(old.graphics.renderScale == 50);
     CHECK(!old.graphics.bloom);
     CHECK(old.graphics.hullDamage == 0);
+    CHECK(old.quality == GraphicsQuality::Low);  // "calidad 0" era Baja, antes de que existiera Minima
     CHECK(OptionsOf(GraphicsQuality::Ultra).lighting == 3);
+
+    // Seis niveles: el archivo nuevo escribe "graficos" y la linea antigua se traduce un nivel arriba.
+    CHECK(static_cast<int>(GraphicsQuality::Count) == 6);
+    CHECK(WriteSettings(GameSettings{}).rfind("graficos 3\n", 0) == 0);
+    CHECK(ReadSettings("calidad 3\n").quality == GraphicsQuality::Ultra);
+    CHECK(ReadSettings("calidad 4\n").quality == GraphicsQuality::High);  // fuera de rango: la de serie
+    CHECK(ReadSettings("graficos 0\n").quality == GraphicsQuality::Minimal && !ReadSettings("graficos 0\n").Custom());
+    CHECK(ReadSettings("graficos 5\n").quality == GraphicsQuality::Cinematic && !ReadSettings("graficos 5\n").Custom());
+    for (int i = 0; i < static_cast<int>(GraphicsQuality::Count); ++i) {
+        GameSettings each;
+        each.quality = static_cast<GraphicsQuality>(i);
+        each.graphics = OptionsOf(each.quality);
+        const GameSettings round = ReadSettings(WriteSettings(each));
+        CHECK(round.quality == each.quality && !round.Custom());
+    }
+    // Minima: lo mas ligero, sin sombras ni camaras. Cinematica: supermuestreo al doble, que se guarda.
+    const GraphicsOptions minimal = OptionsOf(GraphicsQuality::Minimal);
+    CHECK(minimal.renderScale == 50 && !minimal.bloom && !minimal.shadows && !minimal.shipCameras && minimal.lighting == 0);
+    const GraphicsOptions cinematic = OptionsOf(GraphicsQuality::Cinematic);
+    CHECK(cinematic.renderScale == kMaxRenderScale && cinematic.lighting == 3 && cinematic.hullDamage == 3 && cinematic.destruction == 2);
+    CHECK(ReadSettings("escena 999\n").graphics.renderScale == kMaxRenderScale);
+    CHECK(OptionsOf(GraphicsQuality::Low).shadows && !OptionsOf(GraphicsQuality::Low).shipCameras);
+    // El suavizado temporal, desde Media; se guarda y se lee.
+    CHECK(!OptionsOf(GraphicsQuality::Low).taa && OptionsOf(GraphicsQuality::Medium).taa && OptionsOf(GraphicsQuality::Cinematic).taa);
+    CHECK(!ReadSettings("suavizado 0\n").graphics.taa && ReadSettings("suavizado 1\n").graphics.taa);
+    // La oclusion de ambiente, desde Alta; se guarda y se lee.
+    CHECK(!OptionsOf(GraphicsQuality::Medium).ambientOcclusion && OptionsOf(GraphicsQuality::High).ambientOcclusion);
+    CHECK(!ReadSettings("oclusion 0\n").graphics.ambientOcclusion && ReadSettings("oclusion 1\n").graphics.ambientOcclusion);
 
     // Cada opcion cambiada a mano vuelve igual del archivo y deja la calidad como personalizada.
     GameSettings custom = old;
@@ -1547,6 +1667,7 @@ static void TestSettings() {
     CHECK(GameSettings{}.graphics.destruction == 1);
     CHECK(old.graphics.destruction == 0);
     CHECK(ReadSettings("calidad 3\n").graphics.destruction == 2 && !ReadSettings("calidad 3\n").Custom());
+    CHECK(OptionsOf(GraphicsQuality::Minimal).destruction == 0 && OptionsOf(GraphicsQuality::Cinematic).destruction == 2);
     const GameSettings before = ReadSettings("calidad 2\nescena 100\nbloom 1\npelicula 1\nsuperficies 2\nluz 2\ncasco 2\nsombras 1\n");
     CHECK(!before.Custom() && before.graphics.destruction == 1);
     GameSettings broken = old;
@@ -1586,6 +1707,19 @@ static void TestSettings() {
     // Un archivo de antes, sin estas lineas, pregunta la interfaz y deja la letra de serie.
     CHECK(ReadSettings("calidad 2\nvolumen-interfaz 50\n").uiStyle == UiStyle::Unset);
     CHECK(ReadSettings("calidad 2\n").uiScale == 115);
+    // La ventana del capitan comparte columna: al abrirla se pliega la bodega (o la nave), y al reves.
+    GameSettings column;
+    TogglePanel(column, HudPanel::Captain);
+    CHECK(!column.Folded(HudPanel::Captain) && column.Folded(HudPanel::Cargo));
+    CHECK(!column.Folded(HudPanel::Ship) && !column.Folded(HudPanel::MiniShip));
+    TogglePanel(column, HudPanel::Cargo);
+    CHECK(!column.Folded(HudPanel::Cargo) && column.Folded(HudPanel::Captain));
+    TogglePanel(column, HudPanel::Cargo);  // plegar no abre la otra
+    CHECK(column.Folded(HudPanel::Cargo) && column.Folded(HudPanel::Captain));
+    TogglePanel(column, HudPanel::MiniCaptain);
+    CHECK(!column.Folded(HudPanel::MiniCaptain) && column.Folded(HudPanel::MiniShip));
+    TogglePanel(column, HudPanel::Radar);  // las demas van sueltas
+    CHECK(column.Folded(HudPanel::Radar) && !column.Folded(HudPanel::MiniCaptain));
 }
 
 static void TestUnits() {
@@ -1795,7 +1929,7 @@ static void TestSave() {
     CHECK(g.TakeSaveRequest());
     CHECK(!g.TakeSaveRequest());
     const int station = placed.index;
-    g.Stations().Find(station)->modules.push_back({ModuleKind::Collector, 3});
+    g.Stations().Find(station)->modules[0].level = 3;  // la principal nace con su generador
     g.Anomalies()[0].revealed = true;
     g.Anomalies()[0].emitter = false;
 
@@ -2390,7 +2524,7 @@ static void TestModes() {
     CHECK(std::abs(g.Ship().cargo.Get(Resource::Metal) - metal * 0.75) < 1e-6);
     CHECK(g.Ship().emitters == 2);  // ya estan en el motor
     CHECK(g.Ship().hull == rules.ship.hull);
-    CHECK(g.Stations().Count(StationKind::Power) == 1);  // la central sigue ahi
+    CHECK(g.Stations().Count(StationKind::Main) == 1);  // la central sigue ahi
     CHECK(g.SimTime() > clock);                          // y el reloj no ha vuelto atras
 
     // Tras atracar en una estacion propia, es ahi donde reaparece: atracada y reparada.
@@ -2538,7 +2672,7 @@ static void TestTutorialGuide() {
             if (steps[i].objective.find(word) != std::string::npos) return i;
         return steps.size();
     };
-    const std::size_t drones = stepOf("drones"), yard = stepOf("origami"), power = stepOf("central en");
+    const std::size_t drones = stepOf("drones"), yard = stepOf("origami"), power = stepOf("principal en");
     CHECK(drones < yard && yard < power && power < steps.size());
     CHECK(steps[yard].optional && !steps[drones].optional && !steps[power].optional);
 
@@ -4016,7 +4150,7 @@ static void TestStationManeuver() {
         for (int i = 0; i < 40; ++i) g.Step(0.05, {});
         g.Undock();
         const auto away = [&] { return Length(g.Ship().position - g.Resolve(station)->position); };
-        const double radius = GameSession::StationRadius(StationKind::Power);
+        const double radius = GameSession::StationRadius(StationKind::Main);
         double farthest = 0, nearest = 1e300, fastest = 0;
         const struct { double throttle; float yaw, pitch; double seconds; } moves[] = {
             {-0.3, 0, 0, 3}, {0, 0, 0, 3}, {1.0, 0, 0, 3}, {0.5, 0.5f, 0, 4}, {0.5, 0, 0.5f, 4}, {1.0, 0, 0, 6}, {-1.0, 0, 0, 4}, {0, 0, 0, 4}};
@@ -5385,6 +5519,7 @@ static void TestHumanArmament() {
         GameSession g(*world, wide, 7, GameModeId::Peaceful);
         g.Conversation().Stop();
         g.Step(0.05, {});
+        NeutralNeeds(g);
         g.SetCreative(true);
         const TargetRef enemy = FindShip(g, Stance::Hostile);
         CHECK(enemy.kind == Kind::Anomaly);
@@ -6238,6 +6373,584 @@ static void TestNet() {
     std::printf("  enviado por el servidor: %.0f kB en %llu pasos\n", host.BytesSent() / 1024.0, static_cast<unsigned long long>(host.Tick()));
 }
 
+// La ficha de cuatro estadisticas, lo que le suma a la nave y quien la manda
+// (docs/diseno-mantenimiento-avatar.md, apartado 3).
+static void TestCommand() {
+    using C = CommandType;
+    using H = CommandHolder;
+    Balance rules;
+    const auto close = [](double a, double b) { return std::abs(a - b) < 1e-9; };
+    const auto sheetOf = [](double a, double t, double f, double ad) {
+        CrewSheet s;
+        s.value = {a, t, f, ad};
+        return s;
+    };
+
+    // La ficha y sus mejoras: el avatar de 0 a +15 %; el sub capitan, del +1 al +10 %.
+    {
+        CrewSheet sheet;
+        for (const double v : AvatarBonus(sheet)) CHECK(v == 0.0);
+        for (const double v : SubcaptainBonus(sheet)) CHECK(close(v, 0.01));
+        sheet.Set(CrewStat::Audacity, 250.0);
+        sheet.Set(CrewStat::Tenacity, -3.0);
+        sheet.Set(CrewStat::Firmness, std::nan(""));
+        CHECK(sheet.Get(CrewStat::Audacity) == 100.0 && sheet.Get(CrewStat::Tenacity) == 0.0 && sheet.Get(CrewStat::Firmness) == 0.0);
+        sheet = sheetOf(100, 100, 100, 100);
+        for (const double v : AvatarBonus(sheet)) CHECK(close(v, 0.15));
+        for (const double v : SubcaptainBonus(sheet)) CHECK(close(v, 0.10));
+        CHECK(close(AvatarBonus(sheetOf(40, 0, 0, 0))[0], 0.06) && close(SubcaptainBonus(sheetOf(40, 0, 0, 0))[0], 0.046));
+        CHECK(RankOf(sheetOf(29, 29, 29, 29)) == CrewRank::Recruit && RankOf(sheetOf(30, 30, 30, 30)) == CrewRank::Veteran);
+        CHECK(RankOf(sheetOf(50, 50, 50, 50)) == CrewRank::Elite && RankOf(sheetOf(65, 65, 65, 65)) == CrewRank::Elite);
+        CHECK(RankOf(sheetOf(66, 66, 66, 66)) == CrewRank::Legend);
+        // La misma semilla da el mismo sub capitan; en conjunto salen alrededor de la media.
+        CHECK(MakeSubcaptain(7).name == MakeSubcaptain(7).name && MakeSubcaptain(7).sheet == MakeSubcaptain(7).sheet);
+        double sum = 0.0;
+        bool inside = true;
+        for (std::uint32_t seed = 1; seed <= 500; ++seed) {
+            const Subcaptain s = MakeSubcaptain(seed);
+            sum += s.sheet.Mean();
+            for (const double v : s.sheet.value) inside = inside && v >= 0.0 && v <= 100.0;
+            inside = inside && !s.name.empty();
+        }
+        CHECK(inside && std::abs(sum / 500.0 - kCrewStatMean) < 2.0);
+    }
+
+    // La cesion del mando.
+    {
+        auto engine = MakeEngine(rules, 9);
+        GameSession g(*engine, rules, 9, GameModeId::Peaceful);
+        g.Step(0.05, {});
+        NeutralNeeds(g);
+        CHECK(g.VesselAt(0).owner == g.PlayerAt(0).id && g.CommanderOf(0) == 0 && !g.VesselAt(0).subcaptain.name.empty());
+        for (const double v : g.VesselBonus(0)) CHECK(v == 0.0);  // un avatar recien empezado no mejora nada
+        CHECK(g.AddPlayer("Ana") == 1);
+        const CrewSheet ana = sheetOf(20, 40, 60, 80);
+        g.SetSheet(1, ana);
+        NeutralNeeds(g, 1);
+        CHECK(g.CrewAboard(0) == std::vector<int>{1} && g.OwnsVessel(0, 0) && !g.OwnsVessel(1, 0));
+        const auto give = [&](int player, H holder, int mate = 0) { return g.ApplyAs(player, Order(C::GiveCommand, static_cast<int>(holder), mate)); };
+        const auto answer = [&](int player, bool accept) { return g.ApplyAs(player, Order(C::AnswerCommand, accept ? 1 : 0)); };
+
+        // Solo el dueño cede, y a otro jugador hay que ofrecerselo.
+        const CommandResult refused = give(1, H::Subcaptain);
+        CHECK(!refused && refused.why.find("dueño") != std::string::npos && g.VesselAt(0).commander == H::Owner);
+        CHECK(!give(0, H::Player, 1) && !give(0, H::Player, -1) && !answer(1, true));
+        CHECK(!g.ApplyAs(0, Order(C::GiveCommand, 7)) && !g.ApplyAs(1, Order(C::AnswerCommand, 5)));
+        CHECK(give(0, H::Player));
+        CHECK(g.VesselAt(0).commandOffer == g.PlayerAt(1).id && g.CommanderOf(0) == 0);  // aun no ha aceptado
+        CHECK(!answer(0, true) && answer(1, false) && g.VesselAt(0).commandOffer.empty() && g.CommanderOf(0) == 0);
+        CHECK(give(0, H::Player) && answer(1, true));
+        CHECK(g.CommanderOf(0) == 1 && g.VesselAt(0).delegate == g.PlayerAt(1).id && g.VesselBonus(0) == AvatarBonus(ana));
+        CHECK(give(0, H::Owner) && g.CommanderOf(0) == 0 && g.VesselAt(0).delegate.empty());
+        CHECK(give(0, H::Subcaptain) && g.CommanderOf(0) == -1);
+        CHECK(g.VesselBonus(0) == SubcaptainBonus(g.VesselAt(0).subcaptain.sheet));
+        CHECK(give(0, H::Owner) && g.CommanderOf(0) == 0);
+
+        // Quien tenia el mando se va: vuelve al dueño. Si tampoco esta el dueño, el sub capitan.
+        CHECK(give(0, H::Player) && answer(1, true));
+        g.PlayerLeft(1);
+        CHECK(g.VesselAt(0).commander == H::Owner && g.VesselAt(0).delegate.empty() && g.CommanderOf(0) == 0);
+        g.PlayerBack(1);
+        CHECK(g.CommanderOf(0) == 0);  // al volver no lo recupera solo
+        CHECK(give(0, H::Player));
+        g.PlayerLeft(1);
+        CHECK(g.VesselAt(0).commandOffer.empty());
+        g.PlayerBack(1);
+        g.PlayerLeft(0);
+        CHECK(g.CommanderOf(0) == -1 && g.VesselAt(0).commander == H::Owner);
+        g.PlayerBack(0);
+        CHECK(g.CommanderOf(0) == 0);
+        CHECK(give(0, H::Player) && answer(1, true));
+        g.PlayerLeft(0);
+        CHECK(g.CommanderOf(0) == 1);  // el que lo tiene cedido lo conserva
+        g.PlayerLeft(1);
+        CHECK(g.CommanderOf(0) == -1);
+        g.PlayerBack(0);
+        g.PlayerBack(1);
+
+        // El manejo lo pone la sesion en cada paso, segun quien mande.
+        g.SetSheet(0, sheetOf(0, 0, 0, 100));
+        g.Step(0.05, {});
+        CHECK(close(g.Ship().crewHandling, 1.15));
+        CHECK(give(0, H::Subcaptain));
+        g.Step(0.05, {});
+        CHECK(close(g.Ship().crewHandling, Factor(SubcaptainBonus(g.VesselAt(0).subcaptain.sheet), CrewStat::Adaptability)));
+
+        // La copia de un cliente sabe lo mismo: fichas, dueño, sub capitan y quien esta conectado.
+        CHECK(give(0, H::Player) && answer(1, true));
+        const Packet packet = EncodeSnapshot(g.MakeSnapshot(1));
+        SnapshotData seen;
+        CHECK(DecodeSnapshot(packet, seen));
+        auto engineR = MakeEngine(rules, 9);
+        GameSession replica(*engineR, rules, 9, GameModeId::Peaceful);
+        replica.ApplySnapshot(seen);
+        CHECK(replica.PlayerCount() == 2 && replica.FocusPlayer() == 1 && replica.CommanderOf(0) == 1);
+        CHECK(replica.VesselAt(0).owner == g.VesselAt(0).owner && replica.VesselAt(0).subcaptain.name == g.VesselAt(0).subcaptain.name);
+        CHECK(replica.VesselAt(0).subcaptain.sheet == g.VesselAt(0).subcaptain.sheet && replica.PlayerAt(1).sheet == ana);
+        CHECK(replica.VesselBonus(0) == g.VesselBonus(0));
+        g.PlayerLeft(0);
+        replica.ApplySnapshot(g.MakeSnapshot(1));
+        CHECK(!replica.PlayerAt(0).connected && replica.CommanderOf(0) == 1);
+    }
+
+    // En combate no se cede, ni se recupera, ni se acepta.
+    {
+        auto engine = MakeEngine(rules, 9);
+        GameSession g(*engine, rules, 9, GameModeId::Normal);
+        g.Step(0.05, {});
+        g.AddPlayer("Ana");
+        CHECK(g.Apply(Order(C::GiveCommand, static_cast<int>(H::Player))));
+        g.SpawnAnomaly(AnomalyKind::AlienShip, Stance::Hostile, 500.0);
+        Run(g, 0.5);
+        CHECK(g.InCombat(0));
+        const CommandResult late = g.ApplyAs(1, Order(C::AnswerCommand, 1));
+        CHECK(!late && late.why.find("combate") != std::string::npos && !g.VesselAt(0).commandOffer.empty());
+        CHECK(!g.Apply(Order(C::GiveCommand, static_cast<int>(H::Subcaptain))) && g.VesselAt(0).commander == H::Owner);
+        CHECK(g.ApplyAs(1, Order(C::AnswerCommand, 0)) && g.VesselAt(0).commandOffer.empty());
+    }
+
+    // Lo que cambia cada estadistica en la nave: dos partidas iguales, una con la ficha a cero y otra al maximo.
+    {
+        const auto damageDealt = [&](double points) {
+            auto engine = MakeEngine(rules, 7);
+            GameSession g(*engine, rules, 7, GameModeId::Peaceful);
+            g.Step(0.05, {});
+            g.SetSheet(0, sheetOf(points, 0, 0, 0));
+            NeutralNeeds(g);
+            const int id = g.SpawnAnomaly(AnomalyKind::AlienShip, Stance::Neutral, 100.0);
+            CHECK(g.Fire(WeaponKind::Turret, {Kind::Anomaly, g.NearestSystem(), id}) && !g.Projectiles().empty());
+            return g.Projectiles().empty() ? 0.0 : g.Projectiles().front().damage;
+        };
+        const double plain = damageDealt(0.0), bold = damageDealt(100.0);
+        CHECK(plain > 0.0 && close(bold / plain, 1.15));
+
+        const auto hullLost = [&](double points) {
+            auto engine = MakeEngine(rules, 7);
+            GameSession g(*engine, rules, 7, GameModeId::Normal);
+            g.Conversation().Stop();
+            g.Step(0.05, {});
+            g.SetSheet(0, sheetOf(0, points, 0, 0));
+            NeutralNeeds(g);
+            g.Ship().defense.fieldOn = false;
+            g.Ship().defense.charge[static_cast<std::size_t>(ShieldKind::Ablative)] = 0.0;
+            g.SpawnAnomaly(AnomalyKind::AlienShip, Stance::Hostile, 500.0);
+            const double full = g.Ship().hull;
+            for (int i = 0; i < 4000 && g.Ship().hull >= full; ++i) g.Step(0.05, {});
+            return full - g.Ship().hull;
+        };
+        const double soft = hullLost(0.0), tough = hullLost(100.0);
+        CHECK(soft > 0.0 && std::abs(tough * 1.15 - soft) < soft * 0.01);
+
+        const auto recharged = [&](double points) {
+            auto engine = MakeEngine(rules, 7);
+            GameSession g(*engine, rules, 7, GameModeId::Peaceful);
+            g.Step(0.05, {});
+            g.SetSheet(0, sheetOf(0, 0, points, 0));
+            NeutralNeeds(g);
+            DefenseState& d = g.Ship().defense;
+            d.field = ShieldKind::EM;
+            d.fieldOn = true;
+            d.charge[static_cast<std::size_t>(ShieldKind::EM)] = 0.0;
+            g.Step(0.001, {});
+            return g.Ship().defense.charge[static_cast<std::size_t>(ShieldKind::EM)];
+        };
+        const double slow = recharged(0.0), fast = recharged(100.0);
+        CHECK(slow > 0.0 && std::abs(fast / slow - 1.15) < 1e-6);
+
+        const auto turning = [&](double points) {
+            auto engine = MakeEngine(rules, 7);
+            GameSession g(*engine, rules, 7, GameModeId::Peaceful);
+            g.Step(0.05, {});
+            g.SetSheet(0, sheetOf(0, 0, 0, points));
+            NeutralNeeds(g);
+            ShipControls turn;
+            turn.turnYaw = 1.0f;
+            g.Step(0.05, turn);
+            return Length(g.Ship().angularRate);
+        };
+        const double stiff = turning(0.0), nimble = turning(100.0);
+        CHECK(stiff > 0.0 && std::abs(nimble / stiff - 1.15) < 1e-6);
+    }
+
+    // Guardado: lo de serie no se escribe; lo cambiado vuelve igual.
+    {
+        auto engine = MakeEngine(rules, 9);
+        GameSession g(*engine, rules, 9, GameModeId::Peaceful);
+        g.Step(0.05, {});
+        const std::string plain = WriteSave(g.Snapshot());
+        CHECK(plain.find("\nficha") == std::string::npos && plain.find("\ndueno") == std::string::npos);
+        CHECK(plain.find("\nmando") == std::string::npos && plain.find("\nsubcapitan") == std::string::npos);
+        const Subcaptain born = g.VesselAt(0).subcaptain;
+
+        g.SetPlayer("juan", "Juan");
+        CHECK(g.VesselAt(0).owner == "juan");
+        g.AddVessel(50.0);
+        const CrewSheet trained = sheetOf(12, 34, 56, 78), officer = sheetOf(90, 80, 70, 60);
+        g.SetSheet(0, trained);
+        g.SetSubcaptainSheet(0, officer);
+        CHECK(g.Apply(Order(C::GiveCommand, static_cast<int>(H::Subcaptain))));
+        const std::string text = WriteSave(g.Snapshot());
+        CHECK(text.find("\nficha 12 34 56 78\n") != std::string::npos && text.find("\ndueno juan\n") != std::string::npos);
+        CHECK(text.find("\nmando 1\n") != std::string::npos && text.find("\nsubcapitan 90 80 70 60 | " + born.name + "\n") != std::string::npos);
+        CHECK(text.find("dueno local") == std::string::npos);
+        const std::optional<SaveData> read = ReadSave(text);
+        CHECK(read && WriteSave(*read) == text);
+        if (read) {
+            auto engineB = MakeEngine(rules, 9);
+            GameSession h(*engineB, rules, 9, GameModeId::Peaceful);
+            h.Step(0.05, {});
+            CHECK(h.Restore(*read));
+            CHECK(h.PlayerAt(0).sheet == trained && h.VesselAt(0).owner == "juan" && h.VesselAt(0).commander == H::Subcaptain);
+            CHECK(h.VesselAt(0).subcaptain.sheet == officer && h.VesselAt(0).subcaptain.name == born.name && h.CommanderOf(0) == -1);
+            CHECK(h.VesselAt(1).owner == h.PlayerAt(1).id && h.CommanderOf(1) == 1);
+
+            // En un servidor el dueño guardado se conserva, y quien entra en una nave sin dueño se la queda.
+            auto engineC = MakeEngine(rules, 9);
+            GameSession server(*engineC, rules, 9, GameModeId::Peaceful);
+            CHECK(server.RestoreWorld(read->world));
+            CHECK(server.VesselAt(0).owner == "juan" && server.VesselAt(1).owner == server.PlayerAt(1).id && server.CommanderOf(0) == -1);
+            server.NamePlayer(1, "ana", "Ana");
+            server.PlayerBack(1);
+            CHECK(server.VesselAt(1).owner == "ana" && server.CommanderOf(1) == 1);
+            server.RestorePlayer(0, read->player);
+            server.PlayerBack(0);
+            CHECK(server.PlayerAt(0).sheet == trained && server.VesselAt(0).owner == "juan");
+        }
+
+        // El mando cedido a un jugador se guarda con quien es.
+        WorldSave lent = g.Snapshot().world;
+        lent.ships[0].commander = H::Player;
+        lent.ships[0].delegate = "eva";
+        const std::optional<WorldSave> again = ReadWorld(WriteWorld(lent));
+        CHECK(WriteWorld(lent).find("\nmando 2 eva\n") != std::string::npos);
+        CHECK(again && again->ships[0].commander == H::Player && again->ships[0].delegate == "eva" && again->ships[1].commander == H::Owner);
+    }
+}
+
+// Nutricion, descanso y viveres (docs/diseno-mantenimiento-avatar.md, apartados 4 y 7).
+static void TestNeeds() {
+    using C = CommandType;
+    Balance rules;
+    const NeedRules& body = rules.needs;
+    const SupplyRules& stores = rules.supplies;
+    const auto close = [](double a, double b) { return std::abs(a - b) < 1e-9; };
+    const auto needs = [](double nutrition, double rest) { return Needs{{nutrition, rest}}; };
+
+    // La tabla de tiempos, un segundo antes y despues de cada marca.
+    {
+        struct Mark { Need need; double hours; NeedLevel before, after; Condition state; };
+        const Mark marks[] = {
+            {Need::Nutrition, 2.0, NeedLevel::Fine, NeedLevel::Low, Condition::Normal},
+            {Need::Nutrition, 2.8, NeedLevel::Low, NeedLevel::Poor, Condition::Neglected},
+            {Need::Nutrition, 3.4, NeedLevel::Poor, NeedLevel::Bad, Condition::Neglected},
+            {Need::Nutrition, 4.0, NeedLevel::Bad, NeedLevel::Empty, Condition::Neglected},
+            {Need::Nutrition, 4.5, NeedLevel::Empty, NeedLevel::Critical, Condition::Critical},
+            {Need::Rest, 3.0, NeedLevel::Fine, NeedLevel::Low, Condition::Normal},
+            {Need::Rest, 4.2, NeedLevel::Low, NeedLevel::Poor, Condition::Neglected},
+            {Need::Rest, 5.1, NeedLevel::Poor, NeedLevel::Bad, Condition::Neglected},
+            {Need::Rest, 6.0, NeedLevel::Bad, NeedLevel::Empty, Condition::Neglected},
+            {Need::Rest, 6.5, NeedLevel::Empty, NeedLevel::Critical, Condition::Critical},
+        };
+        for (const Mark& m : marks) {
+            Needs early, late;
+            Pass(early, m.hours * 3600.0 - 1.0, body);
+            Pass(late, m.hours * 3600.0 + 1.0, body);
+            CHECK(LevelOf(early, m.need, body) == m.before && LevelOf(late, m.need, body) == m.after);
+            // El estado lo decide la peor barra: con la otra llena, es el de esta.
+            late.Fill(m.need == Need::Nutrition ? Need::Rest : Need::Nutrition);
+            CHECK(ConditionOf(late, body) == m.state);
+        }
+        CHECK(ConditionOf(Needs{}, body) == Condition::Optimal && ConditionOf(needs(51, 51), body) == Condition::Optimal);
+        CHECK(ConditionOf(needs(50, 100), body) == Condition::Normal && ConditionOf(needs(100, 30), body) == Condition::Normal);
+
+        // Muchos pasos pequeños llevan donde un paso grande.
+        Needs slow;
+        for (int i = 0; i < 4 * 3600 * 20; ++i) Pass(slow, 0.05, body);
+        CHECK(slow.Get(Need::Nutrition) < 1e-6 && std::abs(slow.Get(Need::Rest) - 100.0 / 3.0) < 1e-6);
+
+        Needs n = needs(0, 40);
+        Pass(n, 600.0, body);
+        CHECK(close(n.EmptyFor(Need::Nutrition), 600.0) && n.EmptyFor(Need::Rest) == 0.0);
+        n.Fill(Need::Nutrition);
+        CHECK(n.Get(Need::Nutrition) == 100.0 && n.EmptyFor(Need::Nutrition) == 0.0);
+        n.Set(Need::Rest, 250.0);
+        CHECK(n.Get(Need::Rest) == 100.0);
+        n.Set(Need::Rest, std::nan(""));
+        CHECK(n.Get(Need::Rest) == 0.0);
+    }
+
+    // Lo que suma cada estado: lo bueno es igual en todos los modos; lo malo, segun el modo.
+    {
+        const double factor[] = {0.0, 0.5, 1.0, 1.5, 1.5};
+        for (int m = 0; m < static_cast<int>(GameModeId::Count); ++m) {
+            const GameModeId mode = static_cast<GameModeId>(m);
+            CHECK(close(ConditionBonus(Condition::Optimal, mode, body), 0.05) && ConditionBonus(Condition::Normal, mode, body) == 0.0);
+            CHECK(close(ConditionBonus(Condition::Neglected, mode, body), -0.08 * factor[m]));
+            CHECK(close(ConditionBonus(Condition::Critical, mode, body), -0.15 * factor[m]));
+        }
+    }
+
+    // Viveres: 55 kg por persona y mes, 1000 personas y 12 meses de reserva.
+    {
+        CHECK(close(SupplyReserve(stores), 0.66) && close(SupplyUse(stores, 1000, 720.0), 0.055));
+        CHECK(close(SupplyMonths(stores, 1000, SupplyReserve(stores)), 12.0) && SupplyMonths(stores, 0, 1.0) == 0.0);
+    }
+
+    // Los interiores: todas las clases menos el dron tienen comedor y camarotes, y en cada sitio cabe alguien.
+    {
+        eps::HumanoidRules person;
+        for (int cls = 0; cls < static_cast<int>(ShipClassId::Count); ++cls) {
+            const DeckPlan deck = MakeShipDeck(cls, ShipClassOf(static_cast<ShipClassId>(cls), ShipVariant::Normal).length);
+            int meals = 0, beds = 0;
+            for (const DeckSpot& s : deck.spots) {
+                (s.kind == SpotKind::Meal ? meals : beds) += 1;
+                CHECK(HumanoidFits(s.position + Vec3d{0, 0.01, 0}, deck.area, person));
+                const DeckSpot* found = SpotNear(deck, s.position, body.spotRange);
+                CHECK(found && found->kind == s.kind && !ConsoleNear(deck, s.position, rules.foot.boardRange));
+            }
+            if (cls == static_cast<int>(ShipClassId::Drone)) CHECK(meals == 0);
+            else CHECK(meals > 0 && beds > 0);
+        }
+    }
+
+    const auto spotOf = [](const GameSession& g, SpotKind kind) {
+        for (const DeckSpot& s : g.Deck().spots)
+            if (s.kind == kind) return s.position + Vec3d{0, 0.01, 0};
+        return Vec3d{};
+    };
+    const auto said = [](const GameSession& g, int player, const char* part) {
+        for (const std::string& line : g.PlayerAt(player).log)
+            if (line.find(part) != std::string::npos) return true;
+        return false;
+    };
+
+    // En la sesion: las barras bajan con lo jugado, los viveres con el reloj de a bordo, y se avisa.
+    {
+        auto engine = MakeEngine(rules, 9);
+        GameSession g(*engine, rules, 9, GameModeId::Normal);
+        g.Conversation().Stop();
+        g.Step(0.05, {});
+        // Recien empezado y descansado: Optimo, +5 % a la nave que manda.
+        for (const double v : g.VesselBonus(0)) CHECK(close(v, 0.05));
+        const Needs start = g.PlayerAt(0).needs;
+        const double hours = g.Ship().shipHours, held = g.VesselAt(0).supplies;
+        Run(g, 60.0);
+        const double eaten = start.Get(Need::Nutrition) - g.PlayerAt(0).needs.Get(Need::Nutrition);
+        const double tired = start.Get(Need::Rest) - g.PlayerAt(0).needs.Get(Need::Rest);
+        CHECK(std::abs(eaten - 60.0 * 100.0 / body.duration[0]) < 0.01 && std::abs(tired - 60.0 * 100.0 / body.duration[1]) < 0.01);
+        CHECK(g.Ship().shipHours > hours);
+        CHECK(std::abs((held - g.VesselAt(0).supplies) - SupplyUse(stores, stores.shipCrew, g.Ship().shipHours - hours)) < 1e-12);
+
+        // Un aviso al cruzar cada marca.
+        const struct { double points; const char* text; } warnings[] = {
+            {50.0, "Empiezas a tener hambre"}, {29.0, "estás descuidado"}, {15.0, "Mucha hambre"}, {0.0, "a cero: en 30 min"}};
+        g.SetNeeds(0, Needs{});
+        g.Step(0.05, {});
+        for (const auto& w : warnings) {
+            CHECK(!said(g, 0, w.text));
+            g.SetNeeds(0, needs(w.points, 100));
+            g.Step(0.05, {});
+            CHECK(said(g, 0, w.text));
+        }
+        Needs starving = needs(0, 100);
+        starving.empty[0] = body.criticalAfter;
+        g.SetNeeds(0, starving);
+        g.Step(0.05, {});
+        CHECK(said(g, 0, "Estado crítico: come ya") && g.ConditionOfPlayer(0) == Condition::Critical);
+        // Desde la marca insistente se repite cada cierto tiempo.
+        g.SetNeeds(0, needs(14, 100));
+        g.Step(0.05, {});
+        Run(g, body.insistentEvery * 0.5);
+        CHECK(g.PlayerAt(0).remind[0] > body.insistentEvery * 0.4);
+        Run(g, body.insistentEvery * 0.6);
+        CHECK(g.PlayerAt(0).remind[0] < body.insistentEvery * 0.2);
+
+        // El estado cambia las cuatro estadisticas; si manda el sub capitan, el tuyo no cuenta.
+        g.SetNeeds(0, needs(20, 100));
+        CHECK(g.ConditionOfPlayer(0) == Condition::Neglected);
+        for (const double v : g.VesselBonus(0)) CHECK(close(v, -0.08));
+        g.Step(0.05, {});
+        CHECK(close(g.Ship().crewHandling, 0.92));
+        CHECK(g.Apply(Order(C::GiveCommand, static_cast<int>(CommandHolder::Subcaptain))));
+        CHECK(g.VesselBonus(0) == SubcaptainBonus(g.VesselAt(0).subcaptain.sheet));
+        CHECK(g.Apply(Order(C::GiveCommand, static_cast<int>(CommandHolder::Owner))));
+
+        // Avisos de viveres, y a cero las expendedoras no dan nada.
+        const double month = stores.perPersonMonth * stores.shipCrew;
+        g.SetSupplies(0, 2.9 * month);
+        g.Step(0.05, {});
+        CHECK(said(g, 0, "menos de 3 meses"));
+        g.SetSupplies(0, 0.9 * month);
+        g.Step(0.05, {});
+        CHECK(said(g, 0, "menos de 1 mes."));
+        g.SetSupplies(0, 0.0);
+        g.Step(0.05, {});
+        CHECK(said(g, 0, "Sin víveres") && g.VesselAt(0).supplies == 0.0);
+        CHECK(g.Apply(Order(C::WalkAboard)));
+        std::string why;
+        CHECK(!g.CanEat(&why) && why.find("Sin víveres") != std::string::npos && !g.Apply(Order(C::Eat, 1)));
+        g.SetCreative(true);
+        CHECK(g.CanEat() && g.Apply(Order(C::Eat, 1)));
+        g.SetSupplies(0, month);
+        Run(g, 1.0);
+        CHECK(close(g.VesselAt(0).supplies, month));  // en creativo no se gasta
+    }
+
+    // Comer en la barra y dormir en la cama, con E.
+    {
+        auto engine = MakeEngine(rules, 9);
+        GameSession g(*engine, rules, 9, GameModeId::Peaceful);
+        g.Conversation().Stop();
+        Run(g, 0.5);
+        g.SetNeeds(0, needs(20, 30));
+        CHECK(!g.CanEat() && !g.Apply(Order(C::Eat)) && !g.Apply(Order(C::Sleep, 1)));  // a los mandos no
+        CHECK(g.Apply(Order(C::WalkAboard)));
+        CommandResult far = g.Apply(Order(C::Eat));
+        CHECK(!far && far.why.find("barra del comedor") != std::string::npos);
+
+        g.Player().position = spotOf(g, SpotKind::Meal);
+        CHECK(g.NearSpot() && g.NearSpot()->kind == SpotKind::Meal && g.CanEat());
+        CHECK(g.Board() && g.PlayerAt(0).activity == Activity::Eating);
+        const Vec3d table = g.Player().position;
+        ShipControls push;
+        push.foot.move.forward = 1.0;
+        for (int i = 0; i < static_cast<int>((body.eatSeconds - 1.0) / 0.05); ++i) g.Step(0.05, push);
+        CHECK(g.PlayerAt(0).activity == Activity::Eating && g.Player().position.x == table.x && g.Player().position.z == table.z);
+        CHECK(g.Player().grounded);
+        CHECK(g.PlayerAt(0).needs.Get(Need::Nutrition) < 21.0);  // se llena al acabar
+        Run(g, 1.2);
+        CHECK(g.PlayerAt(0).activity == Activity::None && g.PlayerAt(0).needs.Get(Need::Nutrition) > 99.9);
+        CHECK(g.PlayerAt(0).needs.Get(Need::Rest) < 30.0);
+
+        // E otra vez lo deja a medias.
+        g.SetNeeds(0, needs(20, 30));
+        CHECK(g.Board() && g.PlayerAt(0).activity == Activity::Eating);
+        CHECK(g.Board() && g.PlayerAt(0).activity == Activity::None && g.OnFoot() && g.Aboard());
+        Run(g, body.eatSeconds + 1.0);
+        CHECK(g.PlayerAt(0).needs.Get(Need::Nutrition) < 21.0);
+
+        // En pleno salto tambien se cae mientras se come.
+        g.Player().position = table + Vec3d{0, 0.6, 0};
+        g.Player().grounded = false;
+        CHECK(g.Board() && g.PlayerAt(0).activity == Activity::Eating);
+        Run(g, 1.0);
+        CHECK(g.Player().grounded && g.Player().position.y < table.y);
+        CHECK(g.Board());
+
+        // La nave detenida y sin peligro: se puede dormir.
+        g.Player().position = spotOf(g, SpotKind::Bed);
+        CHECK(g.NearSpot() && g.NearSpot()->kind == SpotKind::Bed && g.CanSleep());
+        CHECK(g.Board() && g.PlayerAt(0).activity == Activity::Sleeping);
+        const Vec3d bed = g.Player().position;
+        const double yaw = g.Player().yaw;
+        push.foot.yaw = 0.1;
+        for (int i = 0; i < 40; ++i) g.Step(0.05, push);
+        CHECK(Length(g.Player().position - bed) < 1e-9 && g.Player().yaw == yaw);  // acostado ni mira ni anda
+        Run(g, body.sleepSeconds);
+        CHECK(g.PlayerAt(0).activity == Activity::None && g.PlayerAt(0).needs.Get(Need::Rest) > 99.9);
+
+        // En marcha y sin nadie mas a los mandos, no.
+        g.SetThrottle(0.5);
+        Run(g, 2.0);
+        std::string why;
+        CHECK(!g.CanSleep(&why) && why.find("detenida") != std::string::npos && !g.Apply(Order(C::Sleep, 1)));
+        // Con otro a los mandos, el compañero si; si el piloto se levanta, se despierta.
+        CHECK(g.AddPlayer("Ana") == 1);
+        g.SetNeeds(1, needs(80, 20));
+        CHECK(g.Apply(Order(C::Board, 1)) && !g.OnFoot());
+        CHECK(g.ApplyAs(1, Order(C::WalkAboard)) && g.ApplyAs(1, Order(C::Sleep, 1)));
+        g.Step(0.05, {});
+        CHECK(g.PlayerAt(1).activity == Activity::Sleeping);
+        CHECK(g.Apply(Order(C::WalkAboard)));
+        g.Step(0.05, {});
+        CHECK(g.PlayerAt(1).activity == Activity::None && said(g, 1, "Te despiertas") && g.PlayerAt(1).needs.Get(Need::Rest) < 21.0);
+
+        // Desconectado no pasa el tiempo para su cuerpo.
+        g.PlayerLeft(1);
+        const Needs frozen = g.PlayerAt(1).needs;
+        Run(g, 20.0);
+        CHECK(g.PlayerAt(1).needs == frozen);
+    }
+
+    // En combate las barras no bajan y no se puede comer ni dormir.
+    {
+        auto engine = MakeEngine(rules, 9);
+        GameSession g(*engine, rules, 9, GameModeId::Normal);
+        g.Conversation().Stop();
+        g.Step(0.05, {});
+        CHECK(g.Apply(Order(C::WalkAboard)));
+        g.SpawnAnomaly(AnomalyKind::AlienShip, Stance::Hostile, 500.0);
+        Run(g, 0.5);
+        CHECK(g.InCombat(0));
+        const Needs before = g.PlayerAt(0).needs;
+        Run(g, 1.0);
+        CHECK(g.InCombat(0) && g.PlayerAt(0).needs == before);
+        std::string why;
+        CHECK(!g.CanEat(&why) && why.find("combate") != std::string::npos);
+        CHECK(!g.CanSleep(&why) && why.find("combate") != std::string::npos);
+    }
+
+    // Atracada en una estacion propia se repone la reserva, y se puede dormir.
+    {
+        auto engine = MakeEngine(rules, 11);
+        GameSession g(*engine, rules, 11, GameModeId::Peaceful);
+        g.Conversation().Stop();
+        Run(g, 0.5);
+        g.MarkScanned(0);
+        const TargetRef star{Kind::Star, 0, 0};
+        g.Ship().heatShieldTier = std::max(g.Ship().heatShieldTier, YieldOf(g.GetWorld().systems[0]->StarAt(0)).requiredTier);
+        g.JumpTo(star, g.Resolve(star)->arrival);
+        Run(g, 0.5);
+        g.Apply(Order(C::DeployPower, star));
+        CHECK(!g.Stations().All().empty());
+        if (!g.Stations().All().empty()) {
+            const TargetRef station{Kind::Station, 0, g.Stations().All().back().id};
+            if (const std::optional<TargetInfo> info = g.Resolve(station)) g.JumpTo(station, info->arrival);
+            CHECK(g.Apply(Order(C::Dock, station, 1)));
+            g.SetSupplies(0, 0.0);
+            g.Step(0.05, {});
+            CHECK(g.Docked() && close(g.VesselAt(0).supplies, SupplyReserve(stores)) && said(g, 0, "se repone"));
+            CHECK(g.Apply(Order(C::WalkAboard)) && g.CanSleep());
+        }
+    }
+
+    // Guardado y red: lo de serie no se escribe; lo cambiado vuelve igual.
+    {
+        auto engine = MakeEngine(rules, 9);
+        GameSession g(*engine, rules, 9, GameModeId::Peaceful);
+        g.Conversation().Stop();
+        const std::string plain = WriteSave(g.Snapshot());
+        CHECK(plain.find("\nnecesidades") == std::string::npos && plain.find("\nviveres") == std::string::npos);
+        Needs worn = needs(0, 42.5);
+        worn.empty[0] = 120.0;
+        g.SetNeeds(0, worn);
+        g.SetSupplies(0, 0.25);
+        const std::string text = WriteSave(g.Snapshot());
+        CHECK(text.find("\nnecesidades 0 42.5 120 0\n") != std::string::npos && text.find("\nviveres 0.25\n") != std::string::npos);
+        const std::optional<SaveData> read = ReadSave(text);
+        CHECK(read && WriteSave(*read) == text);
+        if (read) {
+            auto engineB = MakeEngine(rules, 9);
+            GameSession h(*engineB, rules, 9, GameModeId::Peaceful);
+            CHECK(h.Restore(*read));
+            CHECK(h.PlayerAt(0).needs == worn && h.VesselAt(0).supplies == 0.25);
+        }
+
+        // La copia de un cliente sabe las barras, lo que se esta haciendo y los viveres.
+        CHECK(g.Apply(Order(C::WalkAboard)));
+        g.SetSupplies(0, 0.25);
+        CHECK(g.Apply(Order(C::Eat, 1)));
+        Run(g, 1.0);
+        SnapshotData seen;
+        CHECK(DecodeSnapshot(EncodeSnapshot(g.MakeSnapshot(0)), seen));
+        auto engineR = MakeEngine(rules, 9);
+        GameSession replica(*engineR, rules, 9, GameModeId::Peaceful);
+        replica.ApplySnapshot(seen);
+        CHECK(replica.PlayerAt(0).needs == g.PlayerAt(0).needs && replica.PlayerAt(0).activity == Activity::Eating);
+        CHECK(replica.PlayerAt(0).activityLeft == g.PlayerAt(0).activityLeft && replica.VesselAt(0).supplies == g.VesselAt(0).supplies);
+    }
+}
+
 // Desconectarse: la nave sale del mundo, pero no si esta en combate (decision 6 de docs/multijugador.md).
 static void TestDisconnect() {
     using C = CommandType;
@@ -6770,7 +7483,7 @@ static void TestTimeStamps() {
         yield.energyPerHour = 5.0;
         yield.matterPerHour = 0.5;
         StationSite site;
-        CHECK(net.Deploy(StationKind::Power, site, "Central", yield, cargo) > 0);
+        CHECK(net.Deploy(StationKind::Main, site, "Central", yield, cargo) > 0);
         return net;
     };
     StationNetwork often = make(), once = make(), plain = make();
@@ -6964,12 +7677,12 @@ static void TestStationCombat() {
     cargo.Add(Resource::Silicate, 1.0e4);
     StationSite site;
     site.star = 0;
-    const int id = net.Deploy(StationKind::Power, site, "c", {}, cargo);
+    const int id = net.Deploy(StationKind::Main, site, "c", {}, cargo);
     CHECK(id > 0);
     // Otra igual, para el duenio ausente. Las dos antes de tomar referencias: la lista puede moverse.
     StationSite other;
     other.star = 1;
-    const int twin = net.Deploy(StationKind::Power, other, "d", {}, cargo);
+    const int twin = net.Deploy(StationKind::Main, other, "d", {}, cargo);
     Station& s = *net.Find(id);
     Station& absent = *net.Find(twin);
     // Sale entera, de nivel 1, activa y sin duenio; el maximo sale del nivel: 30 fragatas ligeras.
@@ -7170,6 +7883,729 @@ static void TestConsole() {
     CHECK(missing.Load(file, &error) && missing.All().empty());  // sin archivo, nadie tiene categoria
 }
 
+// El aspecto de cada jugador (Avatar.h): texto, ajustes, guardado y red; y andar por dentro de la nave.
+static void TestAvatarsAndInteriors() {
+    using C = CommandType;
+    // El aspecto en texto: ida y vuelta, y lo que no es un aspecto no se cree.
+    AvatarLook look;
+    look.build = AvatarBuild::Sturdy;
+    look.heightCm = 195;
+    look.skin = 5;
+    look.helmet = AvatarHelmet::Crest;
+    look.pack = AvatarPack::Tanks;
+    look.suit = PaletteColor(AvatarPaint::Suit, 2);
+    look.trim = PaletteColor(AvatarPaint::Trim, 1);
+    look.visor = PaletteColor(AvatarPaint::Visor, 3);
+    look.race = AvatarRace::Vulpine;
+    look.gender = 30;
+    look.face = AvatarFace::Heart;
+    look.eyes = AvatarEyes::Slit;
+    look.eyeColor = 4;
+    look.hair = AvatarHair::Braids;
+    look.hairColor = 6;
+    look.trait = AvatarTrait::Whiskers;
+    look.marks = AvatarMarks::Glow;
+    look.markColor = 5;
+    look.hat = AvatarHat::WideBrim;
+    look.outfit = AvatarOutfit::PilotJacket;
+    look.armor = AvatarArmor::Exo;
+    look.SetSlider(AvatarSlider::Depth, 83);
+    look.SetSlider(AvatarSlider::Dorsal, 12);
+    look.locks[1].at[0] = 20;
+    look.locks[1].at[1] = 70;
+    look.locks[1].push[2] = 85;
+    look.locks[1].radius = 33;
+    look.locks[1].mirror = 1;
+    look.lashes = AvatarLashes::Thick;
+    look.wrinkles = AvatarWrinkles::Marked;
+    look.brows = AvatarBrows::Bushy;
+    AvatarLook back;
+    CHECK(EncodeLook(look).size() == 158 && DecodeLook(EncodeLook(look), back) && back == look);
+    CHECK(!DecodeLook("hola", back) && !DecodeLook(std::string(158, 'z'), back) && back == look);
+    {
+        // Los de 152 cifras (sin pestanas, arrugas ni cejas): los mechones se leen; lo demas, de serie.
+        AvatarLook locks;
+        CHECK(DecodeLook(EncodeLook(look).substr(0, 152), locks) && locks.locks == look.locks && locks.body == look.body);
+        CHECK(locks.lashes == AvatarLashes::Natural && locks.wrinkles == AvatarWrinkles::None && locks.brows == AvatarBrows::Natural);
+        AvatarLook wild3;
+        CHECK(DecodeLook(std::string(158, 'f'), wild3) && wild3.lashes == AvatarLashes::Natural && wild3.brows == AvatarBrows::Natural &&
+              static_cast<int>(wild3.wrinkles) < static_cast<int>(AvatarWrinkles::Count));
+    }
+    {
+        // Los de 88 cifras (sin mechones) se siguen leyendo, con los mechones quietos; fuera de rango se recorta.
+        AvatarLook bars;
+        CHECK(DecodeLook(EncodeLook(look).substr(0, 88), bars) && bars.body == look.body && !bars.locks[1].Active() && bars.locks[1] == HairLock{});
+        AvatarLook loud;
+        CHECK(DecodeLook(std::string(158, 'f'), loud));
+        for (const HairLock& k : loud.locks) CHECK(k.at[0] <= 100 && k.at[1] <= 100 && k.at[2] <= 100 && k.push[0] <= 100 && k.push[2] <= 100 && k.radius <= 100 && k.mirror <= 1);
+        CHECK(LookKey(look) != LookKey(bars));
+    }
+    CHECK(!DecodeLook(std::string(40, '0'), back) && back == look);  // ni uno de los antiguos ni el nuevo
+    // Un aspecto antiguo (26 cifras) se sigue leyendo: lo nuevo queda de serie.
+    AvatarLook old;
+    CHECK(DecodeLook(EncodeLook(look).substr(0, 26), old) && old.build == look.build && old.suit == look.suit && old.race == AvatarRace::Human && old.armor == AvatarArmor::None);
+    CHECK(IsBuildPreset(old) && old.Slider(AvatarSlider::Dorsal) == 50);  // sin barras: las de su complexion
+    // Y uno de antes de las barras (52 cifras): todo lo demas igual, y las barras de su complexion.
+    AvatarLook middle;
+    CHECK(DecodeLook(EncodeLook(look).substr(0, 52), middle) && middle.armor == look.armor && middle.race == look.race && IsBuildPreset(middle) && middle.body != look.body);
+    // Lo que llega fuera de rango se recorta, tambien en lo nuevo.
+    AvatarLook wild2;
+    CHECK(DecodeLook(std::string(88, 'f'), wild2) && wild2.gender <= 100 && static_cast<int>(wild2.race) < static_cast<int>(AvatarRace::Count) && static_cast<int>(wild2.armor) < static_cast<int>(AvatarArmor::Count) && wild2.hairColor < kPaletteSize);
+    // Armaduras: las de serie siempre; el resto, segun lo desbloqueado.
+    CHECK(ArmorUnlocked(0, AvatarArmor::None) && ArmorUnlocked(0, AvatarArmor::LightVest) && !ArmorUnlocked(0, AvatarArmor::Alien));
+    CHECK(ArmorUnlocked(1u << static_cast<int>(AvatarArmor::Alien), AvatarArmor::Alien));
+    CHECK(std::string(CoatName(AvatarRace::Human)) == "Piel" && std::string(CoatName(AvatarRace::Saurian)) == "Escamas" && std::string(CoatName(AvatarRace::Feline)) == "Pelaje");
+    CHECK(SkinTone(0, AvatarRace::Saurian) != SkinTone(0, AvatarRace::Human));
+    {
+        GameSettings unlocked;
+        unlocked.armorUnlocked = kArmorFree | 1u << static_cast<int>(AvatarArmor::Void);
+        CHECK(ReadSettings(WriteSettings(unlocked)).armorUnlocked == unlocked.armorUnlocked);
+        CHECK(ReadSettings("calidad 1\n").armorUnlocked == kArmorFree);
+    }
+    AvatarLook wild;
+    CHECK(DecodeLook("ff00ffffff000000000000ff00", wild));  // fuera de rango: se recorta
+    CHECK(static_cast<int>(wild.build) < static_cast<int>(AvatarBuild::Count) && wild.heightCm >= kAvatarMinCm && wild.heightCm <= kAvatarMaxCm && wild.skin < kSkinTones);
+    CHECK(static_cast<int>(wild.helmet) < static_cast<int>(AvatarHelmet::Count) && static_cast<int>(wild.pack) < static_cast<int>(AvatarPack::Count));
+    for (const std::uint8_t v : wild2.body) CHECK(v <= 100);
+    CHECK(LookKey(look) != LookKey(AvatarLook{}) && LookKey(look) == LookKey(back));
+    {
+        // Complexiones: la media es el cuerpo neutro; ponerlas no toca la columna.
+        AvatarLook body;
+        CHECK(IsBuildPreset(body) && body.body == NeutralBody());
+        body.SetSlider(AvatarSlider::Lumbar, 90);
+        CHECK(IsBuildPreset(body));
+        body.SetSlider(AvatarSlider::Hips, 300);
+        CHECK(!IsBuildPreset(body) && body.Slider(AvatarSlider::Hips) == 100 && LookKey(body) != LookKey(AvatarLook{}));
+        ApplyBuild(body, AvatarBuild::Heavy);
+        CHECK(IsBuildPreset(body) && body.build == AvatarBuild::Heavy && body.Slider(AvatarSlider::Fat) > 50 && body.Slider(AvatarSlider::Lumbar) == 90);
+        body.SetSlider(AvatarSlider::Fat, -4);
+        CHECK(body.Slider(AvatarSlider::Fat) == 0);
+    }
+    std::set<std::uint64_t> keys;
+    for (std::uint32_t seed = 1; seed <= 40; ++seed) {
+        const AvatarLook r = RandomLook(seed);
+        CHECK(Sanitized(r) == r && PaletteIndex(AvatarPaint::Suit, r.suit) >= 0 && ArmorUnlocked(kArmorFree, r.armor));
+        // Al azar, la columna casi recta.
+        for (int i = kBuildSliders; i < kAvatarSliders; ++i) CHECK(r.body[static_cast<std::size_t>(i)] >= 40 && r.body[static_cast<std::size_t>(i)] <= 60);
+        keys.insert(LookKey(r));
+    }
+    CHECK(keys.size() > 30);  // al azar de verdad
+
+    // El tripulante de Blender (AvatarMesh.h): lectura de avatar.bin, piezas por aspecto y mezcla de formas.
+    {
+        std::string bin = "EPAV";
+        const auto u32 = [&](std::uint32_t v) { bin.append(reinterpret_cast<const char*>(&v), 4); };
+        const auto f32 = [&](float v) { bin.append(reinterpret_cast<const char*>(&v), 4); };
+        u32(1);
+        u32(1);
+        bin += static_cast<char>(5);
+        bin += "pieza";
+        u32(3);
+        for (float v : {0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 1.f, 0.f}) f32(v);   // posiciones
+        for (float v : {0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f}) f32(v);   // normales
+        u32(3);
+        u32(0); u32(1); u32(2);
+        bin += static_cast<char>(1);
+        bin += static_cast<char>(5);
+        bin += "ancho";
+        for (float v : {0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 0.f}) f32(v);   // el segundo vertice se aleja
+        AvatarRig rig;
+        CHECK(ParseAvatarRig(bin, rig) && rig.parts.size() == 1 && rig.Find("pieza") && !rig.Find("otra"));
+        const eps::MeshData mesh = BlendAvatarPart(*rig.Find("pieza"), {{"ancho", 0.5f}}, 2.0f);
+        CHECK(mesh.vertices.size() == 3 && std::abs(mesh.vertices[1].position.x - 3.0f) < 1e-5f);  // (1 + 0,5) * 2
+        AvatarRig bad;
+        CHECK(!ParseAvatarRig("EPAV", bad) && !ParseAvatarRig(bin.substr(0, bin.size() - 6), bad) && !ParseAvatarRig("hola mundo!!", bad));
+        std::string wrongIndex = bin;
+        wrongIndex[4 + 4 + 4 + 1 + 5 + 4 + 72 + 4] = 9;  // primer indice fuera de la pieza
+        CHECK(!ParseAvatarRig(wrongIndex, bad));
+        CHECK(rig.parts[0].censor.empty());  // la version 1 no lleva pesos de censura
+        // Version 2: tras las formas, los atributos; el bit 0 es un byte de peso de censura de la cadera por
+        // vertice y el bit 1, lo mismo del pecho.
+        std::string two = bin;
+        two[4] = 2;
+        std::string without = two + static_cast<char>(0);
+        CHECK(ParseAvatarRig(without, rig) && rig.parts[0].censor.empty());
+        two += static_cast<char>(1);
+        two += static_cast<char>(0);
+        two += static_cast<char>(255);
+        two += static_cast<char>(51);
+        CHECK(ParseAvatarRig(two, rig) && rig.parts[0].censor.size() == 3 && rig.parts[0].censor[0] == 0.0f && rig.parts[0].censor[1] == 1.0f &&
+              std::abs(rig.parts[0].censor[2] - 0.2f) < 1e-5f);
+        CHECK(!ParseAvatarRig(two.substr(0, two.size() - 1), bad) && !ParseAvatarRig(two.substr(0, bin.size()), bad));
+        std::string both = two;
+        both[bin.size()] = 3;  // cadera y, detras, pecho
+        for (int v : {255, 0, 0}) both += static_cast<char>(v);
+        CHECK(ParseAvatarRig(both, rig) && rig.parts[0].censor[1] == 1.0f && rig.parts[0].censorChest.size() == 3 && rig.parts[0].censorChest[0] == 1.0f);
+        CHECK(!ParseAvatarRig(both.substr(0, both.size() - 1), bad));
+        two[bin.size()] = 4;  // un atributo que en la version 2 no se conoce
+        CHECK(!ParseAvatarRig(two, bad));
+        // Version 3: el bit 2 es la imagen de la pieza y sus coordenadas.
+        std::string three = bin;
+        three[4] = 3;
+        three += static_cast<char>(4);
+        three += static_cast<char>(8);
+        three += "pelo.png";
+        for (float v : {0.0f, 0.0f, 0.5f, 0.0f, 0.0f, 0.75f}) three.append(reinterpret_cast<const char*>(&v), 4);
+        CHECK(ParseAvatarRig(three, rig) && rig.parts[0].image == "pelo.png" && rig.parts[0].uv.size() == 3 && rig.parts[0].censor.empty());
+        CHECK(!ParseAvatarRig(three.substr(0, three.size() - 1), bad) && !ParseAvatarRig(three.substr(0, bin.size() + 5), bad));
+        eps::MeshData hair = BlendAvatarPart(rig.parts[0], {}, 1.0f);
+        CHECK(hair.vertices[1].u == 0.5f && hair.vertices[2].v == 0.75f);
+        // Por las dos caras: los mismos puntos con la normal vuelta y el triangulo al reves.
+        ShowBothSides(hair);
+        CHECK(hair.vertices.size() == 6 && hair.indices == std::vector<std::uint32_t>({0, 1, 2, 3, 5, 4}));
+        CHECK(hair.vertices[4].normal.z == -hair.vertices[1].normal.z && hair.vertices[4].u == hair.vertices[1].u);
+        {
+            // Mechones: sin empuje no se toca nada; con el, solo se mueve lo que tiene cerca, mas fuerte en el
+            // centro, y la copia simetrica mueve el otro lado.
+            const auto tuft = [] {
+                eps::MeshData m;
+                m.vertices.resize(4);
+                const Vec3f at[4] = {{0.0f, -1.60f, 0.0f}, {0.02f, -1.60f, 0.0f}, {0.0f, -1.60f, 0.40f}, {-0.0f, -1.60f, 0.0f}};
+                for (int i = 0; i < 4; ++i) {
+                    m.vertices[static_cast<std::size_t>(i)].position = at[i];
+                    m.vertices[static_cast<std::size_t>(i)].normal = Vec3f{0, 0, 1};
+                }
+                m.vertices[3].position = Vec3f{-0.18f, -1.60f, 0.0f};  // el reflejo del punto del mechon
+                m.indices = {0, 1, 2};
+                return m;
+            };
+            AvatarLook tweaked;
+            eps::MeshData untouched = tuft();
+            CHECK(ApplyHairLocks(untouched, tweaked, 1.0f) == 0 && untouched.vertices[0].position.z == 0.0f);
+            // Punto en el centro de la cabeza (50), a la altura de 1,60 m (56) y empuje hacia delante.
+            tweaked.locks[0].at[1] = 56;
+            tweaked.locks[0].push[2] = 100;
+            tweaked.locks[0].radius = 50;
+            eps::MeshData one = tuft();
+            CHECK(ApplyHairLocks(one, tweaked, 1.0f) == 1);
+            const float centre = one.vertices[0].position.z, beside = one.vertices[1].position.z;
+            CHECK(centre > 0.15f && centre <= 0.2001f);  // el centro sube casi todo el empuje (0,20 m)
+            CHECK(beside > 0.0f && beside < centre);          // a 2 cm, menos
+            CHECK(one.vertices[2].position.z == 0.40f);   // a 40 cm, nada
+            CHECK(one.vertices[3].position.z == 0.0f);    // y el otro lado, sin tocar
+            // Con la simetria, el otro lado de la cabeza (-0,18 m: lado 0 a la izquierda del todo) tambien se mueve.
+            tweaked.locks[0].at[0] = 100;
+            tweaked.locks[0].mirror = 1;
+            eps::MeshData both = tuft();
+            both.vertices[3].position = Vec3f{-0.18f, -1.60f, 0.0f};
+            both.vertices[0].position = Vec3f{0.18f, -1.60f, 0.0f};
+            CHECK(ApplyHairLocks(both, tweaked, 1.0f) == 1 && both.vertices[0].position.z > 0.15f && both.vertices[3].position.z > 0.15f);
+            // Escalado: a 1,80 m x 1,1 todo se agranda lo mismo.
+            eps::MeshData tall = tuft();
+            tall.vertices[0].position = tall.vertices[0].position * 1.1f;
+            tweaked.locks[0].at[0] = 50;
+            tweaked.locks[0].mirror = 0;
+            CHECK(ApplyHairLocks(tall, tweaked, 1.1f) == 1 && tall.vertices[0].position.z > 0.15f * 1.1f);
+        }
+        // El bit 3: las puntas del pecho (cuantas y los indices dentro de la pieza).
+        std::string tips = bin;
+        tips[4] = 3;
+        tips += static_cast<char>(8);
+        tips += static_cast<char>(2);
+        for (std::uint32_t v : {0u, 2u}) tips.append(reinterpret_cast<const char*>(&v), 4);
+        CHECK(ParseAvatarRig(tips, rig) && rig.parts[0].nipples == std::vector<std::uint32_t>({0, 2}) && rig.parts[0].image.empty());
+        CHECK(!ParseAvatarRig(tips.substr(0, tips.size() - 1), bad));
+        std::string wrongTip = tips;
+        wrongTip[wrongTip.size() - 4] = 3;  // la pieza solo tiene tres vertices
+        CHECK(!ParseAvatarRig(wrongTip, bad));
+        tips[4] = 2;  // sin la version 3 no existe ese atributo
+        CHECK(!ParseAvatarRig(tips, bad));
+        three[bin.size()] = 16;  // un atributo que no se conoce
+        CHECK(!ParseAvatarRig(three, bad));
+    }
+    {
+        // Los pezones de «Masculino» sin ropa: la imagen se reparte con un plano visto de frente, con las dos
+        // puntas del pecho a los lados del centro y a su altura. Lo que mira atras o cae lejos va al borde blanco.
+        eps::MeshData m;
+        const auto add = [&](float x, float y, float facing) {
+            eps::MeshVertex v;
+            v.position = {x, y, 0.1f};
+            v.normal = {0, 0, facing};
+            m.vertices.push_back(v);
+        };
+        add(-0.09f, -1.30f, 1);  // las puntas
+        add(0.09f, -1.30f, 1);
+        add(0.0f, -1.30f, 1);    // el esternon
+        add(0.0f, -1.60f, 1);    // muy por encima
+        add(0.0f, -1.30f, -1);   // la espalda
+        add(0.30f, -1.30f, 1);   // un brazo
+        CHECK(ApplyNippleMap(m, {0, 1}));
+        CHECK(std::abs(m.vertices[0].u - (0.5f - kNippleSpotOffset)) < 1e-5f && std::abs(m.vertices[1].u - (0.5f + kNippleSpotOffset)) < 1e-5f);
+        CHECK(std::abs(m.vertices[0].v - 0.5f) < 1e-5f && std::abs(m.vertices[1].v - 0.5f) < 1e-5f && std::abs(m.vertices[2].u - 0.5f) < 1e-5f);
+        CHECK(m.vertices[3].v == kNippleEdge && m.vertices[4].v == 1.0f - kNippleEdge && m.vertices[5].u == 1.0f - kNippleEdge);
+        for (const eps::MeshVertex& v : m.vertices) CHECK(v.u >= kNippleEdge && v.u <= 1.0f - kNippleEdge && v.v >= kNippleEdge && v.v <= 1.0f - kNippleEdge);
+        // Con el doble de separacion entre las puntas, las manchas caen en el mismo sitio de la imagen.
+        eps::MeshData wide = m;
+        wide.vertices[0].position.x = -0.18f;
+        wide.vertices[1].position.x = 0.18f;
+        CHECK(ApplyNippleMap(wide, {0, 1}) && std::abs(wide.vertices[0].u - 0.22f) < 1e-5f && std::abs(wide.vertices[1].u - 0.78f) < 1e-5f);
+        eps::MeshData untouched = m;
+        CHECK(!ApplyNippleMap(untouched, {0}) && !ApplyNippleMap(untouched, {0, 0}) && !ApplyNippleMap(untouched, {0, 9}));
+    }
+    {
+        const auto has = [](const std::vector<AvatarPiece>& pieces, const char* name) {
+            for (const AvatarPiece& p : pieces)
+                if (p.part == name) return true;
+            return false;
+        };
+        AvatarLook fox;
+        fox.race = AvatarRace::Vulpine;
+        fox.helmet = AvatarHelmet::None;
+        fox.hair = AvatarHair::Bun;
+        fox.armor = AvatarArmor::Alien;
+        const auto pieces = AvatarPieces(fox);
+        CHECK(has(pieces, "orejas_vulpina") && has(pieces, "cola_vulpina") && has(pieces, "ojos") && has(pieces, "pelo_mono") && has(pieces, "armadura_alien_brillo"));
+        CHECK(!has(pieces, "orejas_humana") && !has(pieces, "casco_cerrado"));
+        // Ojos de dos piezas (blanco e iris), las pestanas y las cejas elegidas; sin pestanas, ninguna; con visor, ni ojos.
+        CHECK(has(pieces, "iris") && has(pieces, "pestanas_2") && !has(pieces, "pestanas_1") && has(pieces, "cejas_1"));
+        AvatarLook bareLids = fox;
+        bareLids.lashes = AvatarLashes::None;
+        bareLids.brows = AvatarBrows::None;
+        const auto noLashes = AvatarPieces(bareLids);
+        CHECK(has(noLashes, "ojos") && !has(noLashes, "pestanas_2") && !has(noLashes, "cejas_1"));
+        AvatarLook visor = fox;
+        visor.helmet = AvatarHelmet::Visor;
+        CHECK(!has(AvatarPieces(visor), "iris"));
+        CHECK(SkinPhoto(0) == 0 && SkinPhoto(3) == 0 && SkinPhoto(5) == 1 && SkinPhoto(kSkinTones - 1) == 0);
+        fox.helmet = AvatarHelmet::Closed;  // con el casco cerrado no asoman orejas ni pelo
+        const auto helmeted = AvatarPieces(fox);
+        CHECK(has(helmeted, "casco_cerrado") && !has(helmeted, "orejas_vulpina") && !has(helmeted, "pelo_mono") && has(helmeted, "cola_vulpina"));
+        AvatarLook plain;
+        CHECK(!has(AvatarPieces(plain), "ropa_interior"));
+        plain.outfit = AvatarOutfit::Underwear;
+        const auto base = AvatarPieces(plain);
+        CHECK(has(base, "ropa_interior") && has(base, "cuerpo_torso"));
+        for (const AvatarPiece& p : base)  // en ropa interior, el cuerpo entero va del color de la piel
+            if (p.part.rfind("cuerpo_", 0) == 0) CHECK(p.color.r == base.front().color.r && p.color.g == base.front().color.g && p.color.b == base.front().color.b);
+        AvatarLook decoded;
+        CHECK(DecodeLook(EncodeLook(plain), decoded) && decoded.outfit == AvatarOutfit::Underwear);
+        for (std::uint32_t seed = 1; seed <= 200; ++seed) CHECK(RandomLook(seed).outfit != AvatarOutfit::Underwear);
+        // Sin ropa (opcion de prueba): ni prendas ni armadura ni mochila, y toda la piel marcada para el
+        // desenfoque. Vestido, ninguna pieza se marca.
+        for (const AvatarPiece& p : base) CHECK(!p.bareSkin);
+        CHECK(!AvatarBareTest() && AvatarModelKey(fox) == LookKey(fox));
+        SetAvatarBareTest(true);
+        fox.helmet = AvatarHelmet::None;
+        const auto naked = AvatarPieces(fox);
+        CHECK(AvatarModelKey(fox) != LookKey(fox));
+        CHECK(!has(naked, "ropa_interior") && !has(naked, "armadura_alien_brillo") && !has(naked, "mochila") && has(naked, "cola_vulpina"));
+        int skinPieces = 0;
+        for (const AvatarPiece& p : naked) {
+            const bool skin = p.part == "cabeza" || p.part.rfind("cuerpo_", 0) == 0;
+            CHECK(p.bareSkin == skin);
+            skinPieces += skin;
+        }
+        CHECK(skinPieces == 8);  // cabeza, cuello, manos, torso, brazos, cinturon, piernas y botas
+        // El pecho se tapa en todas las categorias de genero menos en "Masculino".
+        for (int gender = 0; gender <= 100; ++gender) {
+            AvatarLook who;
+            who.gender = static_cast<std::uint8_t>(gender);
+            const bool cover = std::string(GenderName(gender)) != "Masculino";
+            CHECK(AvatarCensorsChest(who) == cover);
+            for (const AvatarPiece& p : AvatarPieces(who))
+                if (p.bareSkin) CHECK(p.coverChest == cover);
+        }
+        SetAvatarBareTest(false);
+        const auto weight = [](const std::vector<std::pair<std::string, float>>& w, const std::string& name) {
+            for (const auto& [shape, amount] : w)
+                if (shape == name) return amount;
+            return -1.0f;  // no se mezcla
+        };
+        AvatarLook fem;
+        fem.gender = 0;
+        ApplyBuild(fem, AvatarBuild::Heavy);
+        const auto w = AvatarShapeWeights(fem);
+        CHECK(weight(w, "femenino") == 1.0f && std::abs(weight(w, "grasa_mas_f") - 0.8f) < 1e-5f && weight(w, "grasa_mas_m") < 0.0f);
+        CHECK(std::abs(weight(w, "musculo_menos_f") - 0.2f) < 1e-5f && std::abs(weight(w, "cintura_mas") - 0.6f) < 1e-5f && weight(w, "cintura_menos") < 0.0f);
+        CHECK(AvatarBodyWidth(fem) > 1.0f && AvatarBodyWidth(AvatarLook{}) == 1.0f);
+        AvatarLook neutral;  // en el medio de todo no se mezcla ninguna barra
+        for (const auto& [shape, amount] : AvatarShapeWeights(neutral)) CHECK(shape == "femenino" || shape == "masculino");
+        neutral.SetSlider(AvatarSlider::Muscle, 100);  // androgino: la mitad de cada genero
+        const auto half = AvatarShapeWeights(neutral);
+        CHECK(std::abs(weight(half, "musculo_mas_f") - 0.5f) < 1e-5f && std::abs(weight(half, "musculo_mas_m") - 0.5f) < 1e-5f);
+
+        // El avatar.bin del juego trae todas las formas de las barras, y lo que va puesto las sigue.
+        AvatarRig real;
+        CHECK(LoadAvatarRig(std::string(EPSILON_TEST_DATA) + "/../../game/assets/modelos/avatar.bin", real));
+        const auto moves = [&](const char* piece, const std::string& shape) {
+            if (const AvatarRigPart* part = real.Find(piece))
+                for (const auto& s : part->shapes)
+                    if (s.first == shape) return true;
+            return false;
+        };
+        for (const int value : {0, 100})
+            for (const int gender : {0, 100}) {
+                AvatarLook all;
+                all.gender = static_cast<std::uint8_t>(gender);
+                all.body.fill(static_cast<std::uint8_t>(value));
+                for (const auto& [shape, amount] : AvatarShapeWeights(all)) {
+                    if (amount == 0.0f) continue;
+                    bool found = false;
+                    for (const char* piece : {"cabeza", "cuerpo_cuello", "cuerpo_torso", "cuerpo_brazos", "cuerpo_cinturon", "cuerpo_piernas"}) found = found || moves(piece, shape);
+                    CHECK(found);
+                }
+            }
+        CHECK(moves("ropa_interior", "profundidad_mas") && moves("armadura_asalto", "profundidad_mas") && moves("mochila", "dorsal_mas") && moves("cola_felina", "gluteos_mas"));
+        // La censura: el pecho por delante y toda la franja de la cadera, borrosos del todo. En ejes del juego
+        // -Y es arriba y +Z delante, y las posiciones son las de la forma base, de 1,80 m.
+        int chest = 0, hips = 0, uncovered = 0;
+        for (const char* piece : {"cuerpo_torso", "cuerpo_cinturon", "cuerpo_piernas"}) {
+            const AvatarRigPart* part = real.Find(piece);
+            CHECK(part != nullptr);
+            if (!part) continue;
+            const auto weigh = [&](const std::vector<float>& w, std::size_t i) { return i < w.size() ? w[i] : 0.0f; };
+            for (std::size_t i = 0; i < part->positions.size(); ++i) {
+                const eps::Vec3f p = part->positions[i];
+                const float side = std::abs(p.x), up = -p.y;
+                const bool inChest = side < 0.12f && up > 1.22f && up < 1.36f && p.z > 0.09f;
+                const bool inHips = side < 0.19f && up > 0.82f && up < 0.97f;
+                chest += inChest;
+                hips += inHips;
+                uncovered += (inChest && weigh(part->censorChest, i) < 0.999f) || (inHips && weigh(part->censor, i) < 0.999f);
+                uncovered += inChest && weigh(part->censor, i) > 0.0f;  // el pecho no va tambien en el otro juego
+            }
+        }
+        CHECK(chest > 40 && hips > 200 && uncovered == 0);
+        for (const char* piece : {"cuerpo_cuello", "cuerpo_brazos", "cabeza", "ropa_interior"}) CHECK(real.Find(piece) && real.Find(piece)->censor.empty() && real.Find(piece)->censorChest.empty());
+        // Las puntas del pecho: solo las lleva el torso, y estan delante, a los lados y a la altura del pecho.
+        for (const AvatarRigPart& part : real.parts) CHECK(part.nipples.empty() == (part.name != "cuerpo_torso"));
+        if (const AvatarRigPart* torso = real.Find("cuerpo_torso"); torso && torso->nipples.size() == 2) {
+            for (const std::uint32_t tip : torso->nipples) {
+                const eps::Vec3f p = torso->positions[tip];
+                CHECK(std::abs(p.x) > 0.05f && std::abs(p.x) < 0.14f && -p.y > 1.22f && -p.y < 1.40f && p.z > 0.05f);
+            }
+            CHECK(torso->positions[torso->nipples[0]].x * torso->positions[torso->nipples[1]].x < 0.0f);
+        }
+        // Con la imagen cargada, solo la piel sin ropa de «Masculino» la lleva, y solo en el torso.
+        {
+            auto loaded = std::make_shared<AvatarRig>(real);
+            loaded->nippleTexture = 77;
+            SetAvatarRig(loaded);
+            std::vector<eps::MeshData> uploaded;
+            const MeshUpload upload = [&](const eps::MeshData& m) {
+                uploaded.push_back(m);
+                return static_cast<eps::MeshId>(uploaded.size() - 1);
+            };
+            const auto painted = [&](int gender) {
+                AvatarLook who;
+                who.gender = static_cast<std::uint8_t>(gender);
+                uploaded.clear();
+                const ModelRef model = BuildAvatar(upload, who, "prueba");
+                int withImage = 0;
+                bool torsoPainted = false, inRange = true;
+                for (const eps::ModelPart& part : model->parts) {
+                    withImage += part.texture == 77;
+                    if (part.name != "cuerpo_torso" || part.texture != 77) continue;
+                    torsoPainted = true;
+                    for (const eps::MeshVertex& v : uploaded[part.mesh].vertices)
+                        inRange = inRange && v.u >= kNippleEdge && v.u <= 1.0f - kNippleEdge && v.v >= kNippleEdge && v.v <= 1.0f - kNippleEdge;
+                }
+                return std::make_pair(withImage == 1 && torsoPainted && inRange, withImage);
+            };
+            CHECK(painted(100).second == 0 && painted(0).second == 0);  // vestidos (ropa de serie), nadie la lleva
+            SetAvatarBareTest(true);
+            CHECK(painted(100).first && painted(81).first);
+            CHECK(painted(80).second == 0 && painted(50).second == 0 && painted(0).second == 0);
+            SetAvatarBareTest(false);
+            SetAvatarRig(nullptr);
+        }
+        // Los peinados: cada uno de la lista tiene su pieza, y los que llevan textura traen la imagen,
+        // sus coordenadas y las formas que mueven la cabeza.
+        int textured = 0;
+        for (int h = 0; h < static_cast<int>(AvatarHair::Count); ++h) {
+            AvatarLook styled;
+            styled.helmet = AvatarHelmet::None;
+            styled.hair = static_cast<AvatarHair>(h);
+            int hairs = 0;
+            for (const AvatarPiece& p : AvatarPieces(styled)) {
+                if (p.part.rfind("pelo_", 0) != 0) continue;
+                ++hairs;
+                const AvatarRigPart* part = real.Find(p.part);
+                CHECK(part != nullptr);
+                if (!part || part->image.empty()) continue;
+                ++textured;
+                CHECK(part->uv.size() == part->positions.size());
+                CHECK(std::filesystem::exists(std::string(EPSILON_TEST_DATA) + "/../../game/assets/modelos/" + part->image));
+                CHECK(moves(p.part.c_str(), "craneo_saurio") && moves(p.part.c_str(), "cuello_avance_mas") && moves(p.part.c_str(), "femenino"));
+                CHECK(!moves(p.part.c_str(), "orejas_ocultas") && moves(p.part.c_str(), "bajo_sombrero"));
+            }
+            CHECK(hairs == (styled.hair == AvatarHair::Bald ? 0 : 1));
+        }
+        CHECK(textured == 10);
+        const auto pressed = [](AvatarHat hat) {
+            AvatarLook who;
+            who.hat = hat;
+            for (const auto& [shape, amount] : AvatarShapeWeights(who))
+                if (shape == "bajo_sombrero") return amount;
+            return 0.0f;
+        };
+        CHECK(pressed(AvatarHat::Cap) == 1.0f && pressed(AvatarHat::WideBrim) == 1.0f && pressed(AvatarHat::None) == 0.0f && pressed(AvatarHat::Bandana) == 0.0f);
+    }
+
+    // En ajustes.txt, con el nombre.
+    GameSettings settings;
+    settings.look = look;
+    settings.playerName = "Ana Ruiz";
+    const GameSettings read = ReadSettings(WriteSettings(settings));
+    CHECK(read.look == look && read.playerName == "Ana Ruiz");
+    CHECK(ReadSettings("calidad 1\n").look == AvatarLook{});  // un archivo antiguo, sin aspecto
+
+    // En el archivo del jugador: solo si no es el de serie (las partidas de siempre no cambian).
+    PlayerSave player;
+    CHECK(WritePlayer(player).find("aspecto") == std::string::npos);
+    player.look = look;
+    const std::optional<PlayerSave> loaded = ReadPlayer(WritePlayer(player));
+    CHECK(loaded && loaded->look == look);
+
+    // Los interiores: tres consolas, una esclusa, y todo donde cabe una persona.
+    eps::HumanoidRules person;
+    std::size_t previous = 0;
+    for (int cls = 0; cls < static_cast<int>(ShipClassId::Count); ++cls) {
+        const double length = ShipClassOf(static_cast<ShipClassId>(cls), ShipVariant::Normal).length;
+        const DeckPlan deck = MakeShipDeck(cls, length);
+        CHECK(deck.consoles.size() == 3);
+        CHECK(HumanoidFits(deck.spawn, deck.area, person));
+        for (const DeckConsole& c : deck.consoles) CHECK(HumanoidFits(c.position + Vec3d{0, 0.01, 0}, deck.area, person));
+        CHECK(HumanoidFits(deck.airlock + Vec3d{0.6, 0.01, 0}, deck.area, person));
+        // Todo sale de los modulos de Blender (InteriorModulos.cpp): cada uno con sus cajas, y en el
+        // puente la silla, tres camaras y cinco hologramas.
+        for (const DeckModule& m : deck.modules) CHECK(FindModuleLayout(deck.style, m.kind) && !FindModuleLayout(deck.style, m.kind)->solids.empty());
+        CHECK(deck.screens.size() == 8 && deck.chair.y > 0.0 && HumanoidFits(deck.spawn + Vec3d{0, 0.01, 0}, deck.area, person));
+        CHECK(deck.boxes.size() >= previous);  // cuanto mayor la clase, mas nave por dentro
+        previous = deck.boxes.size();
+        const DeckConsole* near = ConsoleNear(deck, deck.spawn, 3.5);
+        CHECK(near && near->seat == 0);  // se aparece detras de la consola de pilotaje
+
+        // El puente grande: la cubierta empieza en el puente, tras el ventanal, a 51 m sobre el origen del modelo.
+        CHECK(deck.bridge && std::abs(deck.origin.y - kBridgeFloorGltf) < 1e-9 && deck.origin.x == 0.0 && deck.origin.z == 0.0);
+        CHECK(HumanoidFits(deck.eva, deck.area, person));  // ante la compuerta exterior de la esclusa triple
+        // El ventanal es la media elipse medida: punta a -538,55 en el suelo y a -524,77 en el techo, y a 20 m del
+        // centro y 5,7 m de altura (la banda a y = 56,7) el cristal esta en -525,8, como en nave.gltf.
+        CHECK(std::abs(BridgeGlassZ(0.0, 0.0) + 538.55) < 0.5 && std::abs(BridgeGlassZ(0.0, kBridgeHeight) + 524.77) < 0.5);
+        CHECK(std::abs(BridgeGlassZ(20.0, 5.66) + 525.8) < 1.5 && std::abs((BridgeGlassZ(20.0, 5.66) - BridgeGlassZ(0.0, 5.66)) - 8.2) < 1.5);
+        // Se anda hasta el antepecho, no se pasa el cristal ni las paredes, y no se sale por la compuerta exterior.
+        CHECK(HumanoidFits({0.0, 0.01, BridgeGlassZ(0.0, 0.0) + 4.5}, deck.area, person));
+        CHECK(!HumanoidFits({0.0, 0.01, BridgeGlassZ(0.0, 0.0) + 0.6}, deck.area, person));
+        CHECK(!HumanoidFits({kBridgeHalfWidth + 0.2, 0.01, kBridgeRear - 10.0}, deck.area, person));  // la pared de estribor
+        CHECK(!HumanoidFits({kLockOuterX - 0.6, 0.01, kLockZ}, deck.area, person));  // la compuerta exterior esta cerrada
+        // Isla del capitan, gradas y podio: se sube andando (peldanos de 35 cm) y no se esta dentro del suelo. La silla va
+        // en lo alto, a 3,5 m, tras una pasarela; los artilleros la rodean un escalon (35 cm) mas abajo. Todo lo de los
+        // muebles sale del guion de Blender (PuenteChoques.cpp).
+        const BridgeLayout& bridge = GetBridgeLayout();
+        CHECK(std::abs(bridge.chair.y - 3.5) < 1e-9 && bridge.chair.z > BridgeGlassZ(0.0, 0.0) && deck.chair.y == bridge.chair.y);
+        CHECK(HumanoidFits({0.0, 3.51, -519.5}, deck.area, person) && !HumanoidFits({0.0, 3.0, -519.5}, deck.area, person));
+        CHECK(HumanoidFits({0.0, 3.16, -513.5}, deck.area, person) && !HumanoidFits({0.0, 2.9, -513.5}, deck.area, person));  // el anillo de artilleros
+        CHECK(HumanoidFits({0.0, 3.16, -508.0}, deck.area, person) && !HumanoidFits({0.0, 0.5, -508.0}, deck.area, person));  // la pasarela, maciza, sin soportes
+        CHECK(HumanoidFits({0.0, 0.71, -529.3}, deck.area, person) && !HumanoidFits({0.0, 0.3, -529.3}, deck.area, person));  // el podio del pilotaje
+        // Las cuatro gradas hexagonales, de 0,7 a 2,8 m, bajan de popa a proa (sitios libres de puestos y sillas).
+        const double tiers[4][3] = {{2.5, 0.7, -524.4}, {5.5, 1.4, -522.0}, {7.0, 2.1, -518.0}, {4.5, 2.8, -511.6}};
+        for (const auto& t : tiers)
+            for (const double side : {-1.0, 1.0})
+                CHECK(HumanoidFits({side * t[0], t[1] + 0.01, t[2]}, deck.area, person) && !HumanoidFits({side * t[0], t[1] - 0.3, t[2]}, deck.area, person));
+        // La zona de popa esta a ras de suelo, y la sala de mantenimiento de la isla tiene sitio y puerta desde la calle.
+        CHECK(HumanoidFits({-12.0, 0.01, -503.0}, deck.area, person) && HumanoidFits({12.0, 0.01, -503.0}, deck.area, person));
+        CHECK(HumanoidFits({0.0, 0.01, -519.0}, deck.area, person) && HumanoidFits({-3.0, 0.01, -517.0}, deck.area, person));
+        CHECK(HumanoidFits({0.0, 0.01, -523.6}, deck.area, person) && !HumanoidFits({2.6, 0.01, -523.6}, deck.area, person));
+        {
+            eps::HumanoidState body;
+            body.position = {0.0, 0.01, -526.5};  // el sitio del podio del frente
+            body.yaw = 0.0;  // hacia popa: por la calle hasta la sala de la isla
+            eps::HumanoidInput walkIn;
+            walkIn.forward = 1.0;
+            for (int i = 0; i < 120; ++i) eps::StepHumanoid(body, walkIn, deck.area, person, 9.8, 0.05);
+            CHECK(body.position.z > -520.0 && body.position.y < 0.1);
+        }
+        // Sin saltar: de la puerta de popa, por la escalera y la pasarela, hasta el anillo y la silla.
+        {
+            eps::HumanoidState body;
+            body.position = {0.0, 0.0, -499.5};
+            body.yaw = 3.14159265358979;  // hacia proa
+            eps::HumanoidInput walkFwd;
+            walkFwd.forward = 1.0;
+            for (int i = 0; i < 400; ++i) eps::StepHumanoid(body, walkFwd, deck.area, person, 9.8, 0.05);
+            CHECK(body.position.y > 3.0);  // arriba, en la isla
+        }
+        // Las piezas de la cubierta: el ventanal tiene marco y la esclusa tres puertas.
+        std::size_t lamps = 0, frames = 0;
+        for (const BridgePiece& piece : MakeBridgeShell()) {
+            CHECK(!piece.mesh.vertices.empty() && piece.mesh.indices.size() % 3 == 0);
+            if (piece.name.rfind("lampara", 0) == 0) ++lamps;
+            if (piece.name == "puente_marco" || piece.name == "esclusa_marco") ++frames;
+        }
+        CHECK(lamps >= 5 && frames == 2);
+    }
+
+    // Por dentro de la nave, en vuelo.
+    Balance rules;
+    auto engine = MakeEngine(rules, 9);
+    GameSession g(*engine, rules, 9, GameModeId::Peaceful);
+    Run(g, 1.0);
+    g.SetThrottle(0.5);
+    Run(g, 2.0);
+    const double speed = Length(g.Ship().velocity);
+    CHECK(speed > 0.0);
+    CHECK(g.Apply(Order(C::WalkAboard)));
+    CHECK(g.OnFoot() && g.Aboard() && g.Crew().empty());
+    CHECK(g.Deck().consoles.size() == 3 && g.NearConsole() && g.NearConsole()->seat == 0);
+    CHECK(!g.NearAirlock());  // no esta atracada
+    const double simBefore = g.SimTime();
+    g.Player().position = {0.0, 0.01, -526.5};  // el podio del frente: la calle hasta la isla, lejos de las consolas
+    const Vec3d spawn = g.Player().position;
+    ShipControls walk;
+    walk.foot.yaw = 3.14159265;  // de espaldas al ventanal, hacia el pasillo
+    g.Step(0.05, walk);
+    walk.foot.yaw = 0.0;
+    walk.foot.move.forward = 1.0;
+    for (int i = 0; i < 100; ++i) g.Step(0.05, walk);  
+    CHECK(Length(g.Player().position - spawn) > 3.0 && g.Player().grounded);
+    CHECK(HumanoidFits(g.Player().position, g.Deck().area, g.PersonRules()));
+    CHECK(g.SimTime() - simBefore > 60.0);  // dentro de la nave el mundo no se frena
+    CHECK(Length(g.Ship().velocity) >= speed * 0.9);  // y la nave sigue su rumbo
+    g.Player().position = {12.0, 0.01, -503.0};  // la zona de popa, lejos de todas
+    CHECK(!g.NearConsole() && !g.Board());   // lejos de las consolas, E no hace nada
+    // Relevar al tripulante de un puesto con silla: E junto a ella sienta (no se anda) y E otra vez levanta.
+    if (!g.Deck().stations.empty()) {
+        const DeckStation& st = g.Deck().stations.front();
+        g.Player().position = st.position - Vec3d{std::sin(st.face), 0.0, std::cos(st.face)} * 1.0 + Vec3d{0.0, 0.01, 0.0};
+        CHECK(g.NearStation() == 0 && g.Board() && g.SeatedStation() == 0);
+        const Vec3d seated = g.Player().position;
+        ShipControls push;
+        push.foot.move.forward = 1.0;
+        for (int i = 0; i < 20; ++i) g.Step(0.05, push);
+        CHECK(Length(g.Player().position - seated) < 1e-9);  // sentado no se mueve
+        CHECK(g.Board() && g.SeatedStation() < 0 && HumanoidFits(g.Player().position, g.Deck().area, g.PersonRules()));
+    }
+    CHECK(g.Apply(Order(C::SetDrive, static_cast<int>(DriveMode::Impulse))));  // la nave no queda retenida
+    CHECK(g.Board(true) && !g.OnFoot() && !g.Aboard());
+    // Junto a la consola de pilotaje, E devuelve a los mandos.
+    CHECK(g.WalkAboard() && g.Board() && !g.OnFoot());
+    const SaveData before = g.Snapshot();
+    CHECK(g.WalkAboard());
+    CHECK(WriteSave(g.Snapshot()) == WriteSave(before));  // andar por dentro no se guarda: se carga a los mandos
+    g.Board(true);
+
+    // En la red: el aspecto viaja en el saludo y con el mensaje Look, y todos lo ven.
+    auto engineS = MakeEngine(rules, 9), engineR = MakeEngine(rules, 9);
+    GameSession server(*engineS, rules, 9, GameModeId::Peaceful), replica(*engineR, rules, 9, GameModeId::Peaceful);
+    GameServer host(server);
+    auto link = MakeMemoryLink();
+    host.Add(link.first);
+    Hello hello;
+    hello.id = "ana";
+    hello.name = "Ana";
+    hello.look = look;
+    GameClient client(replica, link.second, hello);
+    host.Update(0.0);
+    client.Update();
+    CHECK(client.Ready() && server.PlayerAt(0).look == look && replica.PlayerAt(0).look == look);
+    const auto frame = [&](const ShipControls& controls) {
+        replica.Step(GameSession::kFixedStep, controls);
+        host.Update(GameSession::kFixedStep);
+        client.Update();
+    };
+    const AvatarLook other = RandomLook(77);
+    client.SendLook(other);
+    frame({});
+    CHECK(server.PlayerAt(0).look == other && replica.PlayerAt(0).look == other);
+    // Un segundo jugador, de tripulante: ve el aspecto del primero, y el primero el suyo.
+    auto engineR2 = MakeEngine(rules, 9);
+    GameSession replica2(*engineR2, rules, 9, GameModeId::Peaceful);
+    auto link2 = MakeMemoryLink();
+    host.Add(link2.first);
+    Hello hello2;
+    hello2.id = "bea";
+    hello2.name = "Bea";
+    hello2.join = JoinAs::Crew;
+    hello2.look = look;
+    GameClient client2(replica2, link2.second, hello2);
+    for (int i = 0; i < 3; ++i) {
+        frame({});
+        client2.Update();
+    }
+    CHECK(server.PlayerCount() == 2 && replica.PlayerCount() == 2 && replica2.PlayerCount() == 2);
+    CHECK(replica.PlayerAt(1).look == look && replica2.PlayerAt(0).look == other);
+    // Por dentro de la nave, tambien a traves del servidor: la replica del companero lo ve andar.
+    CHECK(replica2.Apply(Order(C::WalkAboard)));
+    for (int i = 0; i < 3; ++i) {
+        frame({});
+        client2.Update();
+    }
+    CHECK(server.PlayerAt(1).onFoot && server.PlayerAt(1).aboard);
+    CHECK(replica2.Aboard() && replica.PlayerAt(1).aboard && !replica.Aboard());
+    // Su presencia a bordo no impide pilotar: el piloto sigue mandando la nave.
+    ShipControls fly;
+    fly.throttleChange = 0.5;
+    for (int i = 0; i < 120; ++i) {  // throttleChange es por segundo: dos segundos de gases
+        frame(fly);
+        client2.Update();
+    }
+    CHECK(server.Ship().throttle > 0.4 && server.PlayerAt(1).aboard);
+}
+
+// El puente modelado en Blender (modelos/puente.gltf): cabe en la sala que choca y sustituye a las piezas de codigo,
+// menos la esclusa.
+static void TestModelledBridge() {
+    const std::string path = "modelos/puente.gltf";
+    std::error_code ignored;
+    if (!GltfSupported() || !std::filesystem::exists(path, ignored)) {
+        std::printf("  (sin %s: se salta)\n", path.c_str());
+        return;
+    }
+    GameAssets assets;
+    std::string log;
+    LoadInteriorModules(assets, "modelos/", &log);
+    CHECK(assets.bridge && assets.bridge->parts.size() > 30);
+    if (!assets.bridge) return;
+    // En los ejes del motor (arriba es -Y): dentro de las paredes (el antepecho y el dintel se meten en ellas), del
+    // ventanal a la popa y de bajo la losa a la boveda.
+    bool inside = true, chair = false, frame = false, sky = false, seat = false, holo = false;
+    for (const ImportedPart& part : assets.bridge->parts) {
+        chair = chair || part.name == "puente_isla_sillas";
+        frame = frame || part.name == "puente_marco";
+        sky = sky || part.name == "puente_tragaluz_marco";
+        seat = seat || part.name.rfind("silla_puesto_giro", 0) == 0;
+        holo = holo || part.name == "holo_pilotaje";
+        if (BridgeLivePart(part.name)) continue;  // la silla de puesto va en el origen: la coloca el juego
+        for (const MeshVertex& v : part.mesh.vertices)
+            inside = inside && std::abs(v.position.x) < kBridgeHalfWidth + 1.5 && v.position.z > -541.0 && v.position.z < kBridgeRear + 0.5 &&
+                     -v.position.y > -1.0 && -v.position.y < 21.0;
+    }
+    CHECK(inside && chair && frame && sky && seat && holo);
+    // Una silla por puesto con su pie dentro de la sala, y los puestos en el plano de la nave.
+    CHECK(BridgeSeats().size() > 20);
+    for (const BridgeSeat& s : BridgeSeats()) CHECK(std::abs(s.x) < kBridgeHalfWidth && s.z > -540.0 && s.z < kBridgeRear);
+    DeckPlan plan;
+    AddBridgeSolids(plan);
+    plan.height = 4.0;
+    const MeshUpload upload = [](const MeshData&) { return MeshId{1}; };
+    const ModelRef model = BuildInteriorModel(upload, {}, plan, "puente", nullptr, nullptr, assets.bridge.get());
+    CHECK(model != nullptr);
+    if (!model) return;
+    bool lock = false, oldLamp = false, newLamp = false;
+    for (const ModelPart& p : model->parts) {
+        lock = lock || p.name.rfind("lampara_esclusa", 0) == 0;
+        oldLamp = oldLamp || p.name == "lampara_techo_0";  // la de MakeBridgeShell
+        newLamp = newLamp || p.name == "lampara_cornisa";
+    }
+    CHECK(lock && !oldLamp && newLamp);
+}
+
+// Los koi del apartamento nadan siempre dentro del cauce: ni atraviesan el vidrio ni salen del agua.
+static void TestApartmentFish() {
+    for (int f = 0; f < 12; ++f)
+        for (double t = 0; t < 240.0; t += 0.5) {
+            eps::Vec3d at, heading;
+            ApartmentView::FishPose(f, t, at, heading);
+            double nearest = 1e9;   // distancia al eje del cauce
+            for (double z = at.z - 0.4; z <= at.z + 0.4; z += 0.002)
+                nearest = std::min(nearest, std::hypot(at.x - ApartmentView::RiverCentre(z), at.z - z));
+            CHECK(nearest < ApartmentView::kRiverHalfWidth - 0.08);
+            CHECK(at.z > ApartmentView::kRiverZ0 + 0.3 && at.z < ApartmentView::kRiverZ1 - 0.3);
+            CHECK(at.y > 0.12 && at.y < 0.34);   // bajo la lamina (0,08) y sobre los cantos (0,38)
+            CHECK(std::abs(eps::Length(heading) - 1.0) < 1e-6);
+        }
+}
+
 int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i)
         if (std::string(argv[i]) == "--regenerar-dorada") gRegenerateGolden = true;
@@ -7210,11 +8646,14 @@ int main(int argc, char** argv) {
     }
     const struct { const char* name; void (*fn)(); } tests[] = {
         {"Partida dorada", TestGoldenGame},
+        {"Apartamento: koi en el cauce", TestApartmentFish},
         {"Ordenes y paso fijo", TestOrdersAndFixedStep},
         {"Sellos de tiempo", TestTimeStamps},
         {"Flota: dos naves", TestFleet},
         {"Flota: clase por nave", TestVesselClasses},
         {"Tripulacion: dos jugadores en una nave", TestCrew},
+        {"Ficha y mando: mejoras, cesion y guardado", TestCommand},
+        {"Nutricion, descanso y viveres", TestNeeds},
         {"Burbujas: naves en sistemas distintos", TestBubbles},
         {"Servidor y cliente en memoria", TestNet},
         {"Desconexion: salir del mundo, pero no en combate", TestDisconnect},
@@ -7246,6 +8685,7 @@ int main(int argc, char** argv) {
         {"Elementos", TestElements},
         {"Personas", TestHumanoid},
         {"Atraque y a pie", TestDocking},
+        {"Aspecto de los jugadores e interior de la nave", TestAvatarsAndInteriors},
         {"Arrimarse a una estacion", TestApproach},
         {"Marco de la estacion", TestStationFrame},
         {"Modo creativo", TestCreative},
@@ -7256,6 +8696,7 @@ int main(int argc, char** argv) {
         {"Anomalias", TestAnomalies},
         {"Partida completa", TestFullLoop},
         {"Animacion de la origami", TestOrigamiAnimation},
+        {"Puente modelado en Blender", TestModelledBridge},
         {"Origami y drones mineros", TestShipyardAndDrones},
         {"Peligros", TestHazards},
         {"Modelos y capa", TestModels},
@@ -7271,6 +8712,7 @@ int main(int argc, char** argv) {
         {"Unidades", TestUnits},
         {"Elementos", TestElementInventory},
         {"Configuracion", TestSettings},
+        {"Texturas de material", TestSurfaces},
         {"Salir de una estrella", TestLeaveStar},
         {"Descubrimiento", TestDiscovery},
         {"Partidas guardadas", TestSave},

@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Chircoric
 // main.cpp - El juego en una ventana.
 //
@@ -31,7 +31,7 @@
 //   --wheel, --atlas, --atlas-astro  empieza con la rueda, el mapa o la vista de un astro abiertos
 //   --save a.sav       usa esta carpeta de partida (dentro van mundo.sav y jugadores/). Con --frames no se guarda salvo que se indique
 //   --load             carga la partida al empezar, sin pasar por el menu
-//   --quality N        calidad grafica: 0 baja, 1 media, 2 alta, 3 ultra. Sin ella, la guardada
+//   --quality N        calidad grafica: 0 minima, 1 baja, 2 media, 3 alta, 4 ultra, 5 cinematica. Sin ella, la guardada
 //   --destruccion N    destruccion de naves: 0 simple, 1 detallada, 2 maxima. Sin ella, la de la calidad
 //   --restos S         con --frames: termina (y captura) S segundos reales despues de que la nave muera o se
 //                      apague, aunque no se hayan cumplido los fotogramas
@@ -59,6 +59,7 @@
 
 #include "epsilon/Engine.h"
 #include "epsilon/GpuProbe.h"
+#include "epsilon/PlanetColor.h"
 #include "epsilon/SdlGpuBackend.h"
 #include "game/Armament.h"
 #include "game/Console.h"
@@ -66,6 +67,8 @@
 #include "game/Net.h"
 #include "game/GameLayer.h"
 #include "game/GameModels.h"
+#include "game/ApartmentView.h"
+#include "game/AvatarMesh.h"
 #include "game/UiSounds.h"
 #include "game/Session.h"
 #include "ps_reticle.h"
@@ -80,12 +83,16 @@ namespace {
 
 struct Options {
     int frames = 0, width = 1600, height = 900;
+    bool showWindow = false;  // --mostrar: la ventana se ve aunque la prueba solo saque una captura
     std::uint32_t seed = 20261105;
     bool seedGiven = false, load = false, analysis = false;
     bool wheel = false, atlas = false, atlasAstro = false, atlasTable = false;  // empezar con la rueda o el mapa abiertos
     std::string savePath;
     std::string screenshot;
-    std::string shipModel;         // .glb o .gltf de la nave; vacio = buscarlo junto al ejecutable
+    bool noHud = false;            // --sin-hud: sin interfaz (para hornear el fondo del menu)
+    bool liveNebula = false;       // --nebulosa-viva: el menu calcula la nebulosa en vez de usar su imagen
+    std::string shipModel;        // .glb o .gltf de la nave; vacio = buscarlo junto al ejecutable
+    std::string variants;         // --variantes: archivo de ajustes de las variantes; vacio = el del proyecto o el de junto al ejecutable
     std::vector<std::string> commands;
     bool vsync = true, debug = false, noTutorial = false, cursor = false, fixedStep = false, loopback = false;
     bool diagnostic = false;     // --diagnostico: informe de la maquina y una prueba corta en calidad Baja
@@ -93,6 +100,7 @@ struct Options {
     int hostPort = 0;            // > 0: la partida se abre a la red en ese puerto
     std::string connect;         // ip[:puerto] del servidor al que entrar
     std::string playerName;      // --name
+    std::string look;            // --look: el aspecto, en las 26 cifras de ajustes.txt
     bool joinCrew = false;       // --join crew
     int mode = -1;                 // -1 = menu
     int quality = -1;              // -1 = la guardada; si no, GraphicsQuality
@@ -119,6 +127,9 @@ Options ParseOptions(int argc, char** argv) {
         const std::string a = argv[i];
         if (a == "--frames" && i + 1 < argc) o.frames = std::atoi(argv[++i]);
         else if (a == "--screenshot" && i + 1 < argc) o.screenshot = argv[++i];
+        else if (a == "--sin-hud") o.noHud = true;
+        else if (a == "--mostrar") o.showWindow = true;
+        else if (a == "--nebulosa-viva") o.liveNebula = true;
         else if (a == "--cmd" && i + 1 < argc) o.commands.push_back(argv[++i]);
         else if (a == "--cmd-at" && i + 2 < argc) {
             Options::TimedCommand c;
@@ -132,6 +143,7 @@ Options ParseOptions(int argc, char** argv) {
         }
         else if (a == "--save" && i + 1 < argc) o.savePath = argv[++i];
         else if (a == "--nave" && i + 1 < argc) o.shipModel = argv[++i];
+        else if (a == "--variantes" && i + 1 < argc) o.variants = argv[++i];
         else if (a == "--load") o.load = true;
         else if (a == "--analysis") o.analysis = true;
         else if (a == "--wheel") o.wheel = true;
@@ -149,6 +161,7 @@ Options ParseOptions(int argc, char** argv) {
             o.loopback = true;  // quien abre la partida juega por el mismo camino que los demas
         } else if (a == "--connect" && i + 1 < argc) o.connect = argv[++i];
         else if (a == "--name" && i + 1 < argc) o.playerName = argv[++i];
+        else if (a == "--look" && i + 1 < argc) o.look = argv[++i];
         else if (a == "--join" && i + 1 < argc) o.joinCrew = std::string(argv[++i]) == "crew";
         else if (a == "--mode" && i + 1 < argc) o.mode = std::atoi(argv[++i]);
         else if (a == "--quality" && i + 1 < argc) o.quality = std::atoi(argv[++i]);
@@ -182,7 +195,7 @@ Options ParseOptions(int argc, char** argv) {
         o.vsync = false;
         o.noTutorial = true;
         if (o.mode < 0) o.mode = 2;
-        if (o.quality < 0) o.quality = 0;
+        if (o.quality < 0) o.quality = static_cast<int>(GraphicsQuality::Low);
         if (o.width == 1600 && o.height == 900) o.width = 1280, o.height = 720;
     }
     return o;
@@ -244,6 +257,7 @@ UiSound SoundFor(HudActionType type) {
         case HudActionType::Undock:
         case HudActionType::Board:
         case HudActionType::Disembark:
+        case HudActionType::WalkAboard:
         case HudActionType::Orbit:
         case HudActionType::StartMode:
         case HudActionType::SaveGame:
@@ -278,6 +292,19 @@ int Run(Options options) {
     }
     if (options.diagnostic) PrintDiagnostic();
 
+    // Ajustes de las variantes de planetas (PlanetColor.h). Al desarrollar, el archivo del proyecto (asi lo que
+    // se afina queda en el repositorio); si no, el que viaja junto al ejecutable.
+    {
+        std::string path = options.variants;
+#ifdef EPSILON_SOURCE_DIR
+        if (path.empty() && std::filesystem::exists(EPSILON_SOURCE_DIR "/game/assets/variantes.txt")) path = EPSILON_SOURCE_DIR "/game/assets/variantes.txt";
+#endif
+        if (path.empty()) path = std::string(SDL_GetBasePath() ? SDL_GetBasePath() : "") + "variantes.txt";
+        astro::SetVariantTuningPath(path);
+        std::string error;
+        if (!astro::LoadVariantTuning(path, &error)) std::printf("Ajustes de variantes (%s):\n%s", path.c_str(), error.c_str());
+    }
+
     // Las partidas viven en la carpeta de datos del usuario, no junto al ejecutable.
     // Una partida es una carpeta: mundo.sav y jugadores/<id>.sav (SaveGame.h).
     const bool joining = !options.connect.empty();  // se entra en la partida de otro: la guarda su servidor
@@ -288,6 +315,8 @@ int Run(Options options) {
     std::string savePath = joining ? std::string() : options.savePath;
     std::string settingsPath, legacySave;
     std::string playerId = "local";
+    AvatarLook playerLook;         // de ajustes.txt; con --frames, el de serie (o --look)
+    std::string storedName;
     if (options.frames == 0) {
         if (char* folder = SDL_GetPrefPath("Epsilon", "Nebulosa")) {
             if (savePath.empty() && !joining) {
@@ -306,10 +335,13 @@ int Run(Options options) {
             SaveSettings(settingsPath, stored);
         }
         playerId = stored.playerId;
+        playerLook = stored.look;
+        storedName = stored.playerName;
     }
+    if (!options.look.empty() && !DecodeLook(options.look, playerLook)) std::printf("Aviso: --look no es un aspecto (158 cifras hexadecimales)\n");
     // Con --frames no hay identificador guardado: el nombre hace de el, para poder probar con varios.
     if (playerId == "local" && !options.playerName.empty()) playerId = SafePlayerId(options.playerName);
-    const std::string playerName = options.playerName.empty() ? "Piloto" : options.playerName;
+    const std::string playerName = !options.playerName.empty() ? options.playerName : !storedName.empty() ? storedName : "Piloto";
     std::optional<SaveData> saved;
     std::string saveProblem;
     if (!savePath.empty()) {
@@ -325,7 +357,10 @@ int Run(Options options) {
     // La galaxia sale de la semilla: tiene que ser la de la partida guardada.
     if (saved && !options.seedGiven) options.seed = saved->world.seed;
     if (saved && saved->world.seed != options.seed) saved.reset();
-    SDL_Window* window = SDL_CreateWindow("Epsilon Infinite", options.width, options.height, SDL_WINDOW_RESIZABLE);
+    // Una prueba que solo saca una captura no ensena la ventana: la imagen sale de la textura interna, y a
+    // 2560 x 1440 la ventana tapaba la pantalla entera. Para medir FPS (sin captura) si se ve: hay que presentar.
+    const bool hidden = options.frames > 0 && !options.screenshot.empty() && !options.showWindow;
+    SDL_Window* window = SDL_CreateWindow("Epsilon Infinite", options.width, options.height, SDL_WINDOW_RESIZABLE | (hidden ? SDL_WINDOW_HIDDEN : 0));
     if (!window) {
         std::printf("SDL_CreateWindow: %s\n", SDL_GetError());
         SDL_Quit();
@@ -367,6 +402,37 @@ int Run(Options options) {
             const MeshUpload upload = [&](const MeshData& m) { return backend.CreateMesh(m); };
             GameAssets assets = BuildGameAssets(upload, MakeHullTexture(backend));
             RegisterAlienZones(assets);  // los alienigenas, con su casco por zonas
+            // Texturas de material del interior: color, relieve y rugosidad-metal de cada superficie.
+            for (int k = 0; k < kSurfaceCount; ++k) {
+                const SurfaceImages images = MakeSurfaceImages(static_cast<Surface>(k));
+                if (images.size == 0) continue;
+                const TextureId color = backend.CreateTexture(images.color.data(), images.size, images.size);
+                if (color == kNoTexture) continue;
+                backend.SetTextureMaps(color, backend.CreateTexture(images.normal.data(), images.size, images.size), backend.CreateTexture(images.orm.data(), images.size, images.size));
+                assets.surfaces[static_cast<std::size_t>(k)] = color;
+            }
+            {
+                // Las pieles del tripulante humano: modelos/piel/piel_color_<clara|oscura>_<0..2>.png
+                // (las arrugas), con el relieve y la rugosidad comunes. Y los ojos, las pestanas y las cejas (modelos/ojos).
+                const std::string dir = std::string(SDL_GetBasePath() ? SDL_GetBasePath() : "") + "modelos/";
+                std::error_code ignored;
+                const auto load = [&](const std::string& file) { return std::filesystem::exists(dir + file, ignored) ? backend.LoadTexture(dir + file) : kNoTexture; };
+                const TextureId normal = load("piel/piel_normal.png"), orm = load("piel/piel_orm.png");
+                static const char* kPhotos[kSkinPhotos] = {"clara", "oscura"};
+                for (int photo = 0; photo < kSkinPhotos; ++photo)
+                    for (int w = 0; w < static_cast<int>(AvatarWrinkles::Count); ++w) {
+                        const TextureId color = load(std::string("piel/piel_color_") + kPhotos[photo] + "_" + std::to_string(w) + ".png");
+                        if (color == kNoTexture) continue;
+                        backend.SetTextureMaps(color, normal, orm);
+                        SetAvatarSkinTexture(photo, w, color);
+                    }
+                const TextureId eye = load("ojos/ojo.png");
+                if (eye != kNoTexture) backend.SetTextureMaps(eye, kNoTexture, load("ojos/ojo_orm.png"));  // el brillo: el ojo esta mojado
+                SetAvatarEyeTextures(eye, {load("ojos/pestanas_1.png"), load("ojos/pestanas_2.png"), load("ojos/pestanas_3.png"), load("ojos/pestanas_4.png")});
+                std::array<TextureId, kAvatarBrowStyles> brows{};
+                for (int i = 0; i < kAvatarBrowStyles; ++i) brows[static_cast<std::size_t>(i)] = load("ojos/cejas_" + std::to_string(i + 1) + ".png");
+                SetAvatarBrowTextures(brows);
+            }
             {
                 // La nave de un .glb, si lo hay: --nave o modelos/nave.glb junto al ejecutable.
                 const std::string folder = SDL_GetBasePath() ? std::string(SDL_GetBasePath()) + "modelos/" : "modelos/";
@@ -402,6 +468,34 @@ int Run(Options options) {
                 {
                     std::string log;
                     LoadStationAndDrones(assets, folder, upload, texture, &log);
+                    LoadInteriorModules(assets, folder, &log, texture);
+                    // Las texturas propias del puente (pantallas, suelo, boveda...), con sus mapas al lado.
+                    if (assets.bridge)
+                        for (const ImportedPart& part : assets.bridge->parts)
+                            if (!part.texturePath.empty() && !assets.bridge->textures.count(part.texturePath))
+                                assets.bridge->textures[part.texturePath] = texture(part.texturePath);
+                    // Los fotogramas de las pantallas animadas (Ultra): pantallas_puente_anim_N.png junto a la imagen fija.
+                    if (assets.bridge)
+                        for (const auto& [file, id] : assets.bridge->textures) {
+                            const std::string fixed = "pantallas_puente_color.png";
+                            if (file.size() < fixed.size() || file.compare(file.size() - fixed.size(), fixed.size(), fixed) != 0) continue;
+                            assets.bridge->screenFrames.push_back(id);
+                            std::error_code missing;
+                            for (int f = 1;; ++f) {
+                                const std::string frame = file.substr(0, file.size() - fixed.size()) + "pantallas_puente_anim_" + std::to_string(f) + ".png";
+                                if (!std::filesystem::exists(frame, missing)) break;
+                                assets.bridge->screenFrames.push_back(backend.LoadTexture(frame, 2048));
+                            }
+                            break;
+                        }
+                    // Los mapas horneados de los modulos del interior: interior_horneado_<modulo>.png.
+                    std::error_code ignored;
+                    for (const auto& entry : std::filesystem::directory_iterator(folder, ignored)) {
+                        const std::string file = entry.path().filename().string(), prefix = "interior_horneado_", suffix = ".png";
+                        if (file.size() <= prefix.size() + suffix.size() || file.rfind(prefix, 0) != 0 || file.compare(file.size() - suffix.size(), suffix.size(), suffix) != 0) continue;
+                        const TextureId id = backend.LoadTexture(entry.path().string());
+                        if (id != kNoTexture) assets.interiorBakes[file.substr(prefix.size(), file.size() - prefix.size() - suffix.size())] = id;
+                    }
                     if (!log.empty()) std::printf("%s", log.c_str());
                     if (assets.origami) std::printf("Estacion origami: %zu piezas%s\n", assets.origami->parts.size(), assets.origamiDeploy ? ", con su despliegue" : "");
                 }
@@ -454,7 +548,33 @@ int Run(Options options) {
             }
             GameSession& authority = serverSession ? *serverSession : session;
             GameLayer layer(session, assets, SdlGpuBackend::kGlowTexture, SdlGpuBackend::kRingTexture, fog);
+            layer.SetMeshUpload(upload);
+            // Las pantallas del puente: la interfaz para los hologramas y las tres camaras de la nave.
+            constexpr int kCameraW = 480, kCameraH = 270;
+            const std::array<TextureId, 3> cameraFeeds{backend.ViewTexture(0, kCameraW, kCameraH), backend.ViewTexture(1, kCameraW, kCameraH), backend.ViewTexture(2, kCameraW, kCameraH)};
+            layer.SetLiveTextures(backend.HudTexture(), cameraFeeds);
+            FramePacket cameraPacket;
+            // El tripulante en 3D del editor de aspecto: su modelo (se rehace al cambiar el aspecto) y su
+            // propia vista, la ranura 3 (las 0 a 2 son las camaras de la nave).
+            constexpr int kAvatarView = 3, kAvatarViewPx = 720;
+            FramePacket avatarPacket;
+            ModelRef avatarPreview;
+            std::uint64_t avatarPreviewKey = 0;
+            std::optional<float> avatarTurn;  // pruebas ("sinropa ... grados"): giro fijo de la figura del editor, rad
+            float avatarZoom = 1.0f, avatarFocus = 0.0f;  // pruebas ("enfoque"): acercar la vista del editor
+            int cameraTurn = 0;
+            double lastCamera = -1.0;  // s: ultima vez que se refresco una camara de la nave
+            // El apartamento A por dentro (orden "apartamento_ver"): su ventanal muestra la vista 4, una camara justo por
+            // fuera del cristal que se refresca solo 6 veces por segundo (cada vista entera cuesta unos 10 ms).
+            constexpr int kWindowView = 4, kWindowW = 768, kWindowH = 356;
+            constexpr double kWindowFps = 6.0;
+            ApartmentView apartmentView(upload, [&](MeshId id) { backend.ReleaseMesh(id); }, SdlGpuBackend::kGlowTexture);
+            bool apartmentOn = false;
+            double lastWindow = -1.0;
+            FramePacket windowPacket;
             engine.AddLayer(&layer);
+            session.SetLook(session.FocusPlayer(), playerLook);
+            authority.SetLook(authority.FocusPlayer(), playerLook);
             // Una nave que sale del sistema donde hay otras se lleva su propia burbuja, con su mundo
             // cargado: la sesion pide aqui un motor mas, igual que este (docs/multijugador.md, fase 4).
             authority.SetEngineFactory([&]() {
@@ -472,6 +592,7 @@ int Run(Options options) {
             Hello hello;
             hello.id = playerId;
             hello.name = playerName;
+            hello.look = playerLook;
             if (joining) {
                 // Entrar en la partida de otro: esta sesion es solo la replica; no hay servidor aqui.
                 std::string address = options.connect;
@@ -536,6 +657,10 @@ int Run(Options options) {
 
             TargetRef target;
             Quatd viewOrbit;  // camara respecto a la nave, sin limites
+            // Sentado en la silla del capitan (modo realista): la cabeza gira con el boton derecho,
+            // hasta donde llega el cuello. Radianes; positivos, a la derecha y hacia arriba.
+            bool seated = false;
+            double headYaw = 0.0, headPitch = 0.0;
             Quatd smoothed;   // orientacion que sigue la camara
             bool cameraReady = false;
             Vec3d warpUp{0, 1, 0};  // eje de las lineas de la curvatura
@@ -545,11 +670,34 @@ int Run(Options options) {
             // Lo mas cerca que puede ponerse la camara sin entrar en el casco, por donde mira ahora (km).
             double hullFloor = 0.0;
             Vec3f hullLook{0, 0, 0};  // direccion en que se midio, en el modelo
-            RegisterGameCommands(engine.Commands(), authority, target);  // la consola actua sobre la partida de verdad (game/Console.cpp)
+            RegisterGameCommands(engine.Commands(), authority, target, &engine.GetWorld());  // la consola actua sobre la partida de verdad (game/Console.cpp)
+            // Para medir: el horneado de los planetas cercanos sin pasar por el menu (no se guarda).
+            engine.Commands().Add("horneado", "superficie de los planetas cercanos en textura: horneado <no|1024|2048|4096> [radios] (solo para esta partida)", [&](const CommandRegistry::Args& args) -> std::string {
+                if (args.empty()) return backend.BakeStatus();
+                const int width = args[0] == "no" ? 0 : std::atoi(args[0].c_str());
+                const float radii = args.size() >= 2 ? static_cast<float>(std::atof(args[1].c_str())) : 8.0f;   // sin radios, los de serie
+                backend.SetPlanetBake(width, radii);
+                return width > 0 ? "Horneado a " + std::to_string(width) + " desde " + std::to_string(static_cast<int>(radii)) + " radios" : std::string("Horneado apagado");
+            });
             engine.Commands().Add("vista", "camara: vista <grados> [km] [grados de elevacion; positivos, desde abajo]", [&](const CommandRegistry::Args& args) -> std::string {
                 if (!args.empty()) viewOrbit = Quatd::FromAxisAngle({0, 1, 0}, -std::atof(args[0].c_str()) * kPi / 180.0);
                 if (args.size() >= 3) viewOrbit = viewOrbit * Quatd::FromAxisAngle({1, 0, 0}, std::atof(args[2].c_str()) * kPi / 180.0);
                 if (args.size() >= 2) viewDistance = std::atof(args[1].c_str());
+                return "Hecho";
+            });
+            engine.Commands().Add("apartamento_ver", "el apartamento A por dentro, con el ventanal como camara: apartamento_ver <si|no> [x y z en m] [giro] [elevacion] (x a lo largo de la fachada, y profundidad desde el ventanal, z altura; giro 180 mira al ventanal)", [&](const CommandRegistry::Args& args) -> std::string {
+                if (!assets.apartment) return engine.Commands().Fail("Sin apartamento.gltf");
+                if (args.empty()) return apartmentOn ? (apartmentView.SunInside() ? "Dentro; entra el sol" : "Dentro; sin sol por el ventanal") : "Fuera";
+                apartmentOn = args[0] == "si";
+                if (args.size() >= 4) apartmentView.eye = {std::atof(args[1].c_str()), -std::atof(args[3].c_str()), std::atof(args[2].c_str())};
+                if (args.size() >= 5) apartmentView.yawDegrees = std::atof(args[4].c_str());
+                if (args.size() >= 6) apartmentView.pitchDegrees = std::atof(args[5].c_str());
+                lastWindow = -1.0;
+                return apartmentOn ? "Dentro del apartamento" : "Fuera del apartamento";
+            });
+            engine.Commands().Add("cabeza", "silla del capitan: cabeza <grados a la derecha> [grados hacia arriba]", [&](const CommandRegistry::Args& args) -> std::string {
+                headYaw = args.empty() ? 0.0 : std::clamp(std::atof(args[0].c_str()) * kPi / 180.0, -2.6, 2.6);
+                headPitch = args.size() >= 2 ? std::clamp(std::atof(args[1].c_str()) * kPi / 180.0, -1.2, 1.3) : 0.0;
                 return "Hecho";
             });
 
@@ -576,7 +724,15 @@ int Run(Options options) {
             const std::string base = SDL_GetBasePath() ? SDL_GetBasePath() : "";
             const bool hudReady = hud.Initialize(backend, base + "fonts");
             if (!hudReady) std::printf("Aviso: no se pudo iniciar la interfaz.\n");
-            if (hudReady) backend.SetOverlay(&hud);
+            if (hudReady && !options.noHud) backend.SetOverlay(&hud);
+            // El fondo del menu: la nebulosa horneada en una imagen (imagenes/menu_nebulosa.png), que
+            // cuesta una lectura de textura por pixel en vez de 8 nubes volumetricas.
+            TextureId menuBackdrop = kNoTexture;
+            if (!options.liveNebula) {
+                const std::string file = base + "imagenes/menu_nebulosa.png";
+                std::error_code ignoredBackdrop;
+                if (std::filesystem::exists(file, ignoredBackdrop)) menuBackdrop = backend.LoadTexture(file);
+            }
             // Sonidos de la interfaz. Sin dispositivo de audio, el juego sigue en silencio.
             UiSounds sounds;
             if (!sounds.Initialize(base + "audio/ui")) std::printf("Aviso: sin sonidos de interfaz.\n");
@@ -712,10 +868,10 @@ int Run(Options options) {
                 return ui.settings.Minimal() ? "Interfaz minimalista" : "Interfaz experta";
             });
             engine.Commands().Add("plegar", "pliega o despliega una ventana: plegar <0.." + std::to_string(static_cast<int>(HudPanel::Count) - 1) + ">", [&](const CommandRegistry::Args& args) -> std::string {
-                if (args.empty()) return "Uso: plegar <ventana>. 0 nave, 1 bodega, 2 sensores, 3 objetivo, 4 radar, 5 estructura, 6 soles, 7 nave (mín.), 8 señales (mín.), 9 objetivo (mín.), 10 detalles (mín.)";
+                if (args.empty()) return "Uso: plegar <ventana>. 0 nave, 1 bodega, 2 sensores, 3 objetivo, 4 radar, 5 estructura, 6 soles, 7 nave (mín.), 8 señales (mín.), 9 objetivo (mín.), 10 detalles (mín.), 11 capitán, 12 capitán (mín.)";
                 const int p = std::atoi(args[0].c_str());
                 if (p < 0 || p >= static_cast<int>(HudPanel::Count)) return "Ventana desconocida";
-                ui.settings.folded ^= 1u << p;
+                TogglePanel(ui.settings, static_cast<HudPanel>(p));
                 return (ui.settings.folded >> p) & 1u ? "Plegada" : "Desplegada";
             });
             ui.screen = options.mode >= 0 ? HudScreen::Playing : HudScreen::Menu;
@@ -749,7 +905,6 @@ int Run(Options options) {
                     ui.atlas.system = target.system;
                 }
             };
-            if (!options.load) runCommands();
 
             // La configuracion: cada calidad cambia la resolucion de la escena, el bloom, el grano
             // y el detalle de las superficies. Se parte de lo que el motor trae de serie.
@@ -762,7 +917,8 @@ int Run(Options options) {
             if (options.ui == 0) ui.settings.uiStyle = UiStyle::Minimal;
             else if (options.ui == 1) ui.settings.uiStyle = UiStyle::Expert;
             if (options.uiScale > 0) ui.settings.uiScale = std::clamp(options.uiScale, kUiScales[0], kUiScales[kUiScaleCount - 1]);
-            ui.page = static_cast<MenuPage>(std::clamp(options.page, 0, static_cast<int>(MenuPage::Network)));
+            ui.settings.look = playerLook;  // con --look, el de la linea de ordenes
+            ui.page = static_cast<MenuPage>(std::clamp(options.page, 0, static_cast<int>(MenuPage::Avatar)));
             // La primera vez se elige la interfaz antes que nada.
             if (ui.screen == HudScreen::Menu && ui.settings.uiStyle == UiStyle::Unset && ui.page == MenuPage::Main) ui.page = MenuPage::Interface;
             const PostSettings basePost = engine.Post();
@@ -770,9 +926,16 @@ int Run(Options options) {
             const auto applySettings = [&] {
                 // Cada opcion por separado (la pestaña de graficos); una calidad solo las rellena.
                 const GraphicsOptions& g = ui.settings.graphics;
-                const QualityProfile& surfaces = Profile(static_cast<GraphicsQuality>(std::clamp(g.surfaces, 0, static_cast<int>(GraphicsQuality::Count) - 1)));
+                // Los astros ya no tienen configuracion propia ni calidad baja: se dibujan siempre con el perfil
+                // de superficies mas alto (g.surfaces ya no cuenta). El resto de opciones graficas siguen igual.
+                const QualityProfile& surfaces = Profile(GraphicsQuality::Ultra);
                 backend.SetRenderScale(static_cast<float>(g.renderScale) / 100.0f);
                 backend.SetShadows(g.shadows);
+                // Reflejos del entorno: de Media para arriba. EPS_SIN_ENTORNO los apaga para comparar en pruebas.
+                backend.SetEnvironment(g.lighting >= 1 && !std::getenv("EPS_SIN_ENTORNO"));
+                backend.SetTaa(g.taa && !std::getenv("EPS_SIN_TAA"));
+                backend.SetAmbientOcclusion(g.ambientOcclusion && !std::getenv("EPS_SIN_AO"));
+                backend.SetPlanetBake(kPlanetBakeWidths[std::clamp(g.planetBake, 0, 3)], static_cast<float>(kBakeDistances[std::clamp(g.bakeDistance, 0, 3)]));
                 engine.Post().bloom = basePost.bloom && g.bloom;
                 engine.Post().grain = g.film ? basePost.grain : 0.0f;
                 engine.Post().aberration = g.film ? basePost.aberration : 0.0f;
@@ -781,7 +944,11 @@ int Run(Options options) {
                 engine.Lod().detailBias = baseLod.detailBias + surfaces.detailBias;
                 engine.Lod().sphereMinPixels = surfaces.sphereMinPixels;
                 layer.SetHullDetail(std::clamp(g.hullDamage, 0, 3));
+                layer.SetSurfaceDetail(g.lighting >= 2);  // metal y pintura con textura: Alta y Ultra
+                layer.SetLiveScreens(g.lighting >= 3);    // las pantallas del puente, animadas: Ultra
                 layer.SetDestruction(std::clamp(g.destruction, 0, kDestructionLevels - 1));
+                // Sin camaras, los monitores del puente se quedan apagados y no se dibuja ninguna vista.
+                layer.SetLiveTextures(backend.HudTexture(), g.shipCameras ? cameraFeeds : std::array<TextureId, 3>{kNoTexture, kNoTexture, kNoTexture});
                 backend.SetVsync(options.vsync && ui.settings.vsync);
                 if (options.frames == 0) SDL_SetWindowFullscreen(window, ui.settings.fullscreen);
                 sounds.SetVolume(static_cast<float>(ui.settings.uiVolume) / 100.0f);
@@ -791,6 +958,68 @@ int Run(Options options) {
                 if (!settingsPath.empty() && !SaveSettings(settingsPath, ui.settings)) std::printf("Aviso: no se pudo guardar la configuracion\n");
             };
             applySettings();
+            // Un aspecto nuevo: se guarda en ajustes.txt y se le dice al servidor, que lo reparte a todos.
+            // Sin cliente (--direct) la sesion es la de verdad y se cambia en ella.
+            const auto applyLook = [&](const AvatarLook& look) {
+                ui.settings.look = Sanitized(look);
+                storeSettings();
+                session.SetLook(session.FocusPlayer(), ui.settings.look);  // se ve ya, sin esperar a la instantanea
+                if (client) client->SendLook(ui.settings.look);
+                else authority.SetLook(authority.FocusPlayer(), ui.settings.look);
+            };
+            engine.Commands().Add("aspecto", "tu aspecto a pie: aspecto [azar | <158 cifras hex>]", [&](const CommandRegistry::Args& args) -> std::string {
+                if (args.empty()) return "Aspecto: " + EncodeLook(ui.settings.look);
+                AvatarLook look;
+                if (args[0] == "azar") look = RandomLook(static_cast<std::uint32_t>(Clock::now().time_since_epoch().count()));
+                else if (!DecodeLook(args[0], look)) return "No es un aspecto: hacen falta 158 cifras hexadecimales.";
+                applyLook(look);
+                return "Aspecto: " + EncodeLook(ui.settings.look);
+            });
+
+            engine.Commands().Add("tripulante", "editor de aspecto: tripulante <pestaña 0-4> [0 holograma | 1 puente | 2 planeta] [apartado del cuerpo 0-3]", [&](const CommandRegistry::Args& args) -> std::string {
+                if (!args.empty()) ui.avatarTab = static_cast<AvatarTab>(std::clamp(std::atoi(args[0].c_str()), 0, static_cast<int>(AvatarTab::Count) - 1));
+                if (args.size() > 1) {
+                    const auto scene = static_cast<AvatarScene>(std::clamp(std::atoi(args[1].c_str()), 0, static_cast<int>(AvatarScene::Count) - 1));
+                    if (scene == AvatarScene::PlanetStorm && !kPlanetSceneReady) return "La tormenta en un planeta llegará cuando se puedan pisar planetas.";
+                    ui.avatarScene = scene;
+                }
+                // El tercer dato es el apartado del cuerpo, o la pagina del pelo (0 estilo, 1 mechones); el cuarto, el mechon.
+                if (args.size() > 2 && ui.avatarTab == AvatarTab::Hair) ui.avatarHairPage = static_cast<AvatarHairPage>(std::clamp(std::atoi(args[2].c_str()), 0, static_cast<int>(AvatarHairPage::Count) - 1));
+                else if (args.size() > 2) ui.avatarPart = static_cast<AvatarPart>(std::clamp(std::atoi(args[2].c_str()), 0, static_cast<int>(AvatarPart::Count) - 1));
+                if (args.size() > 3) ui.avatarLock = std::clamp(std::atoi(args[3].c_str()), 0, kHairLocks - 1);
+                return "Editor: pestaña " + std::to_string(static_cast<int>(ui.avatarTab)) + ", escenario " + std::to_string(static_cast<int>(ui.avatarScene));
+            });
+            engine.Commands().Add("sinropa", "prueba de la censura: los tripulantes sin ropa, siempre con su desenfoque: sinropa [si|no] [giro fijo de la figura del editor en grados, 0 de frente]", [&](const CommandRegistry::Args& args) -> std::string {
+                if (!args.empty() && args[0] != "si" && args[0] != "no") return engine.Commands().Fail("Uso: sinropa [si|no] [grados]");
+                SetAvatarBareTest(args.empty() ? !AvatarBareTest() : args[0] == "si");
+                if (args.size() > 1) avatarTurn = static_cast<float>(std::atof(args[1].c_str()) * kPi / 180.0);
+                else avatarTurn.reset();
+                return AvatarBareTest() ? "Tripulantes sin ropa" : "Tripulantes vestidos";
+            });
+            engine.Commands().Add("enfoque", "pruebas: enfoque <aumento> <altura en m>: acerca la vista del editor de aspecto (enfoque 1 0: como siempre)", [&](const CommandRegistry::Args& args) -> std::string {
+                if (args.size() > 1) avatarZoom = std::max(0.1f, static_cast<float>(std::atof(args[0].c_str()))), avatarFocus = static_cast<float>(std::atof(args[1].c_str()));
+                return "Enfoque";
+            });
+            engine.Commands().Add("parpadeo", "pruebas: parpadeo <0-1 | no>: deja los parpados de todos asi (0 abiertos, 1 cerrados); no, parpadean solos", [&](const CommandRegistry::Args& args) -> std::string {
+                const bool fixed = !args.empty() && args[0] != "no";
+                ForceBlink(fixed ? std::clamp(static_cast<float>(std::atof(args[0].c_str())), 0.0f, 1.0f) : -1.0f);
+                return fixed ? "Parpados fijos" : "Parpadeo normal";
+            });
+            engine.Commands().Add("armadura", "desbloquea armaduras del tripulante: armadura [todas | <0-5>]", [&](const CommandRegistry::Args& args) -> std::string {
+                if (!args.empty()) {
+                    if (args[0] == "todas") ui.settings.armorUnlocked = ~0u;
+                    else ui.settings.armorUnlocked |= 1u << std::clamp(std::atoi(args[0].c_str()), 0, static_cast<int>(AvatarArmor::Count) - 1);
+                    storeSettings();
+                }
+                std::string list;
+                for (int i = 0; i < static_cast<int>(AvatarArmor::Count); ++i)
+                    if (ArmorUnlocked(ui.settings.armorUnlocked, static_cast<AvatarArmor>(i))) list += std::string(list.empty() ? "" : ", ") + Name(static_cast<AvatarArmor>(i));
+                return "Armaduras: " + list;
+            });
+
+            // Despues de leer los ajustes y de registrar las ordenes del aspecto: si no, "aspecto" o
+            // "tripulante" en --cmd no existirian aun, o la carga de ajustes los pisaria.
+            if (!options.load) runCommands();
 
             FramePacket packet;
             auto last = Clock::now();
@@ -934,6 +1163,8 @@ int Run(Options options) {
                 // Lo que cambia la partida va como orden (GameSession::Apply); lo demas es de la interfaz.
                 switch (a.type) {
                     case T::Drive: session.Apply(Order(C::SetDrive, a.value)); break;
+                    case T::GiveCommand: session.Apply(Order(C::GiveCommand, a.value, a.index)); break;
+                    case T::AnswerCommand: session.Apply(Order(C::AnswerCommand, a.value)); break;
                     case T::Go: session.Apply(Order(C::Autopilot, target)); break;
                     case T::Stop: session.Apply(Order(C::CancelAutopilot)); break;
                     case T::Mine:  // drones: al objetivo, o de vuelta si ya trabajan
@@ -952,7 +1183,7 @@ int Run(Options options) {
                         if (session.Apply(Order(C::StartScan))) sounds.Play(UiSound::RadarScan);
                         break;
                     case T::Upgrade:
-                        if (target.kind == Kind::Station) session.Apply(Order(C::UpgradeStation, target.index, static_cast<int>(ModuleKind::Collector)));
+                        if (target.kind == Kind::Station) session.Apply(Order(C::UpgradeStation, target.index, static_cast<int>(ModuleKind::Generator)));
                         break;
                     case T::SelectContact:
                         if (static_cast<std::size_t>(a.value) < session.Contacts().size()) target = session.Contacts()[static_cast<std::size_t>(a.value)].target;
@@ -1027,6 +1258,111 @@ int Run(Options options) {
                         session.Apply(Order(C::Board));
                         syncMouse();
                         break;
+                    case T::WalkAboard:
+                        session.Apply(Order(C::WalkAboard));
+                        syncMouse();
+                        break;
+                    case T::Look: {
+                        AvatarLook look = ui.settings.look;
+                        const int v = a.index;
+                        const auto below = [&](auto count) { return std::clamp(v, 0, static_cast<int>(count) - 1); };
+                        if (static_cast<AvatarField>(a.value) == AvatarField::Tab) {
+                            ui.avatarTab = static_cast<AvatarTab>(below(AvatarTab::Count));
+                            break;
+                        }
+                        if (static_cast<AvatarField>(a.value) == AvatarField::Scene) {
+                            const auto scene = static_cast<AvatarScene>(below(AvatarScene::Count));
+                            if (scene != AvatarScene::PlanetStorm || kPlanetSceneReady) ui.avatarScene = scene;
+                            break;
+                        }
+                        if (static_cast<AvatarField>(a.value) == AvatarField::Part) {
+                            ui.avatarPart = static_cast<AvatarPart>(below(AvatarPart::Count));
+                            break;
+                        }
+                        if (static_cast<AvatarField>(a.value) == AvatarField::HairPage) {
+                            ui.avatarHairPage = static_cast<AvatarHairPage>(below(AvatarHairPage::Count));
+                            break;
+                        }
+                        if (static_cast<AvatarField>(a.value) == AvatarField::HairLockPick) {
+                            ui.avatarLock = below(kHairLocks);
+                            break;
+                        }
+                        if (const int bar = a.value - static_cast<int>(AvatarField::BodyFirst); bar >= 0 && bar < kAvatarSliders) look.SetSlider(static_cast<AvatarSlider>(bar), v);
+                        // Los mechones: LockFirst + mechon * barras por mechon + la barra.
+                        const int lockBar = a.value - static_cast<int>(AvatarField::LockFirst);
+                        const int perLock = static_cast<int>(HairLockBar::Count);
+                        if (lockBar >= 0 && lockBar < kHairLocks * perLock) {
+                            HairLock& lock = look.locks[static_cast<std::size_t>(lockBar / perLock)];
+                            const auto value = static_cast<std::uint8_t>(std::clamp(v, 0, 100));
+                            switch (static_cast<HairLockBar>(lockBar % perLock)) {
+                                case HairLockBar::AtSide: lock.at[0] = value; break;
+                                case HairLockBar::AtHeight: lock.at[1] = value; break;
+                                case HairLockBar::AtFront: lock.at[2] = value; break;
+                                case HairLockBar::PushSide: lock.push[0] = value; break;
+                                case HairLockBar::PushUp: lock.push[1] = value; break;
+                                case HairLockBar::PushFront: lock.push[2] = value; break;
+                                case HairLockBar::Radius: lock.radius = value; break;
+                                case HairLockBar::Mirror: lock.mirror = v ? 1 : 0; break;
+                                case HairLockBar::Count: break;
+                            }
+                        }
+                        switch (static_cast<AvatarField>(a.value)) {
+                            case AvatarField::Build: ApplyBuild(look, static_cast<AvatarBuild>(below(AvatarBuild::Count))); break;
+                            case AvatarField::ResetPart: {
+                                AvatarLook plain = look;
+                                ApplyBuild(plain, look.build);
+                                const int part = below(AvatarPart::Count);
+                                for (int i = static_cast<int>(kPartSliders[part][0]); i < static_cast<int>(kPartSliders[part][1]); ++i)
+                                    look.body[static_cast<std::size_t>(i)] = i < kBuildSliders ? plain.body[static_cast<std::size_t>(i)] : std::uint8_t{50};
+                                break;
+                            }
+                            case AvatarField::Height: look.heightCm = static_cast<std::uint8_t>(std::clamp(v, kAvatarMinCm, kAvatarMaxCm)); break;
+                            case AvatarField::Skin: look.skin = static_cast<std::uint8_t>(std::clamp(v, 0, kSkinTones - 1)); break;
+                            case AvatarField::Helmet: look.helmet = static_cast<AvatarHelmet>(v); break;
+                            case AvatarField::Pack: look.pack = static_cast<AvatarPack>(v); break;
+                            case AvatarField::Suit: look.suit = PaletteColor(AvatarPaint::Suit, v); break;
+                            case AvatarField::Trim: look.trim = PaletteColor(AvatarPaint::Trim, v); break;
+                            case AvatarField::Visor: look.visor = PaletteColor(AvatarPaint::Visor, v); break;
+                            case AvatarField::Random: look = RandomLook(static_cast<std::uint32_t>(v) * 2654435761u + 17u); break;
+                            case AvatarField::Race: look.race = static_cast<AvatarRace>(below(AvatarRace::Count)); break;
+                            case AvatarField::Gender: look.gender = static_cast<std::uint8_t>(std::clamp(v, 0, 100)); break;
+                            case AvatarField::Face: look.face = static_cast<AvatarFace>(below(AvatarFace::Count)); break;
+                            case AvatarField::Eyes: look.eyes = static_cast<AvatarEyes>(below(AvatarEyes::Count)); break;
+                            case AvatarField::EyeColor: look.eyeColor = static_cast<std::uint8_t>(below(kPaletteSize)); break;
+                            case AvatarField::Hair: look.hair = static_cast<AvatarHair>(below(AvatarHair::Count)); break;
+                            case AvatarField::HairColor: look.hairColor = static_cast<std::uint8_t>(below(kPaletteSize)); break;
+                            case AvatarField::Trait: look.trait = static_cast<AvatarTrait>(below(AvatarTrait::Count)); break;
+                            case AvatarField::Lashes: look.lashes = static_cast<AvatarLashes>(below(AvatarLashes::Count)); break;
+                            case AvatarField::Wrinkles: look.wrinkles = static_cast<AvatarWrinkles>(below(AvatarWrinkles::Count)); break;
+                            case AvatarField::Brows: look.brows = static_cast<AvatarBrows>(below(AvatarBrows::Count)); break;
+                            case AvatarField::Marks: look.marks = static_cast<AvatarMarks>(below(AvatarMarks::Count)); break;
+                            case AvatarField::MarkColor: look.markColor = static_cast<std::uint8_t>(below(kPaletteSize)); break;
+                            case AvatarField::Hat: look.hat = static_cast<AvatarHat>(below(AvatarHat::Count)); break;
+                            case AvatarField::Outfit: look.outfit = static_cast<AvatarOutfit>(below(AvatarOutfit::Count)); break;
+                            case AvatarField::Armor: {
+                                // Una armadura bloqueada no se puede poner, aunque llegue el boton.
+                                const auto armor = static_cast<AvatarArmor>(below(AvatarArmor::Count));
+                                if (ArmorUnlocked(ui.settings.armorUnlocked, armor)) look.armor = armor;
+                                break;
+                            }
+                            case AvatarField::HairLockReset: look.locks[static_cast<std::size_t>(below(kHairLocks))] = HairLock{}; break;
+                            case AvatarField::Tab:
+                            case AvatarField::Scene:
+                            case AvatarField::Part:
+                            case AvatarField::HairPage:
+                            case AvatarField::HairLockPick:
+                            case AvatarField::LockFirst:
+                            case AvatarField::BodyFirst: break;
+                        }
+                        // Arrastrando una barra solo se ve en el editor; se guarda y se envia al soltar.
+                        if (a.system == 1) {
+                            ui.settings.look = Sanitized(look);
+                            ui.avatarDrag = a.value;
+                        } else {
+                            applyLook(look);
+                        }
+                        break;
+                    }
                     case T::Quit: running = false; break;
                     case T::MenuPage:
                         ui.page = static_cast<MenuPage>(a.value);
@@ -1041,7 +1377,7 @@ int Run(Options options) {
                         // value: la opcion; index: su nuevo valor (en las de si o no se ignora).
                         GraphicsOptions& g = ui.settings.graphics;
                         switch (static_cast<GraphicsOption>(a.value)) {
-                            case GraphicsOption::RenderScale: g.renderScale = std::clamp(a.index, 25, 100); break;
+                            case GraphicsOption::RenderScale: g.renderScale = std::clamp(a.index, 25, kMaxRenderScale); break;
                             case GraphicsOption::Bloom: g.bloom = !g.bloom; break;
                             case GraphicsOption::Film: g.film = !g.film; break;
                             case GraphicsOption::Surfaces: g.surfaces = std::clamp(a.index, 0, 3); break;
@@ -1049,6 +1385,11 @@ int Run(Options options) {
                             case GraphicsOption::HullDamage: g.hullDamage = std::clamp(a.index, 0, 3); break;
                             case GraphicsOption::Shadows: g.shadows = !g.shadows; break;
                             case GraphicsOption::Destruction: g.destruction = std::clamp(a.index, 0, kDestructionLevels - 1); break;
+                            case GraphicsOption::ShipCameras: g.shipCameras = !g.shipCameras; break;
+                            case GraphicsOption::Taa: g.taa = !g.taa; break;
+                            case GraphicsOption::AmbientOcclusion: g.ambientOcclusion = !g.ambientOcclusion; break;
+                            case GraphicsOption::PlanetBake: g.planetBake = std::clamp(a.index, 0, 3); break;
+                            case GraphicsOption::BakeDistance: g.bakeDistance = std::clamp(a.index, 0, 3); break;
                         }
                         storeSettings();
                         break;
@@ -1082,7 +1423,7 @@ int Run(Options options) {
                         break;
                     case T::TogglePanel:
                         if (a.value >= 0 && a.value < static_cast<int>(HudPanel::Count)) {
-                            ui.settings.folded ^= 1u << a.value;
+                            TogglePanel(ui.settings, static_cast<HudPanel>(a.value));
                             storeSettings();
                         }
                         break;
@@ -1155,7 +1496,28 @@ int Run(Options options) {
 
             bool wasScanning = false;
             int tutorialDone = session.Conversation().Completions();
+            // El archivo de ajustes de las variantes se vuelve a leer al guardarlo: se afina un planeta con el
+            // juego abierto, sin compilar. Se mira dos veces por segundo.
+            std::filesystem::file_time_type tuningTime{};
+            {
+                std::error_code ec;
+                tuningTime = std::filesystem::last_write_time(astro::VariantTuningPath(), ec);
+            }
+            int tuningCheck = 0;
             while (running) {
+                if (++tuningCheck >= 30) {
+                    tuningCheck = 0;
+                    std::error_code ec;
+                    const auto now = std::filesystem::last_write_time(astro::VariantTuningPath(), ec);
+                    if (!ec && now != tuningTime) {
+                        tuningTime = now;
+                        std::string error;
+                        const bool ok = astro::LoadVariantTuning(astro::VariantTuningPath(), &error);
+                        RefreshVariantLooks(authority.GetWorld());
+                        if (&authority.GetWorld() != &engine.GetWorld()) RefreshVariantLooks(engine.GetWorld());
+                        std::printf("Ajustes de variantes recargados%s%s\n", ok ? "" : " con errores:\n", error.c_str());
+                    }
+                }
                 ShipControls controls;
                 bool clicked = false;
                 SDL_Event e;
@@ -1215,6 +1577,10 @@ int Run(Options options) {
                     } else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
                         switch (e.key.key) {
                             case SDLK_ESCAPE:
+                                if (session.cinema) {   // la vista cine oculta los menus: Esc la quita primero
+                                    session.cinema = false;
+                                    break;
+                                }
                                 if (ui.wheel) {
                                     openWheel(false);
                                     break;
@@ -1241,18 +1607,31 @@ int Run(Options options) {
                                 if (!session.OnFoot()) openWheel(!ui.wheel);
                                 break;
                             case SDLK_E:
+                                // A pie: volver o usar la consola que haya a mano. En vuelo, E alabea.
                                 if (session.OnFoot()) perform({HudActionType::Board});
+                                break;
+                            case SDLK_I:
+                                // Interior: levantarse de los mandos y andar por dentro de la nave.
+                                if (!session.OnFoot() && session.Phase() == GamePhase::Flying) perform({HudActionType::WalkAboard});
+                                break;
+                            case SDLK_X:
+                                // Cambia entre la vista del avatar (por dentro) y la de la nave, sin ir a una consola.
+                                if (session.Aboard()) session.Apply(Order(CommandType::Board, 1));
+                                else if (!session.OnFoot() && session.Phase() == GamePhase::Flying) perform({HudActionType::WalkAboard});
+                                syncMouse();
                                 break;
                             case SDLK_M: perform({HudActionType::ToggleAtlas}); break;
                             case SDLK_C: perform({HudActionType::ToggleCursor}); break;
                             case SDLK_H: perform({HudActionType::ToggleKeys}); break;
                             case SDLK_V:
                                 if (session.OnFoot()) session.ToggleFootView();
+                                else if (seated) headYaw = headPitch = 0.0;
                                 else viewOrbit = Quatd{};
                                 break;
                             case SDLK_G: perform({HudActionType::Fire, -1}); break;
                             case SDLK_B: perform({HudActionType::Track}); break;
                             case SDLK_K: perform({HudActionType::Shield, -1}); break;
+                            case SDLK_P: session.cinema = !session.cinema; break;
                             case SDLK_N: session.Apply(Order(CommandType::Cinematic, session.Cinematic() ? 0 : 1)); break;
                             case SDLK_RETURN:
                                 if (session.Phase() == GamePhase::GameOver) perform({HudActionType::Continue});
@@ -1293,6 +1672,10 @@ int Run(Options options) {
                             // Lo que hay bajo el raton lo acompana, como con la camara de la nave.
                             ui.atlas.yaw -= static_cast<double>(e.motion.xrel) * 0.008;
                             ui.atlas.pitch = std::clamp(ui.atlas.pitch - static_cast<double>(e.motion.yrel) * 0.008, -1.5, 1.5);
+                        } else if (orbitingCamera && seated) {
+                            // En la silla, el arrastre gira la cabeza: el rumbo sigue siendo el de la proa.
+                            headYaw = std::clamp(headYaw + static_cast<double>(e.motion.xrel) * 0.004, -2.6, 2.6);
+                            headPitch = std::clamp(headPitch - static_cast<double>(e.motion.yrel) * 0.004, -1.2, 1.3);
                         } else if (orbitingCamera) {
                             // Arrastre: lo que hay bajo el raton lo acompana. Sobre los ejes de la
                             // propia camara, asi que puede dar la vuelta completa en cualquier sentido.
@@ -1332,7 +1715,9 @@ int Run(Options options) {
                 const bool scanningNow = session.Scanning();
                 if (wasScanning && !scanningNow) sounds.Stop(UiSound::RadarScan);
                 wasScanning = scanningNow;
-                controls.view = viewOrbit;
+                // En la silla se gobierna respecto a la proa, mire donde mire la cabeza; la camara de
+                // persecucion no cuenta, porque no se ve.
+                controls.view = seated ? Quatd{} : viewOrbit;
 
                 for (const Options::TimedCommand& c : options.timedCommands)
                     if (c.frame == static_cast<int>(rendered)) std::printf("[f%llu] > %s\n%s\n", static_cast<unsigned long long>(rendered), c.text.c_str(), engine.Commands().Execute(c.text).c_str());
@@ -1464,6 +1849,17 @@ int Run(Options options) {
                 const Vec3d offset = chase.ToMatrix().TransformDirection(Vec3d{0.0, -reach * 0.26, -reach});
                 camera.SetPosition(center + offset);
                 camera.SetOrientation(Quatf::Cast(chase * Quatd::FromAxisAngle({1, 0, 0}, -(std::atan(0.26) + 0.08))));
+                // En el menu la nave no se ve: la camara se aparta y, como un telescopio en la
+                // Tierra, sigue la nebulosa entera, lejos, con un vaiven lento de seguimiento.
+                layer.SetTelescope(ui.screen == HudScreen::Menu, menuBackdrop != kNoTexture);
+                backend.SetFlatBackdrop(ui.screen == HudScreen::Menu ? menuBackdrop : kNoTexture);
+                if (ui.screen == HudScreen::Menu) {
+                    const double clock = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+                    const Quatd pan = Quatd::FromAxisAngle({0, 1, 0}, 0.6 + 0.02 * std::sin(clock * 0.021)) * Quatd::FromAxisAngle({1, 0, 0}, -0.12 + 0.012 * std::sin(clock * 0.033));
+                    const Vec3d ahead = pan.ToMatrix().TransformDirection(Vec3d{0.0, 0.0, 1.0});
+                    camera.SetPosition(center - ahead * 2.0e5);
+                    camera.SetOrientation(Quatf::Cast(pan));
+                }
                 // Modo cinematica: tras un impacto en el blanco, la camara lo rodea mirando al golpe.
                 Vec3d shotEye;
                 Quatd shotLook;
@@ -1483,8 +1879,31 @@ int Run(Options options) {
                         const Vec3d back{-std::sin(me.yaw) * std::cos(me.pitch) * 3.2, 0.5 + std::sin(me.pitch) * 3.2, -std::cos(me.yaw) * std::cos(me.pitch) * 3.2};
                         at = eye + back * ClearRay(eye, eye + back, session.Deck().area, 0.25);
                     }
-                    camera.SetPosition(session.DeckOrigin() + DeckToWorld(at));
-                    camera.SetOrientation(Quatf::Cast(look));
+                    camera.SetPosition(session.DeckPoint(at));
+                    camera.SetOrientation(Quatf::Cast(session.DeckRotation() * look));
+                }
+                // Modo realista, a solas: a los mandos se esta sentado en la silla del capitan, mirando
+                // por el ventanal. La interfaz sale en los hologramas y lo de los lados y detras, en las
+                // pantallas de las camaras.
+                const bool cockpit = session.Mode() == GameModeId::Realistic && session.PlayerCount() <= 1 && !session.OnFoot() && session.Phase() == GamePhase::Flying &&
+                                     ui.screen == HudScreen::Playing;
+                layer.SetCockpit(cockpit);
+                if (seated && !cockpit) headYaw = headPitch = 0.0;  // al volver a sentarse, se mira a proa
+                seated = cockpit;
+                if (cockpit) {
+                    // Primero media vuelta (la cubierta mira a popa), luego la cabeza: de lado y despues
+                    // arriba o abajo. En los ejes de la camara, girar en positivo sobre X baja la vista;
+                    // de serie se mira algo hacia abajo.
+                    const Vec3d eye = session.ShipInterior().chair + Vec3d{0, 1.2, 0.12};
+                    const Quatd look = Quatd::FromAxisAngle({0, 1, 0}, kPi + headYaw) * Quatd::FromAxisAngle({1, 0, 0}, 0.07 + headPitch);
+                    camera.SetPosition(session.ShipDeckPoint(eye));
+                    camera.SetOrientation(Quatf::Cast(session.ShipDeckRotation() * look));
+                }
+
+                // Modo foto: la camara va en el ojo de la nave, mirando a proa (la orden "foto" la gira hacia el astro).
+                if (session.photo && alive && ui.screen == HudScreen::Playing) {
+                    camera.SetPosition(ship.position);
+                    camera.SetOrientation(Quatf::Cast(ship.orientation));
                 }
 
                 // Con clics simulados el raton esta donde el ultimo que ya ocurrio, o el primero.
@@ -1498,11 +1917,23 @@ int Run(Options options) {
                     simulatedClick = simulatedClick || c.frame == static_cast<int>(rendered);
                 }
                 ui.clicked = clicked || simulatedClick;
-                if (!simulated) SDL_GetMouseState(&mouseX, &mouseY);
+                ui.mouseDown = simulatedClick;
+                if (!simulated) ui.mouseDown = (SDL_GetMouseState(&mouseX, &mouseY) & SDL_BUTTON_LMASK) != 0;
+                // Soltada la barra (o fuera del editor), el aspecto que ha quedado se guarda y se envia.
+                if (ui.avatarDrag >= 0 && (!ui.mouseDown || ui.page != MenuPage::Avatar)) {
+                    ui.avatarDrag = -1;
+                    applyLook(ui.settings.look);
+                }
                 ui.mouseX = mouseX;
                 ui.mouseY = mouseY;
                 ui.cursor = cursor || ui.wheel || ui.atlas.open || ui.screen != HudScreen::Playing || session.Phase() == GamePhase::GameOver;
                 ui.consoleOpen = consoleOpen;
+                // El modo del raton sigue al estado real: la orden de entrar o salir a pie puede
+                // aplicarse despues de pulsar la tecla, y el raton se quedaba con el modo de la nave.
+                if (options.frames == 0) {
+                    const bool wantRelative = flying() || walking();
+                    if (SDL_GetWindowRelativeMouseMode(window) != wantRelative) SDL_SetWindowRelativeMouseMode(window, wantRelative);
+                }
                 const double clockBefore = ui.clock;
                 ui.clock = std::chrono::duration<double>(now - start).count();
                 ui.pageClock += ui.clock - clockBefore;
@@ -1518,7 +1949,10 @@ int Run(Options options) {
                     view.Post() = engine.Post();
                     view.Lod() = engine.Lod();
                 }
-                view.SetFog(static_cast<float>(session.Visibility()), fog, fogDrift);
+                // En el menu (telescopio) no hay niebla: se esta fuera de la nebulosa, mirandola de lejos.
+                const bool photoSky = session.photo && ui.screen == HudScreen::Playing;
+                view.SetFog(ui.screen == HudScreen::Menu || photoSky ? 0.0f : static_cast<float>(session.Visibility()), fog, fogDrift);
+                view.SetClearColor(ui.screen == HudScreen::Menu ? Color{0.022f, 0.008f, 0.020f, 1.0f} : photoSky ? Color{0.0f, 0.0f, 0.0f, 1.0f} : fog);
                 {
                     // La nebulosa es una nube alrededor: la camara se mueve dentro de una baldosa de
                     // ruido de 12 veces la visibilidad tipica. Se cuenta en double para no temblar.
@@ -1580,9 +2014,87 @@ int Run(Options options) {
                 const bool apart = std::abs(noseX - aimX) + std::abs(noseY - aimY) > 4.0f;
                 const float reticle[12] = {noseX, noseY, aimX, aimY, reticleScale, noseShown, aimShown, apart ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
                 backend.SetPostEffectParams(reticleEffect, reticle);
-                backend.SetPostEffect(reticleEffect, alive && ui.screen == HudScreen::Playing && !session.OnFoot(), cursor ? 0.55f : 1.0f);
+                backend.SetPostEffect(reticleEffect, alive && ui.screen == HudScreen::Playing && !session.OnFoot() && !cockpit && !session.photo && !session.cinema, cursor ? 0.55f : 1.0f);
 
-                session.ViewEngine().Build(camera, ui.clock, packet);
+                // Las camaras de la nave, por turnos: babor, popa y estribor. Cada una asoma por fuera del
+                // casco y mira hacia su lado. Solo sirven para ubicarse: se refresca una cada 1/12 s (cada
+                // monitor, 4 veces por segundo; cada vista cuesta unos 10 ms), y a pie solo dentro del puente, donde se ven. Armar
+                // otra vista entera cada fotograma costaba dos tercios de los FPS (todo en el procesador).
+                const char* pinned = std::getenv("EPS_CAM_DEBUG");  // pruebas: siempre esa camara, vista en grande
+                const bool onBridge = session.OnFoot() && session.Aboard() && !session.ShipInterior().modules.empty() &&
+                                      session.Player().position.z < session.ShipInterior().modules.front().z;  // el puente acaba en su z
+                const double nowCamera = std::chrono::duration<double>(now - start).count();
+                const bool cameraDue = pinned || nowCamera - lastCamera >= 1.0 / 12.0;
+                if (cameraDue && ui.settings.graphics.shipCameras && session.Mode() == GameModeId::Realistic && (cockpit || onBridge)) {
+                    lastCamera = nowCamera;
+                    const int slot = pinned ? std::clamp(std::atoi(pinned), 0, 2) : cameraTurn++ % 3;
+                    // En la cubierta babor es -X y popa +Z. Cada camara va en un mastil sobre el casco de
+                    // su lado; las de los costados miran hacia fuera y algo hacia popa, con el casco en
+                    // el borde de la imagen, y la de popa mira atras por encima de los motores.
+                    static const double sides[3] = {-1.5707963, 0.0, 1.5707963};
+                    const Vec3d out{std::sin(sides[slot]), 0.0, std::cos(sides[slot])};
+                    const Vec3f local(Vec3d{-out.x, 0.0, -out.z});  // en los ejes de la nave, la cubierta va girada media vuelta
+                    const bool rear = slot == 1;
+                    // La de popa va sobre el lomo, a media distancia de la popa, por encima del casco: los
+                    // motores quedan abajo en la imagen y detras se ve lo que viene.
+                    const double reach = layer.HullReach(local);
+                    const Vec3d spot = rear ? out * (reach * 0.55) + Vec3d{0.0, static_cast<double>(layer.HullReach(Vec3f{0, -1, 0})) + 40.0, 0.0} : out * (reach + 12.0) + Vec3d{0.0, 14.0, 0.0};
+                    const double yaw = sides[slot] * (55.0 / 90.0);
+                    const double down = rear ? 0.2 : 0.16;
+                    Camera view = camera;
+                    view.SetViewport(kCameraW, kCameraH, static_cast<float>(kCameraW) * 0.5f / std::tan(0.61f), kNearPlaneKm);
+                    view.SetPosition(session.ShipDeckPoint(spot));
+                    view.SetOrientation(Quatf::Cast(session.ShipDeckRotation() * Quatd::FromAxisAngle({0, 1, 0}, yaw) * Quatd::FromAxisAngle({1, 0, 0}, down)));
+                    layer.SetCameraPass(true);
+                    session.ViewEngine().Build(view, ui.clock, cameraPacket);
+                    layer.SetCameraPass(false);
+                    backend.RenderView(cameraPacket, slot);
+                    if (std::getenv("EPS_CAM_DEBUG") && slot == std::atoi(std::getenv("EPS_CAM_DEBUG"))) {
+                        camera.SetPosition(view.Position());
+                        camera.SetOrientation(view.Orientation());
+                        layer.SetCameraPass(true);
+                    }
+                }
+
+                if (apartmentOn && assets.apartment && std::getenv("EPS_APTO_FEED")) {
+                    // Pruebas: en pantalla, lo que ve la camara del ventanal (a la resolucion de la pantalla).
+                    Camera outside = apartmentView.WindowCamera(layer, ui.clock, width, height);
+                    layer.SetCameraPass(true);
+                    session.ViewEngine().Build(outside, ui.clock, packet);
+                    layer.SetCameraPass(false);
+                    std::printf("Apartamento: %s\n", apartmentView.SunInside() ? "entra el sol" : "sin sol");
+                } else if (apartmentOn && assets.apartment) {
+                    // El ventanal: la camara de fuera, a pocos fotogramas por segundo. El anillo gira (las piezas de la
+                    // nave en la vista) y la sala se arma aparte, sin la escena de fuera.
+                    const TextureId windowFeed = backend.ViewTexture(kWindowView, kWindowW, kWindowH);
+                    if (lastWindow < 0.0 || ui.clock - lastWindow >= 1.0 / kWindowFps || ui.clock < lastWindow) {
+                        lastWindow = ui.clock;
+                        Camera outside = apartmentView.WindowCamera(layer, ui.clock, kWindowW, kWindowH);
+                        // La vista cine esconde la propia nave; por el ventanal se ve siempre.
+                        const bool cinema = session.cinema;
+                        session.cinema = false;
+                        layer.SetCameraPass(true);
+                        session.ViewEngine().Build(outside, ui.clock, windowPacket);
+                        layer.SetCameraPass(false);
+                        session.cinema = cinema;
+                        backend.RenderView(windowPacket, kWindowView);
+                    }
+                    Camera inside = camera;
+                    inside.SetViewport(width, height, static_cast<float>(width) * 0.5f / std::tan(0.75f), kNearPlaneKm);
+                    apartmentView.Build(layer, *assets.apartment, ui.clock, windowFeed, session.WindowShuttersClosed(), inside, packet);
+                    packet.frameNumber = rendered;
+                    if (std::getenv("EPS_APTO_LOG")) {
+                        const Vec3d beam = apartmentView.BeamDirection();
+                        std::printf("Apartamento: %s, haz %.2f %.2f %.2f\n", apartmentView.SunInside() ? "entra el sol" : "sin sol", beam.x, beam.y, beam.z);
+                    }
+                } else {
+                    session.ViewEngine().Build(camera, ui.clock, packet);
+                }
+                layer.SetCameraPass(false);
+                // El suavizado temporal sigue lo cercano con la nave del jugador (en el apartamento no hay).
+                packet.hasAnchor = !apartmentOn || !assets.apartment;
+                packet.anchorPosition = session.Ship().position;
+                packet.anchorOrientation = session.Ship().orientation;
 
                 // La esfera de la ventana de analisis es la real, con su superficie y su giro.
                 packet.hasMiniature = false;
@@ -1667,6 +2179,95 @@ int Run(Options options) {
                 const bool wreckReached = options.wreckStop >= 0.0 && session.Phase() != GamePhase::Flying && session.Phase() != GamePhase::Away && session.WreckAge() >= options.wreckStop;
                 const bool lastFrame = options.frames > 0 && (static_cast<int>(rendered) + 1 >= options.frames || wreckReached);
                 if (lastFrame && !options.screenshot.empty()) backend.RequestScreenshot(options.screenshot);
+                // Desde la silla, la interfaz de vuelo va a los hologramas; con un menu, el cursor o la
+                // consola abiertos, a la pantalla como siempre.
+                backend.SetOverlayToTexture(cockpit && !ui.cursor && !consoleOpen);
+                // En el menu del visor el holograma cambia de color segun la nebulosa de detras; la
+                // eleccion de interfaz es plana y el editor de aspecto ensena sus colores de verdad.
+                backend.SetAdaptiveOverlay(ui.screen == HudScreen::Menu && ui.page != MenuPage::Interface && ui.page != MenuPage::Avatar && !consoleOpen);
+                // El editor de aspecto: el tripulante de Blender, girando despacio, en la vista 3. En el
+                // holograma brilla en cian y deja ver lo de detras; en el puente, con su luz y sus colores.
+                ui.avatarImage = nullptr;
+                if ((ui.screen == HudScreen::Menu || ui.screen == HudScreen::Paused) && ui.page == MenuPage::Avatar && CurrentAvatarRig()) {
+                    backend.ViewTexture(kAvatarView, kAvatarViewPx, kAvatarViewPx);
+                    const std::uint64_t key = AvatarModelKey(ui.settings.look);
+                    if (!avatarPreview || key != avatarPreviewKey) {
+                        if (avatarPreview)
+                            for (const ModelPart& part : avatarPreview->parts) backend.ReleaseMesh(part.mesh);
+                        avatarPreview = BuildAvatar(upload, ui.settings.look, "Vista del tripulante");
+                        avatarPreviewKey = key;
+                    }
+                    const bool holo = ui.avatarScene == AvatarScene::Hologram;
+                    Camera view;
+                    view.SetViewport(kAvatarViewPx, kAvatarViewPx, avatarZoom * kAvatarViewPx * 0.5f / std::tan(0.30f), kNearPlaneKm);
+                    FramePacket& a = avatarPacket;
+                    a.frameNumber = rendered;
+                    a.time = ui.clock;
+                    a.width = view.Width();
+                    a.height = view.Height();
+                    a.focalPx = view.FocalPx();
+                    a.nearZ = view.NearZ();
+                    a.viewRotation = view.ViewRotation();
+                    a.projection = view.Projection();
+                    a.clearColor = {0, 0, 0, 0};  // transparente: debajo se ve el escenario de la interfaz
+                    a.sky = nullptr;
+                    a.skyTexture = kNoTexture;
+                    a.meshes.clear();
+                    a.meshBatches.clear();
+                    a.pointLights.clear();
+                    a.sprites.clear();
+                    a.batches.clear();
+                    a.spheres.clear();
+                    a.lines.clear();
+                    // Mira a +Z como la camara: se le da media vuelta para verle de frente.
+                    // En el apartado de la columna se pone de perfil, que es como se ven las curvas.
+                    const bool profile = ui.avatarTab == AvatarTab::Body && ui.avatarPart == AvatarPart::Spine;
+                    const float yaw = avatarTurn ? 3.14159265f + *avatarTurn : 3.14159265f + (profile ? 1.5707963f : 0.0f) + (profile ? 0.15f : 0.45f) * std::sin(static_cast<float>(ui.clock) * 0.35f);
+                    const Quatf turn = Quatf::FromAxisAngle({0, 1, 0}, yaw);
+                    const float tall = ui.settings.look.heightCm / 100.0f;
+                    // La vista abarca 0,62 veces la distancia: cabe de pies a orejas, con margen.
+                    const Vec3f feet{0.0f, avatarFocus > 0.0f ? avatarFocus : tall * 0.5f + 0.06f, (tall + 0.5f) / 0.62f};
+                    const Vec3f light = Normalize(Vec3f{-0.45f, -0.75f, -0.5f});
+                    std::uint32_t id = 1;
+                    for (const ModelPart& part : avatarPreview->parts) {
+                        MeshInstance mi;
+                        mi.viewPosition = (feet + turn.ToMatrix().TransformDirection(part.position)) * 0.001f;
+                        mi.scale = part.scale * 0.001f;
+                        mi.rotation = turn * part.rotation;
+                        mi.lightDirection = light;
+                        mi.lightColor = holo ? Color{0.3f, 0.5f, 0.6f, 1.0f} : Color{1.25f, 1.1f, 0.95f, 1.0f};
+                        mi.light2Direction = Normalize(Vec3f{0.7f, 0.2f, 0.6f});
+                        mi.light2Color = holo ? Color{0, 0, 0, 0} : Color{0.35f, 0.4f, 0.55f, 1.0f};  // el ventanal, a la espalda
+                        // Relleno calido y algo mas fuerte que a bordo, como en un retrato: aclara la cara sin
+                        // borrar la oclusion de cuencas y pliegues, que es la que le da volumen.
+                        mi.ambient = holo ? 0.4f : 0.30f;
+                        mi.ambientColor = {0.66f, 0.57f, 0.49f, 1.0f};
+                        mi.color = part.color;
+                        mi.emissive = part.emissive;
+                        if (holo) {
+                            // Cian segun lo claro que sea cada pieza: se distinguen sin perder el tono del holograma.
+                            const float lum = 0.3f * part.color.r + 0.59f * part.color.g + 0.11f * part.color.b;
+                            mi.color = {0.15f + 0.25f * lum, 0.55f + 0.35f * lum, 0.9f + 0.1f * lum, 1.0f};
+                            mi.emissive = 0.35f + 0.35f * lum;
+                            // Opaco: el modo glow suma luz pero no deja alfa, y la vista se pega sobre la interfaz.
+                            // La transparencia del holograma la pone el panel al pegar la imagen.
+                        }
+                        mi.id = id++;
+                        mi.mesh = part.mesh;
+                        mi.texture = part.texture;
+                        mi.soft = part.soft;
+                        mi.blinkSeed = part.blink ? 1.0f : 0.0f;
+                        a.meshes.push_back(mi);
+                    }
+                    std::sort(a.meshes.begin(), a.meshes.end(), [](const MeshInstance& x, const MeshInstance& y) { return x.soft != y.soft ? y.soft : x.mesh != y.mesh ? x.mesh < y.mesh : x.id < y.id; });
+                    for (std::uint32_t i = 0; i < a.meshes.size(); ++i) {
+                        const MeshInstance& mi = a.meshes[i];
+                        if (!a.meshBatches.empty() && a.meshBatches.back().mesh == mi.mesh && a.meshBatches.back().soft == mi.soft) ++a.meshBatches.back().count;
+                        else a.meshBatches.push_back({i, 1, mi.mesh, mi.texture, mi.bake, false, false, mi.glow, mi.soft});
+                    }
+                    backend.RenderView(a, kAvatarView);
+                    ui.avatarImage = backend.ViewImage(kAvatarView);
+                }
                 backend.Render(packet);
                 ++rendered;
                 if (lastFrame) running = false;
@@ -1683,6 +2284,7 @@ int Run(Options options) {
             std::printf("Driver: %s\n", backend.DriverName().c_str());
             std::printf("Fotogramas: %llu  Presentados: %llu  Media: %.1f FPS\n", static_cast<unsigned long long>(rendered), static_cast<unsigned long long>(backend.PresentedFrames()), static_cast<double>(rendered) / total.count());
             std::printf("Mallas: %zu  Esferas: %zu  Sprites: %zu  Lineas: %zu  Nubes: %zu\n", packet.stats.meshesVisible, packet.stats.spheresVisible, packet.stats.spritesVisible, packet.stats.linesVisible, packet.nebulae.size());
+            std::printf("Muestreadores: pico %u de %u por command buffer  Cortes: %llu\n", backend.SamplerPeak(), SdlGpuBackend::kSamplerHeap, static_cast<unsigned long long>(backend.CommandBufferSplits()));
             if (options.diagnostic) {
                 const double fps = static_cast<double>(rendered) / total.count();
                 std::printf("Resultado: %.0f FPS en calidad Baja. %s\n", fps,

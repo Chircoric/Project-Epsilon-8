@@ -53,8 +53,10 @@ private:
 };
 
 // Registra todos los comandos del juego en el registro del motor. target es el objetivo que comparten
-// los comandos (objetivo, ir, disparar...); tiene que sobrevivir al registro.
-void RegisterGameCommands(eps::CommandRegistry& commands, GameSession& session, TargetRef& target);
+// los comandos (objetivo, ir, disparar...); tiene que sobrevivir al registro. shown es el mundo que se
+// dibuja cuando no es el de la partida (con --loopback, el del cliente): lo que solo cambia el aspecto,
+// como la orden "variante", se aplica tambien a el.
+void RegisterGameCommands(eps::CommandRegistry& commands, GameSession& session, TargetRef& target, eps::World* shown = nullptr);
 
 // Ejecuta una linea como alguien de esa categoria. Si no puede, no se ejecuta nada: devuelve el motivo y
 // allowed queda a false. Es el unico camino por el que una peticion de un jugador debe llegar al registro.

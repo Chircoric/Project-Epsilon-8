@@ -3,6 +3,7 @@
 #include "epsilon/Astro.h"
 
 #include "epsilon/BlackHole.h"
+#include "epsilon/PlanetColor.h"
 
 #include <algorithm>
 #include <cmath>
@@ -100,6 +101,14 @@ Materials SampleMaterials(PlanetClass kind, double a, double earthMasses, const 
             m.sulfur = Uniform(rng, 0.0, 0.1);
             m.carbon = Uniform(rng, 0.0, 0.35);
             SetAtmosphere(m, equilibrium, earthMasses > 0.5 ? LogUniform(rng, 0.001, 0.1) : 0.0);
+            break;
+        case PlanetClass::Mercurial:
+            m = RockyBulk(a, star, rng);
+            // Un nucleo enorme: el hierro es mucho mas que en una roca normal, y no queda aire ni oxido.
+            m.iron = std::clamp(m.iron + 0.15, 0.45, 0.70);
+            m.silicate = 1.0 - m.iron - m.water;
+            m.sulfur = Uniform(rng, 0.0, 0.08);
+            SetAtmosphere(m, equilibrium, 0.0);
             break;
         case PlanetClass::Desert:
             m = RockyBulk(a, star, rng);
@@ -246,6 +255,8 @@ Sampled SamplePlanet(const StarData& star, double a, std::mt19937& rng) {
 
     const double m = LogUniform(rng, 0.05, 10);
     if (temperature > 900) return solid(PlanetClass::Lava, m);
+    // Pequeno y abrasado, pero sin fundirse: un mundo de hierro y roca como Mercurio.
+    if (temperature > 350 && m < 0.6 && unit < 0.5) return solid(PlanetClass::Mercurial, m);
     if (a >= star.habitableInner && a <= star.habitableOuter && m > 0.3) return solid(unit < 0.7 ? PlanetClass::Terran : PlanetClass::Desert, m);
     if (temperature > 300 && unit < 0.5) return solid(PlanetClass::Desert, m);
     if (temperature < 170) return solid(PlanetClass::Ice, m);
@@ -693,7 +704,7 @@ bool AddImpactor(StarSystemData& system, int target, double time, double radius,
 }
 
 const char* Name(PlanetClass c) {
-    static const char* const names[] = {"Lava", "Roca", "Desierto", "Terrestre", "Hielo", "Jupiter caliente", "Gigante gaseoso", "Gigante de hielo", "Luna", "Cometa", "Asteroide", "Campo de asteroides"};
+    static const char* const names[] = {"Lava", "Roca", "Desierto", "Terrestre", "Hielo", "Jupiter caliente", "Gigante gaseoso", "Gigante de hielo", "Luna", "Cometa", "Asteroide", "Campo de asteroides", "Mercurial"};
     return names[static_cast<std::size_t>(c)];
 }
 
@@ -742,6 +753,36 @@ double HillRadius(double a, double e, double bodyMass, double centralMass) {
 double RocheLimit(double primaryRadius, double primaryDensity, double satelliteDensity) {
     return primaryRadius * std::cbrt(2.0 * primaryDensity / satelliteDensity);
 }
+
+StellarWind WindOf(StarClass kind) {
+    // Ordenes de magnitud; origen de cada fila en docs/diseno-heliosfera-color.md. Dentro de una clase
+    // las estrellas reales varian mucho (en las B, mas de mil veces entre las calientes y las frias).
+    switch (kind) {
+        case StarClass::O: return {1e-6, 2500};
+        case StarClass::B: return {1e-10, 1500};
+        case StarClass::A: return {1e-13, 800};
+        case StarClass::F: return {1e-13, 500};
+        case StarClass::G: return {2e-14, 400};  // el Sol
+        case StarClass::K: return {1.5e-14, 400};
+        case StarClass::M: return {1e-14, 400};
+        case StarClass::RedGiant: return {3e-10, 30};
+        case StarClass::RedSupergiant: return {2e-6, 15};  // como Betelgeuse
+        case StarClass::BlueSupergiant: return {1e-6, 1500};
+        default: return {};  // enana blanca, estrella de neutrones y agujero negro
+    }
+}
+
+double WindThrust(const StellarWind& wind) { return wind.massLoss * (kSolarMass / kYear) * wind.speed * 1000.0; }
+
+double HeliosphereRadius(double thrust, double pressureOverK) {
+    if (thrust <= 0.0 || pressureOverK <= 0.0) return 0.0;
+    constexpr double kBoltzmann = 1.380649e-23;  // J/K
+    constexpr double kPi = 3.14159265358979323846;
+    const double pressure = pressureOverK * 1e6 * kBoltzmann;  // de K/cm3 a Pa
+    return std::sqrt(thrust / (4.0 * kPi * pressure)) / 1000.0;
+}
+
+double HeliosphereRadius(const StarData& star, double pressureOverK) { return HeliosphereRadius(WindThrust(WindOf(star.kind)), pressureOverK); }
 
 double Density(const Materials& m) {
     // Mezcla por volumen, en kg/km^3. Sirve para comparar: no incluye la compresion interna.
@@ -966,7 +1007,8 @@ PeriodicInfo Periodic(int z) {
     return p;
 }
 
-PeriodicShares AllElementsOf(const Composition& c, std::uint32_t seed) {
+// Con vary = false salen las fracciones tipicas: sin la variacion de cada astro ni vetas.
+static PeriodicShares SharesOf(const Composition& c, std::uint32_t seed, bool vary) {
     using E = Element;
     // Cuanto hay de cada familia respecto a una condrita CI. Nada se separa del todo: siempre queda
     // una milesima de contaminacion.
@@ -992,7 +1034,7 @@ PeriodicShares AllElementsOf(const Composition& c, std::uint32_t seed) {
             case Affinity::Noble: share = e.value * 1e-6 * volatiles + SolarNoble(z) * helium; break;
             default: break;
         }
-        if (share > 0.0) {
+        if (vary && share > 0.0) {
             // Cada astro se aparta un poco de la media, y uno de cada treinta elementos forma una veta,
             // que enriquece lo escaso pero no convierte en abundante lo que ya lo era.
             const double spread = (Hash01(seed, z, 1) + Hash01(seed, z, 2) + Hash01(seed, z, 3) - 1.5) * 0.5;
@@ -1015,7 +1057,87 @@ PeriodicShares AllElementsOf(const Composition& c, std::uint32_t seed) {
     return out;
 }
 
-Appearance DeriveAppearance(const BodyData& body) {
+PeriodicShares AllElementsOf(const Composition& c, std::uint32_t seed) { return SharesOf(c, seed, true); }
+PeriodicShares TypicalElementsOf(const Composition& c) { return SharesOf(c, 0, false); }
+
+// Una fila de paleta en el sombreador de roca: a es el oscuro y b se elige para que su mezcla al 55 %
+// (la que usa el sombreador) sea el medio. c son los mares de basalto, mas oscuros y con mas hierro.
+// kSolidGain compensa lo que el sombreador aclara y satura: se ajusta midiendo capturas.
+static void SolidRow(const Palette& p, const Materials& m, Appearance& out) {
+    constexpr float kSolidGain = 0.80f;
+    out.a = p.dark * kSolidGain;
+    out.b = (p.mid - p.dark * 0.45f) * (kSolidGain / 0.55f);
+    const Composition elements = ElementsOf(m);
+    out.c = Mix(out.a * 0.9f, Vec3f{0.20f, 0.17f, 0.15f}, std::clamp(elements.Of(Element::Fe) * 2.5, 0.0, 0.8));
+}
+
+// Los colores de una variante sustituyen a los de la familia; el significado de oscuro, medio y claro
+// depende del sombreador.
+static void ApplyVariant(const VariantInfo& v, const Materials& m, Appearance& out) {
+    out.variant = v.id;
+    out.variantParam1 = v.param1;
+    out.variantParam2 = v.param2;
+    const VariantTweaks& t = v.tweaks;
+    // Un planeta ojo helado se dibuja con el sombreador terrestre: su mar liquido bajo la estrella lo necesita.
+    if (v.effect == VariantEffect::Eye && out.kind == SurfaceKind::Rock) {
+        out.kind = SurfaceKind::Terrestrial;
+        out.oceanLevel = 0.5f;
+        out.atmosphere = {0.35f, 0.58f, 1.0f};
+        out.atmosphereStrength = std::max(out.atmosphereStrength, 0.25f);
+    }
+    // Mundo oceanico y continentes helados: tambien con el sombreador terrestre, por su mar y sus nubes.
+    if (IsSeaEffect(v.effect) && out.kind == SurfaceKind::Rock) {
+        const bool sea = v.effect == VariantEffect::SeaWorld;
+        out.kind = SurfaceKind::Terrestrial;
+        out.oceanLevel = sea ? 1.0f : 0.80f;
+        out.iceCap = sea ? 0.10f : 0.30f;
+        out.atmosphere = {0.35f, 0.58f, 1.0f};
+        out.atmosphereStrength = std::max(out.atmosphereStrength, 0.35f);
+    }
+    if ((t.paletteIce || IsIceEffect(v.effect)) && out.kind == SurfaceKind::Rock) {
+        // Hielo completo con la paleta tal cual. Estilo 4: Pluton (tolinas, manchas y llanuras); 5 en adelante,
+        // el efecto propio de la variante (sphere.hlsl, IceVariant).
+        out.iceCap = 1.0f;
+        out.iceStyle = v.effect == VariantEffect::None ? 4.0f : 4.0f + static_cast<float>(v.effect);
+        out.a = v.colors.dark; out.b = v.colors.mid; out.c = v.colors.light;
+    } else {
+        switch (out.kind) {
+            case SurfaceKind::Rock: case SurfaceKind::Mercurial: SolidRow(v.colors, m, out); break;
+            case SurfaceKind::Terrestrial: out.a = v.colors.dark; out.b = v.colors.mid; out.c = v.colors.light; break;  // mar, tierra, cumbres
+            case SurfaceKind::Gas: out.a = v.colors.dark; out.b = v.colors.mid; out.c = v.colors.light; out.atmosphere = out.b; break;
+            case SurfaceKind::Lava: out.a = v.colors.dark; out.b = v.colors.mid; out.c = v.colors.light; out.atmosphere = out.c; break;  // corteza, roca, brillo
+            default: break;
+        }
+    }
+    // Los efectos que dependen de la estrella llevan su estilo en el mismo hueco que el hielo (10, 11 y 12).
+    if (v.effect == VariantEffect::Eye) { out.iceStyle = 10.0f; out.iceCap = 0.0f; }   // el hielo lo pone la cara de noche
+    if (v.effect == VariantEffect::MagmaOcean) out.iceStyle = 11.0f;
+    if (v.effect == VariantEffect::DayGlow) out.iceStyle = 12.0f;
+    if (v.effect == VariantEffect::FrozenContinents && out.kind == SurfaceKind::Terrestrial) out.iceStyle = 16.0f;
+    if (v.effect == VariantEffect::SeaWorld && out.kind == SurfaceKind::Terrestrial) out.iceStyle = 17.0f;
+    // Los asteroides con nombre: la paleta tal cual (la lee la malla, no el sombreador de roca) y su estilo.
+    if (IsAsteroidEffect(v.effect)) {
+        out.a = v.colors.dark; out.b = v.colors.mid; out.c = v.colors.light;
+        out.iceStyle = 13.0f + static_cast<float>(static_cast<int>(v.effect) - static_cast<int>(VariantEffect::AsteroidMetal));
+    }
+    if (t.cloudsMin >= 0.0f) out.cloudCover = std::max(out.cloudCover, t.cloudsMin);
+    if (t.cloudsMax >= 0.0f) out.cloudCover = std::min(out.cloudCover, t.cloudsMax);
+    if (t.relief >= 0.0f) out.relief *= t.relief;
+    if (t.glow >= 0.0f) { out.atmosphere = v.colors.light; out.atmosphereStrength = t.glow; }
+}
+
+float IceStyleOf(const Materials& m) {
+    // Solo los mundos cubiertos de hielo del todo (el sombreador funde la variante con la escarcha entre
+    // 0,80 y 0,98); el resto deja que lo decida la semilla, como antes.
+    if (m.iceCap < 0.97) return 0.0f;
+    if (m.rust >= 0.12) return 1.0f;    // tolinas: tipo Pluton
+    if (m.carbon >= 0.2) return 3.0f;   // carbono y sin tolinas: hielo sucio, tipo Calisto
+    return 2.0f;                        // el resto: tipo Europa
+}
+
+Appearance DeriveAppearance(const BodyData& body) { return DeriveAppearance(body, PlanetVariant::None); }
+
+Appearance DeriveAppearance(const BodyData& body, PlanetVariant variant) {
     const Materials& m = body.materials;
     const bool gaseous = body.kind == PlanetClass::GasGiant || body.kind == PlanetClass::HotJupiter || body.kind == PlanetClass::IceGiant;
     const Vec3f mineral = Mineral(m);
@@ -1047,6 +1169,7 @@ Appearance DeriveAppearance(const BodyData& body) {
             out.a = Mix({0.09f, 0.03f, 0.02f}, {0.03f, 0.03f, 0.03f}, m.carbon);
             out.b = mineral * 0.55f;
             out.c = BlackbodyColor(std::max(body.temperature * 1.1, 1100.0));  // la roca fundida brilla por su temperatura
+            out.sulfur = static_cast<float>(std::clamp(m.sulfur / 0.4, 0.0, 1.0));  // depositos amarillo verdosos
             out.atmosphere = out.c;
             out.atmosphereStrength = 0.35f;
             break;
@@ -1068,12 +1191,27 @@ Appearance DeriveAppearance(const BodyData& body) {
             out.atmosphereStrength = 0.6f;
             break;
         default: {
-            out.kind = SurfaceKind::Rock;
-            out.a = mineral * 0.42f;
-            out.b = mineral * 1.25f;
-            // Mares de basalto: lava antigua, mas oscura y con mas hierro que el resto.
-            const Composition elements = ElementsOf(m);
-            out.c = Mix(mineral * 0.38f, Vec3f{0.20f, 0.17f, 0.15f}, std::clamp(elements.Of(Element::Fe) * 2.5, 0.0, 0.8));
+            out.kind = body.kind == PlanetClass::Mercurial ? SurfaceKind::Mercurial : SurfaceKind::Rock;
+            if (out.kind == SurfaceKind::Mercurial) {  // su color realzado aun sale de los elementos
+                out.a = mineral * 0.42f;
+                out.b = mineral * 1.25f;
+                // Mares de basalto: lava antigua, mas oscura y con mas hierro que el resto.
+                const Composition elements = ElementsOf(m);
+                out.c = Mix(mineral * 0.38f, Vec3f{0.20f, 0.17f, 0.15f}, std::clamp(elements.Of(Element::Fe) * 2.5, 0.0, 0.8));
+                // Para que no salgan todos iguales: el azufre (0-0,08) sube el oro y el hierro satura el azul. Tan
+                // cerca de la estrella el hierro casi siempre cae entre 0,58 y 0,70 (RockyBulk mas 0,15).
+                out.sulfur = static_cast<float>(std::clamp(m.sulfur / 0.08, 0.0, 1.0));
+                out.carbon = static_cast<float>(std::clamp((m.iron - 0.58) / 0.12, 0.0, 1.0));
+            } else {
+                // Solidos por composicion: hierro y silicato van en la paleta; oxido, azufre y carbono
+                // tambien, y ademas pasan al sombreador, que pinta con ellos el polvo y las marcas.
+                SolidRow(SolidPalette(m), m, out);
+                const SolidWeights w = SolidWeightsOf(m);
+                out.oxide = w.oxide;
+                out.sulfur = w.sulfur;
+                out.carbon = w.carbon;
+                out.iceStyle = IceStyleOf(m);
+            }
             // Sin aire que los borre, los crateres se acumulan. En el sombreador de roca, oceanLevel es su densidad.
             out.oceanLevel = static_cast<float>(std::clamp(0.85 - air * 1.2, 0.1, 0.85));
             out.atmosphere = Mix({0.95f, 0.65f, 0.40f}, {0.70f, 0.85f, 1.0f}, m.iceCap);
@@ -1082,6 +1220,10 @@ Appearance DeriveAppearance(const BodyData& body) {
         }
     }
     if (gaseous) out.relief = static_cast<float>(std::clamp(body.spin.rate * 10.0 * kHour / kTau, 0.5, 1.6));  // mas giro, mas bandas
+    if (const VariantInfo* info = InfoOf(variant)) ApplyVariant(*info, m, out);
+    // Un gigante con brillo de dia brilla mas cuanto mas caliente: nada a 900 K, todo a 1500 K.
+    if (const VariantInfo* info = InfoOf(variant); info && info->effect == VariantEffect::DayGlow)
+        out.variantParam3 = static_cast<float>(std::clamp((body.temperature - 900.0) / 600.0, 0.0, 1.0));
     return out;
 }
 

@@ -320,6 +320,7 @@ void Publish(World& w) {
     for (std::size_t i = 0; i < w.state.size(); ++i) catalog->systemBodies[i] = w.state[i].bodies;
     catalog->rockData = w.rockData;
     catalog->belts = w.beltInfo;
+    catalog->forcedVariants = w.forcedVariants;
     w.catalog = std::move(catalog);
     w.dirty = false;
 }
@@ -338,6 +339,7 @@ SurfaceLook DefaultLook(PlanetClass kind) {
         case P::HotJupiter: return {K::Gas, {0.20f, 0.05f, 0.03f}, {0.62f, 0.22f, 0.06f}, {0.95f, 0.55f, 0.18f}, {1.0f, 0.45f, 0.15f, 0.70f}};
         case P::GasGiant: return {K::Gas, {0.40f, 0.25f, 0.15f}, {0.80f, 0.64f, 0.46f}, {0.94f, 0.88f, 0.76f}, {0.90f, 0.72f, 0.52f, 0.45f}};
         case P::IceGiant: return {K::Gas, {0.20f, 0.46f, 0.64f}, {0.36f, 0.66f, 0.80f}, {0.62f, 0.84f, 0.90f}, {0.45f, 0.78f, 0.95f, 0.60f}};
+        case P::Mercurial: return {K::Mercurial, {0.30f, 0.30f, 0.32f}, {0.62f, 0.58f, 0.54f}, {}, {}};
         case P::Comet: return {K::Rock, {0.10f, 0.10f, 0.11f}, {0.34f, 0.33f, 0.33f}, {}, {}};
         default: return {K::Rock, {0.20f, 0.20f, 0.22f}, {0.62f, 0.61f, 0.60f}, {}, {}};
     }
@@ -355,8 +357,8 @@ SurfaceLook StarLook(double temperature) {
     return look;
 }
 
-SurfaceLook LookFromMaterials(const BodyData& body) {
-    const Appearance p = DeriveAppearance(body);
+SurfaceLook LookFromMaterials(const BodyData& body, PlanetVariant variant) {
+    const Appearance p = DeriveAppearance(body, variant);
     const auto color = [](const Vec3f& c) { return Color{c.x, c.y, c.z, 1.0f}; };
     SurfaceLook look;
     look.kind = p.kind;
@@ -369,7 +371,88 @@ SurfaceLook LookFromMaterials(const BodyData& body) {
     look.cloudCover = p.cloudCover;
     look.relief = p.relief;
     look.flattening = p.flattening;
+    look.composition = {p.oxide, p.sulfur, p.carbon, p.iceStyle};
+    look.variant = {static_cast<float>(p.variant), p.variantParam1, p.variantParam2, p.variantParam3};
     return look;
+}
+
+SurfaceLook LookFromMaterials(const BodyData& body, const StarData& host, std::uint32_t seed, PlanetVariant variant) {
+    SurfaceLook look = LookFromMaterials(body, variant);
+    const RingInfo ring = ChooseRings(body, host, seed, variant);
+    if (ring.Present()) look.rings = {ring.inner, ring.outer, ring.opacity, static_cast<float>(ring.style)};
+    return look;
+}
+
+SurfaceLook LookFromMaterials(const BodyData& body, const StarData& host, std::uint32_t seed) {
+    return LookFromMaterials(body, host, seed, ChooseVariant(body, host, seed));
+}
+
+template <class Source>
+PlanetVariant VariantOfImpl(const Source& w, int system, int index) {
+    if (system < 0 || static_cast<std::size_t>(system) >= w.systems.size() || !w.systems[static_cast<std::size_t>(system)]) return PlanetVariant::None;
+    const StarSystemData& data = *w.systems[static_cast<std::size_t>(system)];
+    if (index < 0 || static_cast<std::size_t>(index) >= data.bodies.size()) return PlanetVariant::None;
+    if (const auto it = w.forcedVariants.find({system, index}); it != w.forcedVariants.end()) return it->second;
+    const BodyData& body = data.bodies[static_cast<std::size_t>(index)];
+    return ChooseVariant(body, data.HostOf(body), ElementSeed(system, index));
+}
+
+PlanetVariant VariantOf(const World& w, int system, int index) { return VariantOfImpl(w, system, index); }
+PlanetVariant VariantOf(const WorldCatalog& w, int system, int index) { return VariantOfImpl(w, system, index); }
+
+template <class Source>
+RingInfo RingsOfImpl(const Source& w, int system, int index) {
+    if (system < 0 || static_cast<std::size_t>(system) >= w.systems.size() || !w.systems[static_cast<std::size_t>(system)]) return {};
+    const StarSystemData& data = *w.systems[static_cast<std::size_t>(system)];
+    if (index < 0 || static_cast<std::size_t>(index) >= data.bodies.size()) return {};
+    const BodyData& body = data.bodies[static_cast<std::size_t>(index)];
+    return ChooseRings(body, data.HostOf(body), ElementSeed(system, index), VariantOfImpl(w, system, index));
+}
+
+RingInfo RingsOf(const World& w, int system, int index) { return RingsOfImpl(w, system, index); }
+RingInfo RingsOf(const WorldCatalog& w, int system, int index) { return RingsOfImpl(w, system, index); }
+
+int ForceVariant(World& w, int system, int index, PlanetVariant variant) {
+    if (system < 0 || index < 0) return -1;
+    w.forcedVariants[{system, index}] = variant;  // aunque aun no este cargado: LoadSystem la usara
+    if (static_cast<std::size_t>(system) >= w.systems.size() || !w.systems[static_cast<std::size_t>(system)]) return 0;
+    const StarSystemData& data = *w.systems[static_cast<std::size_t>(system)];
+    if (static_cast<std::size_t>(index) >= data.bodies.size()) return 0;
+    int changed = 0;
+    // Si el sistema esta cargado, se cambia ya su superficie.
+    for (const Body& b : w.bodies) {
+        if (!Alive(b) || b.isStar || b.system != system || b.data != index || b.extra >= 0 || b.renderable < 0) continue;
+        const int surface = w.renderables[static_cast<std::size_t>(b.renderable)].surface;
+        if (surface < 0) continue;
+        SurfaceLook& look = w.surfaceStore[static_cast<std::size_t>(surface)];
+        if (look.kind == SurfaceKind::Lava && data.bodies[static_cast<std::size_t>(index)].kind != PlanetClass::Lava) continue;  // fundido por un choque
+        {
+            const BodyData& body = data.bodies[static_cast<std::size_t>(index)];
+            look = LookFromMaterials(body, data.HostOf(body), ElementSeed(system, index), variant);
+        }
+        w.dirty = true;
+        ++changed;
+    }
+    return changed;
+}
+
+int RefreshVariantLooks(World& w) {
+    int changed = 0;
+    for (const Body& b : w.bodies) {
+        if (!Alive(b) || b.isStar || b.extra >= 0 || b.renderable < 0 || b.system < 0) continue;
+        if (static_cast<std::size_t>(b.system) >= w.systems.size() || !w.systems[static_cast<std::size_t>(b.system)]) continue;
+        const StarSystemData& data = *w.systems[static_cast<std::size_t>(b.system)];
+        if (b.data < 0 || static_cast<std::size_t>(b.data) >= data.bodies.size()) continue;
+        const int surface = w.renderables[static_cast<std::size_t>(b.renderable)].surface;
+        if (surface < 0) continue;
+        const BodyData& body = data.bodies[static_cast<std::size_t>(b.data)];
+        SurfaceLook& look = w.surfaceStore[static_cast<std::size_t>(surface)];
+        if (look.kind == SurfaceKind::Lava && body.kind != PlanetClass::Lava) continue;  // fundido por un choque
+        look = LookFromMaterials(body, data.HostOf(body), ElementSeed(b.system, b.data), VariantOf(w, b.system, b.data));
+        ++changed;
+    }
+    if (changed > 0) w.dirty = true;
+    return changed;
 }
 
 Color LookTint(const SurfaceLook& look) {
@@ -542,7 +625,9 @@ void LoadSystem(World& w, int i) {
         state.paths.push_back(pathSlot);
 
         // De cerca manda la composicion. El sprite lejano es el modelo de color mas parecido.
-        SurfaceLook look = LookFromMaterials(body);
+        const auto forced = w.forcedVariants.find({i, static_cast<int>(b)});
+        SurfaceLook look = forced != w.forcedVariants.end() ? LookFromMaterials(body, system.HostOf(body), ElementSeed(i, static_cast<int>(b)), forced->second)
+                                                            : LookFromMaterials(body, system.HostOf(body), ElementSeed(i, static_cast<int>(b)));
         const BodyChange* change = nullptr;
         for (const BodyChange& c : w.history[static_cast<std::size_t>(i)].changes)
             if (c.data == static_cast<int>(b)) change = &c;
@@ -831,7 +916,7 @@ int PromoteRock(World& w, int beltIndex, int familyIndex, int rockIndex, const A
     r.node = node;
     r.hidden = true;
     r.radius = rock.radius;
-    r.surface = AddSurface(w, LookFromMaterials(data));
+    r.surface = AddSurface(w, LookFromMaterials(data, system.star, family.seed ^ static_cast<std::uint32_t>(rockIndex)));
     r.spinRate = rock.spinRate;
     r.seed = rock.spinPhase;
     const int renderSlot = TakeSlot(w.freeRenderables, w.renderables.size());

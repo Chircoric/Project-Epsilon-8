@@ -61,6 +61,7 @@ epsilon_add_module(core
     engine/src/GpuProbe.cpp
     engine/src/Humanoid.cpp
     engine/src/JobSystem.cpp
+    engine/src/RootGrid.cpp
     engine/src/SceneGraph.cpp
     engine/src/SoftwareBackend.cpp
 )
@@ -74,6 +75,7 @@ if(EPSILON_MODULE_ASTRO)
         engine/src/BlackHole.cpp
         engine/src/Collisions.cpp
         engine/src/Kepler.cpp
+        engine/src/PlanetColor.cpp
         engine/src/Universe.cpp
     )
     target_link_libraries(epsilon_astro PUBLIC epsilon_core)
@@ -100,6 +102,8 @@ endif()
 if(EPSILON_BUILD_DEMOS AND TARGET epsilon_engine)
     add_library(epsilon_game_logic STATIC
         game/src/Economy.cpp
+        game/src/Crew.cpp
+        game/src/Needs.cpp
         game/src/Ship.cpp
         game/src/HullZones.cpp
         game/src/ShipModules.cpp
@@ -109,6 +113,11 @@ if(EPSILON_BUILD_DEMOS AND TARGET epsilon_engine)
         game/src/Combat.cpp
         game/src/Defense.cpp
         game/src/OnFoot.cpp
+        game/src/BridgeDeck.cpp
+        game/src/PuenteChoques.cpp
+        game/src/InteriorModulos.cpp
+        game/src/Avatar.cpp
+        game/src/AvatarMesh.cpp
         game/src/SaveGame.cpp
         game/src/Settings.cpp
         game/src/ShipWreck.cpp
@@ -117,7 +126,10 @@ if(EPSILON_BUILD_DEMOS AND TARGET epsilon_engine)
         game/src/Console.cpp
         game/src/Tutorial.cpp
         game/src/GameModels.cpp
-        game/src/GameLayer.cpp)
+        game/src/SurfaceMaterials.cpp
+        game/src/GameLayer.cpp
+        game/src/GameLayerPuente.cpp
+        game/src/ApartmentView.cpp)
     target_include_directories(epsilon_game_logic PUBLIC game/include)
     target_link_libraries(epsilon_game_logic PUBLIC epsilon_engine)
     # La red (docs/multijugador.md, fase 6) va sobre ENet, de vcpkg. Sin el, el juego compila igual y
@@ -184,18 +196,33 @@ if(EPSILON_WITH_SDL)
             "epsilon.hlsl|ps_6_0|PSSky|gPsSky|ps_sky"
             "sphere.hlsl|vs_6_0|VSSphere|gVsSphere|vs_sphere"
             "sphere.hlsl|ps_6_0|PSSphere|gPsSphere|ps_sphere"
+            "sphere.hlsl|ps_6_0|PSStarHalo|gPsStarHalo|ps_star_halo"
+            "sphere.hlsl|ps_6_0|PSSphereBake|gPsSphereBake|ps_sphere_bake"
+            "sphere.hlsl|ps_6_0|PSRootSegments|gPsRootSegments|ps_root_segments"
+            "sphere.hlsl|ps_6_0|PSSphereLocalBake|gPsSphereLocalBake|ps_sphere_local_bake"
+            "sphere.hlsl|ps_6_0|PSCloudBake|gPsCloudBake|ps_cloud_bake"
             "mesh.hlsl|vs_6_0|VSMesh|gVsMesh|vs_mesh"
             "mesh.hlsl|ps_6_0|PSMesh|gPsMesh|ps_mesh"
+            "mesh.hlsl|ps_6_0|PSMeshSoft|gPsMeshSoft|ps_mesh_soft"
+            "mesh.hlsl|ps_6_0|PSCensorMask|gPsCensorMask|ps_censor_mask"
             "post.hlsl|vs_6_0|VSPost|gVsPost|vs_post"
             "post.hlsl|ps_6_0|PSBloomDown|gPsBloomDown|ps_bloom_down"
             "post.hlsl|ps_6_0|PSBloomUp|gPsBloomUp|ps_bloom_up"
             "post.hlsl|ps_6_0|PSComposite|gPsComposite|ps_composite"
             "post.hlsl|ps_6_0|PSCopy|gPsCopy|ps_copy"
+            "post.hlsl|ps_6_0|PSCensorSource|gPsCensorSource|ps_censor_source"
+            "post.hlsl|ps_6_0|PSCensorBlur|gPsCensorBlur|ps_censor_blur"
+            "post.hlsl|ps_6_0|PSHologram|gPsHologram|ps_hologram"
             "post.hlsl|ps_6_0|PSNebulaUpsample|gPsNebulaUpsample|ps_nebula_upsample"
+            "flare.hlsl|vs_6_0|VSFlare|gVsFlare|vs_flare"
+            "flare.hlsl|ps_6_0|PSFlare|gPsFlare|ps_flare"
             "mesh.hlsl|ps_6_0|PSShadow|gPsShadow|ps_shadow"
             "nebula.hlsl|ps_6_0|PSNebula|gPsNebula|ps_nebula"
             "nebula.hlsl|ps_6_0|PSStarCorona|gPsStarCorona|ps_star_corona"
             "blackhole.hlsl|ps_6_0|PSBlackHole|gPsBlackHole|ps_blackhole"
+            "environment.hlsl|ps_6_0|PSEnvironment|gPsEnvironment|ps_environment"
+            "taa.hlsl|ps_6_0|PSTaa|gPsTaa|ps_taa"
+            "ao.hlsl|ps_6_0|PSAmbientOcclusion|gPsAmbientOcclusion|ps_ao"
             "effects/scanlines.hlsl|ps_6_0|PSEffect|gPsScanlines|ps_scanlines")
         string(REPLACE "|" ";" parts "${entry}")
         list(GET parts 0 source)
@@ -232,15 +259,24 @@ if(EPSILON_WITH_SDL)
             epsilon_add_shader(${CMAKE_CURRENT_SOURCE_DIR}/game/shaders/reticle.hlsl ps_6_0 PSEffect gPsReticle ${SHADER_OUT}/ps_reticle.h)
             add_executable(epsilon_game game/src/main.cpp game/src/GameHud.cpp game/src/UiSounds.cpp ${SHADER_OUT}/ps_warp.h ${SHADER_OUT}/ps_reticle.h)
             target_include_directories(epsilon_game PRIVATE ${SHADER_OUT})
+            # El archivo de ajustes de las variantes se lee del proyecto al desarrollar (main.cpp).
+            target_compile_definitions(epsilon_game PRIVATE EPSILON_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
             # main.cpp incrusta los shaders: sin esto, Ninja no lo recompila al cambiar un .hlsl.
             set_source_files_properties(game/src/main.cpp PROPERTIES OBJECT_DEPENDS "${SHADER_OUT}/ps_warp.h;${SHADER_OUT}/ps_reticle.h")
             target_link_libraries(epsilon_game PRIVATE epsilon_game_logic epsilon_sdl imgui::imgui)
-            # Las fuentes, la nave (modelos/nave.gltf, con sus texturas) y los sonidos viajan junto al ejecutable.
-            add_custom_command(TARGET epsilon_game POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/game/diagnostico.bat $<TARGET_FILE_DIR:epsilon_game>/diagnostico.bat
-                COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/game/assets/fonts $<TARGET_FILE_DIR:epsilon_game>/fonts
-                COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/game/assets/modelos $<TARGET_FILE_DIR:epsilon_game>/modelos
-                COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/game/assets/audio/ui $<TARGET_FILE_DIR:epsilon_game>/audio/ui)
+            # Las fuentes, los modelos (con sus texturas), las imagenes y los sonidos viajan junto al ejecutable.
+            # Es un objetivo aparte que corre en cada compilacion: asi un recurso nuevo o reexportado (p. ej. desde
+            # Blender) llega aunque el .exe no se vuelva a enlazar. Solo copia lo que ha cambiado.
+            set(EPS_GAME_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+            add_custom_target(epsilon_game_assets ALL
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/game/diagnostico.bat ${EPS_GAME_DIR}/diagnostico.bat
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/game/assets/variantes.txt ${EPS_GAME_DIR}/variantes.txt
+                COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different ${CMAKE_CURRENT_SOURCE_DIR}/game/assets/fonts ${EPS_GAME_DIR}/fonts
+                COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different ${CMAKE_CURRENT_SOURCE_DIR}/game/assets/modelos ${EPS_GAME_DIR}/modelos
+                COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different ${CMAKE_CURRENT_SOURCE_DIR}/game/assets/imagenes ${EPS_GAME_DIR}/imagenes
+                COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different ${CMAKE_CURRENT_SOURCE_DIR}/game/assets/audio/ui ${EPS_GAME_DIR}/audio/ui
+                COMMENT "Copiando recursos del juego")
+            add_dependencies(epsilon_game epsilon_game_assets)
         endif()
     endif()
 endif()

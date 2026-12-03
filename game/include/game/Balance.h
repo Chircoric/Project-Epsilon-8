@@ -7,6 +7,8 @@
 // tocar la logica. Unidades: km, km/s y horas simuladas; la energia en EJ y la masa en kt (Units.h).
 #pragma once
 
+#include <array>
+
 namespace game {
 
 // Escala de combate (docs/diseno-combate.md, fase A): los cascos, los escudos de las naves hostiles y el
@@ -530,8 +532,8 @@ struct CinematicRules {
     double minimum = 0.25;     // km: y nunca mas cerca que esto
 };
 
-// Cifras iniciales de balanceo (docs/multijugador.md §8, «para probar»). Todavia no las usa la logica:
-// los pasos P2 a P12 del §9 las leeran. Unidades: UF = una fragata ligera.
+// Cifras iniciales de balanceo (docs/multijugador.md §8, «para probar»). La logica solo usa ya las de la
+// ficha y el mando; los pasos P2 a P12 del §9 leeran las demas. Unidades: UF = una fragata ligera.
 
 // Volumen de una nave = casco relativo^0,8 (en UF). Por clase, la variante normal de la tabla del §8.
 inline constexpr double kVolumeExponent = 0.8;
@@ -561,6 +563,9 @@ inline constexpr double kCrewStatMax = 100.0;
 // Mejora de un sub capitan: por estadistica, 1 % + 9 % × (valor ÷ 100).
 inline constexpr double kSubcaptainBase = 0.01;
 inline constexpr double kSubcaptainGain = 0.09;
+// Mejora del avatar de un jugador cuando manda: por estadistica, 15 % × (valor ÷ 100). Sin entrenar no
+// mejora nada; entrenado del todo, la mitad mas que el mejor sub capitan (para probar).
+inline constexpr double kAvatarTrainingGain = 0.15;
 // Categoria por la media de las cuatro estadisticas: Recluta < 30, Veterano desde 30, Elite desde 50, Leyenda > 65.
 inline constexpr double kRankVeteran = 30.0;
 inline constexpr double kRankElite = 50.0;
@@ -615,6 +620,32 @@ struct DestructionRules {
     int maxWrecks = 8;               // restos recordados a la vez en una burbuja
 };
 
+// El estado del avatar, nutricion y descanso (docs/diseno-mantenimiento-avatar.md, apartado 4), para
+// probar. Los s son segundos reales jugados: no corren en pausa, fuera de la partida ni en combate.
+struct NeedRules {
+    std::array<double, 2> duration{4.0 * 3600.0, 6.0 * 3600.0};  // s de llena a vacia: nutricion y descanso
+    double optimal = 50.0;      // las dos barras por encima: optimo
+    double neglected = 30.0;    // alguna por debajo: descuidado
+    double insistent = 15.0;    // desde aqui el aviso se repite
+    double criticalAfter = 30.0 * 60.0;  // s a cero para el estado critico
+    std::array<double, 4> bonus{0.05, 0.0, -0.08, -0.15};   // lo que el estado suma a la nave: optimo, normal, descuidado, critico
+    std::array<double, 5> penalty{0.0, 0.5, 1.0, 1.5, 1.5};  // por cuanto se multiplica lo negativo en cada modo de juego
+    double insistentEvery = 5.0 * 60.0, urgentEvery = 2.0 * 60.0;  // s entre recordatorios
+    double eatSeconds = 4 * 1.2 + 4.0;  // comer: cuatro bocados de 1,2 s y 4 s de bebida
+    double sleepSeconds = 15.0;         // el fundido de dormir
+    double stoppedSpeed = 1.0;          // km/s: por debajo, la nave esta detenida y se puede dormir
+    double spotRange = 1.8;             // m: hasta aqui llega E desde la barra del comedor o la cama
+};
+
+// Los viveres de las naves (mismo documento, apartado 7). Los jugadores van incluidos en el personal.
+struct SupplyRules {
+    double perPersonMonth = 55.0e-6;   // kt: 55 kg por persona y mes, con envase
+    double monthHours = 30.0 * 24.0;   // horas del reloj de la nave
+    int shipCrew = 1000;               // personal de una nave
+    double reserveMonths = 12.0;       // lo que carga una nave nueva
+    std::array<double, 2> warnMonths{3.0, 1.0};  // se avisa al bajar de estos, y al acabarse
+};
+
 struct Balance {
     DriveRules drive;
     ShipRules ship;
@@ -631,6 +662,8 @@ struct Balance {
     WorldRules world;
     CinematicRules cinematic;
     DestructionRules destruction;
+    NeedRules needs;
+    SupplyRules supplies;
 };
 
 // Modos de juego. Cambian lo que cuesta equivocarse, no las mecanicas.
@@ -655,5 +688,9 @@ inline const GameMode& ModeInfo(GameModeId id) {
     };
     return modes[static_cast<int>(id)];
 }
+
+// Ventanal del apartamento de un jugador visto desde fuera: con la luz encendida y la persiana abierta brilla
+// este factor sobre los ventanales encendidos de los vecinos (rotorN_anillo_habitaculos).
+inline constexpr double kApartmentWindowGlow = 1.8;
 
 }  // namespace game

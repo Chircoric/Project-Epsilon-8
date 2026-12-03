@@ -1,4 +1,4 @@
-# Pruebas de Epsilon Infinite
+﻿# Pruebas de Epsilon Infinite
 
 Todo lo que existe para probar el juego sin jugarlo a mano: compilar, las pruebas automáticas, las opciones del ejecutable y los comandos de la consola. Las órdenes de ejemplo se ejecutan desde `EpsilonEngine`, salvo que se diga otra cosa.
 
@@ -70,9 +70,12 @@ out\build\x64-sdl-release\epsilon_game_tests.exe --solo-dorada
 | Opción | Qué hace |
 |---|---|
 | `--frames N` | Termina tras N fotogramas e imprime `Fotogramas`, `Presentados` y `Media: X FPS`. Es lo que hace que una prueba sea repetible |
-| `--screenshot a.png` | Guarda el último fotograma. Requiere `--frames` |
+| `--screenshot a.png` | Guarda el último fotograma. Requiere `--frames`. La ventana no se muestra (la captura sale de la imagen interna): así una captura grande no tapa la pantalla |
+| `--mostrar` | Con `--screenshot`, enseña la ventana igualmente |
 | `--size W H` | Tamaño de la ventana. Por defecto, 1600 × 900 |
 | `--no-vsync` | Sin sincronización vertical. **Imprescindible para medir FPS** |
+| `--sin-hud` | Sin interfaz. Sirve para hornear el fondo del menú |
+| `--nebulosa-viva` | El menú calcula la nebulosa (8 nubes volumétricas) en vez de usar `imagenes/menu_nebulosa.png`. Con `--sin-hud --size 1920 1080 --screenshot` se regenera esa imagen |
 | `--diagnostico` | Informe de la máquina (hilos, memoria, tarjetas gráficas con su nivel de Direct3D 12 y de shaders y el controlador) y una prueba de 300 fotogramas en calidad Baja a 1280 × 720, que termina con los FPS y un veredicto. Lo que se pida a mano (`--quality`, `--size`, `--frames`) se respeta. Para pasárselo a un amigo, `diagnostico.bat` (junto al `.exe`) lo ejecuta y deja `diagnostico.txt` |
 | `--host [puerto]` | Abre la partida a la red (puerto 27300 si no se dice). Juegas tú y pueden entrar otros. El servidor no se para aunque estés en pausa |
 | `--connect lan` | Busca partidas abiertas en la red local, las lista en la salida y entra en la primera |
@@ -97,14 +100,16 @@ out\build\x64-sdl-release\epsilon_game_tests.exe --solo-dorada
 | `--analysis` | Empieza con la ventana de análisis abierta |
 | `--save a.sav` | Usa esa **carpeta** de partida: dentro van `mundo.sav` y `jugadores/<id>.sav`. Si queda un archivo `a.sav` de antes de la versión 13 con ese nombre, bórralo: no se puede crear la carpeta y el juego avisa de que no pudo guardar |
 | `--load` | Carga la partida al empezar, sin pasar por el menú |
-| `--quality N` | Calidad gráfica: 0 Baja, 1 Media, 2 Alta, 3 Ultra |
+| `--variantes ruta` | Otro archivo de ajustes de las variantes de planetas. Sin ella, el del proyecto (`game/assets/variantes.txt`, si el juego se compiló aquí) o el que va junto al ejecutable. Se lee también con `--frames`; solo se escribe con `ajuste guardar` |
+| `--quality N` | Calidad gráfica: 0 Mínima, 1 Baja, 2 Media, 3 Alta, 4 Ultra, 5 Cinemática (escena al 200 %, supermuestreo). Antes de Mínima, Ultra era el 3: las recetas viejas con `--quality 3` dan ahora Alta |
 | `--restos S` | Con `--frames`: termina, y saca la captura, S segundos reales después de que la nave muera o se apague, aunque queden fotogramas. Sirve para capturar un instante exacto de la destrucción, vaya el juego a la velocidad que vaya (una nave que estalla deja de contar a los 7 s; una apagada sigue) |
 | `--destruccion N` | Destrucción de naves: 0 Simple, 1 Detallada, 2 Máxima. Sin ella, la de la calidad (Simple hasta Media, Detallada en Alta, Máxima en Ultra) |
-| `--page N` | Página del menú: 0 principal, 1 nueva partida, 2 configuración, 3 créditos, 4 gráficos, 5 elección de interfaz |
+| `--page N` | Página del menú: 0 principal, 1 nueva partida, 2 configuración, 3 créditos, 4 gráficos, 5 elección de interfaz, 6 partida en red, 7 tripulante (el editor de aspecto) |
+| `--look XXXX` | El aspecto a pie, en las 158 cifras hexadecimales de la línea `aspecto` de `ajustes.txt` (`game/Avatar.h`): las 52 primeras son las de antes, las 36 siguientes las barras del cuerpo las 64 siguientes los cuatro mechones del pelo (8 cifras cada uno: punto, empuje, grosor y simetría) y las 6 últimas las pestañas (0 sin, 1 a 4), las arrugas (0 a 2) y las cejas (0 sin, 1 a 6). Las de 152, 88, 52 y 26 cifras se siguen leyendo, con lo que falte de serie. Sin ella, el de los ajustes; con `--frames`, el de serie |
 | `--interfaz minimalista\|experta` | Modo de la interfaz. Sin esta opción y con `--frames`, el menú abre la elección de interfaz (aún no hay ninguna elegida) y la partida se ve en modo experto |
 | `--tamano N` | Tamaño de la interfaz y de la letra: 100, 115 (de serie), 130 o 150 %. Crece solo hasta lo que cabe en la ventana |
 
-Comandos de consola de la interfaz: `interfaz minimalista|experta [tamaño]` y `plegar N`, que pliega o despliega una ventana (0 nave, 1 bodega, 2 sensores, 3 objetivo, 4 radar, 5 estructura, 6 soles; en el modo minimalista, 7 nave, 8 señales, 9 objetivo, 10 detalles). En la partida, con el cursor (C), pulsar la cabecera de una ventana hace lo mismo.
+Comandos de consola de la interfaz: `interfaz minimalista|experta [tamaño]` y `plegar N`, que pliega o despliega una ventana (0 nave, 1 bodega, 2 sensores, 3 objetivo, 4 radar, 5 estructura, 6 soles; en el modo minimalista, 7 nave, 8 señales, 9 objetivo, 10 detalles; 11 capitán y 12 capitán del minimalista, las dos plegadas de serie). Al desplegar la 11 se pliega la 1, y al desplegar la 12, la 7 (no caben abiertas a la vez), y al revés. En la partida, con el cursor (C), pulsar la cabecera de una ventana hace lo mismo.
 
 ```
 epsilon_game.exe --frames 120 --mode 2 --no-tutorial --interfaz minimalista --save prueba.sav --screenshot mini.png --cmd revelar --cmd "plegar 10"
@@ -125,8 +130,10 @@ Se escriben con F1 dentro del juego, o se pasan con `--cmd`. Cada uno deja su re
 | `astro <n>` | Fija el astro número n de este sistema |
 | `saltar <tipo> [km]` | Teletransporta la nave junto a lo más cercano de ese tipo, a esa distancia o a la de llegada |
 | `viajar <sistema>` | Teletransporta a la estrella de otro sistema y lo marca como conocido |
-| `buscar <clase> [n]` | Teletransporta junto al primer astro de una clase en toda la galaxia: `terrestre`, `hielo`, `lava`, `roca`, `desierto`, `gaseoso`, `helado`, `caliente`, `luna`. Con n, el n-ésimo |
+| `buscar <clase> [n]` | Teletransporta junto al primer astro de una clase en toda la galaxia: `terrestre`, `hielo`, `lava`, `roca`, `mercurio`, `desierto`, `gaseoso`, `helado`, `caliente`, `luna`. También acepta una variante de aspecto (`variante lista`) o una familia de suelo de los sólidos sin hielo encima: `basalto`, `ferroso`, `silicato`, `carbonaceo`, `oxido`, `azufrado`. Los mundos de hielo sin variante, por el estilo que les da su composición (`IceStyleOf`): `hielo-pluton` (tolinas), `hielo-europa` y `hielo-sucio` (carbono). Y los astros con anillos: `anillos` (cualquiera), `anillos-hielo`, `anillos-estrechos` o `anillos-polvo` (salen de `ChooseRings`, en `PlanetColor.cpp`). Con n, el n-ésimo. Solo hay datos de los sistemas generados (en la práctica, el de partida): para otra muestra, cambia de `--seed` |
 | `eclipse [km]` | Pone la nave en la sombra del planeta objetivo, de espaldas al sol, y dice a qué distancia quedan los dos. Para ver el eclipse: `--cmd "objetivo planeta" --cmd "eclipse 250000" --cmd "vista 0 6"`. Ojo: con menos km que el radio del planeta, la nave queda dentro |
+| `foto [radios] [fase] [altura]` | Modo foto, sin interfaz, nave ni niebla, mirando al planeta objetivo (o al primero que haya), a `radios` radios de él (2,6) y con esa fase en grados (45). Con una estrella como objetivo (`objetivo estrella`) fotografía la estrella a 3,4 radios; la fase no se usa. La altura, en grados, saca la cámara del plano de la órbita (0): sirve para ver los anillos, que de canto son una raya. `foto no` lo apaga |
+| `cine [si|no]` | Vista cine (tecla **P** en el juego; Esc también la quita): esconde la interfaz, la retícula y la propia nave sin mover nada ni quitar la niebla, y se sigue pilotando. Para capturar astros desde varios ángulos: `--cmd "saltar planeta 110000" --cmd "girar -8 -4" --cmd cine` |
 | `ir` | Ruta asistida al objetivo |
 | `orbitar` | Circulariza alrededor de lo que domina aquí |
 | `girar <derecha> <abajo>` | Gira la nave de golpe, en grados |
@@ -172,7 +179,35 @@ Se escriben con F1 dentro del juego, o se pasan con `--cmd`. Cada uno deja su re
 | `jugador ver <n>` | Pasas a ser ese jugador: su nave, sus puestos, su registro, su tutorial. En el juego, **F3** pasa al siguiente |
 | `jugador <n> <orden...>` | Ejecuta cualquier comando como ese jugador: `jugador 2 escudo em`, `jugador 2 apie`. Si la orden pide un puesto que no lleva, se rechaza y se le dice por qué |
 | `puesto` | Tus puestos. `puesto <pilotaje\|armas\|ingenieria>` ocupa uno libre; `puesto dejar <...>` lo suelta. Sin nadie en el pilotaje, la nave no obedece ningún mando |
+| `ficha` | Tu ficha y la del sub capitán de la nave, con lo que sumaría cada una. `ficha <audacia\|tenacidad\|firmeza\|adaptabilidad\|todo> <0-100>` fija la tuya; con `ficha subcapitan <...> <0-100>`, la suya. Es la única forma de subirlas hasta que haya entrenamientos |
+| `capitan` | Quién manda, quién es el dueño y quién va a bordo. El dueño: `capitan mio`, `capitan subcapitan` o `capitan <n>` (ofrece el mando al jugador n de esa lista). El otro: `capitan aceptar` o `capitan rechazar`. Nunca en combate. (`mando` son los gases del motor) |
+| `necesidades` | Tu nutrición, tu descanso y el estado. `necesidades <nutricion\|descanso\|todo> <0-100>` los fija; `necesidades pasar <minutos>` deja correr ese tiempo jugado |
+| `viveres` | Los víveres de la nave. `viveres <meses>` los fija |
+| `comer`, `dormir` | Como la tecla E: dentro de la nave, ante la barra del comedor o junto a la cama de un camarote. Con `aqui`, desde cualquier punto del interior |
 | `red` | El estado de la red y las partidas encontradas. `red abrir`, `red cerrar`, `red buscar`, `red entrar <n>` y `red volver` hacen lo mismo que los botones de la página «Partida en red». **Solo con `--cmd-at`**: se registra después de los `--cmd` de arranque |
+
+| `pordentro` | Se levanta de los mandos y anda por dentro de la nave, también en vuelo (tecla I). La nave sigue con su rumbo |
+| `pisar x z [grados] [altura]` | A pie: lleva al jugador a x z (m de la cubierta) mirando a esos grados (0 = hacia popa). Para capturas del interior. **En la nave la cubierta empieza en el puente grande**, tras el ventanal: el ventanal está en z ≈ −538, la plataforma del capitán en z ≈ −517, el pilotaje en z −531, la pared de popa del puente en z = −498 (los pasillos siguen hacia +z) y la esclusa triple a estribor en x 27,1 a 38, z = −505. El puente mide 54,2 m de ancho; las gradas hexagonales bajan de popa a proa y en cada puesto hay un tripulante (E junto a la silla lo releva y E otra vez levanta). Ejemplos: `--cmd pordentro --cmd "pisar 0 -525.5 180"` (el foso y los cristales holográficos del pilotaje), `--cmd "pisar 0 -499.5 180"` (el puente entero desde popa), `--cmd "pisar -14 -509.5 215"` (los puestos con sus tripulantes), `--cmd "pisar 0 -521 0"` (dentro de la sala de servidores de la isla), `--cmd "pisar 31 -505 90"` (dentro de la esclusa). Las coordenadas de las recetas antiguas (`pisar 0 -6 0`…) ya no caen donde estaban: súmales −498 en z. Detalle en `interior_ventanal.md` |
+| `cabeza [grados] [grados]` | En la silla del capitán (modo realista): gira la cabeza, a la derecha y hacia arriba (negativos, al otro lado). Sin cifras, mira a proa. Llega a 150° de lado, 75° arriba y 69° abajo. Jugando: arrastrar con el botón derecho; V la centra |
+| `consola` | Dentro de la nave: usa la consola o la esclusa que haya a mano (tecla E). La de pilotaje devuelve a los mandos; las de armas e ingeniería ocupan su puesto; la esclusa, atracada, baja a la estación |
+| `aspecto` | Enseña el aspecto propio en cifras. `aspecto azar` pone uno al azar y `aspecto <158 cifras>`, ese. Se guarda en `ajustes.txt` y se manda al servidor |
+| `sinropa [si\|no] [grados]` | Prueba de la censura: dibuja a todos los tripulantes sin ropa, armadura ni mochila, siempre con el desenfoque en entrepierna y glúteos y, salvo con el género «Masculino», en el pecho (que entonces lleva los pezones pintados, `piel/areola.png`, o los de la piel fotográfica en la raza humana). Solo cambia lo que ve este equipo, no se guarda ni viaja por la red. Los grados dejan fija la figura del editor (0 de frente, 90 de perfil, 180 de espaldas) |
+| `parpadeo <0-1\|no>` | Deja los párpados de todos los tripulantes fijos (0 abiertos, 1 cerrados, 0.5 a medias); `no` los deja parpadear solos (cada 2 a 6 s). Con `enfoque` sirve para revisar la forma `parpados_cerrados` de `avatar.blend` (`crear_parpados.py`) |
+| `enfoque <aumento> <altura en m>` | Acerca la vista del editor de aspecto: `enfoque 3.5 1.66` la deja en la cara. `enfoque 1 0` la devuelve a como estaba. Junto con `sinropa no 75` (figura de perfil) sirve para mirar la piel, los ojos y las orejas de cerca |
+
+Receta (censura en el editor, de espaldas): `--frames 90 --size 1600 900 --page 7 --interfaz experta --cursor --cmd "sinropa si 180" --cmd "tripulante 0 1" --screenshot censura.png`.
+
+Receta (censura a bordo): `--frames 120 --size 1600 900 --mode 2 --no-tutorial --interfaz experta --cmd "sinropa si" --cmd "jugador nuevo Ana" --cmd pordentro --cmd "jugador 2 pordentro" --cmd "pisar 0 -499.5 180" --cmd "jugador 2 pisar -1.5 -500 0" --screenshot abordo.png`. El último número gira a Ana (0 de frente, 90 de perfil, 180 de espaldas). Tapada por la barandilla de la escalera: `jugador 2 pisar -1.9 -505.2 0`.
+
+Receta (ventana del capitán, con otro jugador a quien ceder el mando): `--frames 150 --mode 2 --no-tutorial --interfaz experta --cmd "jugador nuevo Ana" --cmd "ficha todo 60" --cmd "capitan 1" --cmd "plegar 11" --screenshot capitan.png`. En el modo minimalista, `--interfaz minimalista` y `plegar 12`.
+
+Receta (barras de nutrición y descanso en vuelo): `--frames 150 --mode 2 --no-tutorial --interfaz experta --cmd "necesidades nutricion 25" --cmd "necesidades descanso 12" --cmd "plegar 11" --screenshot barras.png`.
+
+Receta (comer y dormir en la nave de serie): `--frames 200 --mode 2 --no-tutorial --cmd "necesidades nutricion 25" --cmd pordentro --cmd "pisar 8.5 -465.6 90 0.01" --screenshot comedor.png` enseña «E COMER» ante la barra; añadiendo `--cmd comer` y con `--frames 300`, la ración a medias. Para dormir: `--frames 360 --cmd "necesidades descanso 12" --cmd pordentro --cmd "pisar 7.1 -475.1 90 0.01" --cmd dormir`. Sin la altura, `pisar` deja al jugador a la altura del puente y no hay nada a mano. Las coordenadas cambian con la clase de nave (`MakeShipDeck`).
+
+Receta (aspecto e interior, sin manos): `--frames 150 --mode 2 --no-tutorial --interfaz experta --look 02c3050201c83c32c8c8cdff5a --cmd pordentro --screenshot interior.png` deja al jugador en el puente, de espaldas, con casco de cresta y tanques. El editor: `--frames 200 --page 7 --interfaz experta --cursor --screenshot tripulante.png`. Para otra pestaña o escenario: `--cmd "tripulante 3 1"` (pestaña 0 cuerpo, 1 cara, 2 pelo y marcas, 3 equipo, 4 colores; escenario 0 holograma, 1 puente; el 2, tormenta en un planeta, está cerrado hasta que se puedan pisar planetas). En la pestaña del cuerpo, un tercer número elige el apartado: `--cmd "tripulante 0 1 3"` (0 general, 1 torso, 2 piernas, 3 columna). Las barras se prueban sin manos con `--look` o pulsando sobre ellas con `--click`. `--cmd "armadura todas"` desbloquea las armaduras (se guarda en `ajustes.txt`, salvo con `--frames`).
+
+Interior glTF: `assets/modelos/interior/construir_interior.py` genera `game/assets/modelos/interior.gltf` (puente, tramo, esclusa, ingeniería y las salas junto al pasillo: camarote, comedor, enfermería y almacén, modeladas a estribor y espejadas a babor). Las salas se alternan por tramo: camarote del capitán, comedor, camarote, enfermería, camarote, almacén. El mismo guion escribe `game/src/InteriorModulos.cpp` con las cajas de choque y los sitios con nombre (puestos, silla, aparición, esclusa, pantallas) de cada módulo, y `MakeShipDeck` monta la cubierta con esas tablas: lo que se ve y lo que choca salen de una sola fuente (detalle en `assets/modelos/interior/LEEME.md`). Sin el glTF se dibujan las cajas. Pasillo de cerca: `--cmd pordentro --cmd "pisar 0 -6 0"`; barandillas y artesonado del puente: `--cmd pordentro --cmd "pisar -4 -21.5 150"`. A bordo, el interior gira con la nave (`DeckRotation`) y el ventanal del puente y los ojos de buey están abiertos: se ve el espacio real, sin el propio casco. Con un planeta cerca: `--cmd "saltar planeta 30000" --cmd pordentro --cmd "pisar 0 -29.3 180"`. **Modo realista (un jugador), desde la silla del capitán:** a los mandos, la vista es la del puente; la interfaz de vuelo se dibuja en una textura (`SetOverlayToTexture`) que muestran los hologramas de cristal de la silla, y tres cámaras de la nave (babor, popa y estribor, `RenderView`, una por fotograma) salen en tres monitores pequeños colgados del borde del techo, donde empiezan las ventanas de arriba. Las cámaras se apagan en Ajustes → Gráficos → «Cámaras de la nave en el puente» (de serie apagadas en calidad Baja; `camaras 0` en `ajustes.txt`): no se dibuja ninguna vista y los monitores quedan en negro. La cabeza gira con el botón derecho (comando `cabeza`); el rumbo sigue siendo el de la proa. Con menú, cursor o consola abiertos, la interfaz vuelve a la pantalla. Receta: `--mode 4 --cmd "creativo si" --cmd "saltar planeta 30000" --screenshot cabina.png`. Para ver en grande lo que encuadra una cámara: variable de entorno `EPS_CAM_DEBUG=0` (1 popa, 2 estribor). El puente: foso, grada y tarima (`MakeShipDeck`, constantes `kPitEnd`… repetidas en `construir_interior.py`), parabrisas facetado tipo cabina de avión con ventanas de techo, y ventanales laterales inclinados. Pasillo hacia proa: `--cmd pordentro --cmd "pisar 0 -6 180"`.
 
 Receta (el menú de red, sin manos): `--interfaz experta --page 6 --frames 300 --cmd-at 30 "red abrir" --screenshot red.png` enseña la página con la partida abierta. Con un `epsilon_server.exe` en otro proceso, `--mode 2 --no-tutorial --frames 700 --cmd-at 60 "red buscar" --cmd-at 70 "red entrar 1" --cmd-at 500 "red volver"` entra en él con el juego en marcha y vuelve.
 
@@ -223,8 +258,11 @@ Receta (armamento humano sin ir a ninguna estación): `--cmd creativo --cmd "pla
 | Comando | Qué hace |
 |---|---|
 | `revelar` | Da por analizado todo el sistema actual, sin barrido |
+| `variante` | La variante de aspecto del astro objetivo (`docs/plan-variantes-planetas.md`) y los pesos de su suelo: hierro, silicato, carbono, óxido y azufre, de 0 a 1. `variante lista` da los nombres; `variante <nombre>` la impone (solo el aspecto: los materiales no cambian) y `variante ninguna` la quita. Sirve para capturas: `--cmd "buscar roca 2" --cmd "variante roca-oscura" --cmd "foto 2.6 20"`. Se aplica también al mundo que se dibuja con `--loopback`, aunque aún no esté cargado |
+| `ajuste` | Afina las variantes sin compilar (`PlanetColor.h`, ajustes en vivo). `ajuste` las lista y dice qué archivo usa; `ajuste <variante>` da sus valores con lo que hace cada uno; `ajuste <variante> <parámetro> <valores>` cambia uno y se ve al momento. Parámetros: `colores` (oscuro, medio y claro en hexadecimal, sin `#`), `azar` (0 a 1), `laminar` y `anillos` (gaseosos) y los de forma de cada efecto (`oscuro`, `calles`, `mancha-borde`, `casquete`, `cara-oscura`, `crateres`, `arruga`, `grano`...). `ajuste guardar` escribe el archivo, `ajuste recargar` lo vuelve a leer y `ajuste original` vuelve a la tabla del código. **El archivo `game/assets/variantes.txt` se vuelve a leer solo al guardarlo**, con el juego abierto: se puede afinar un planeta editándolo. Receta: `--cmd "buscar hielo-acanalado 1" --cmd "ajuste hielo-acanalado oscuro 0.3" --cmd "foto 2.6 35 20"` |
+| `horneado` | La superficie de los planetas solidos cercanos guardada en una textura (opcion «Planetas cercanos» del menu de graficos): al acercarse a menos de unos radios, se pinta una vez, en varios fotogramas, y despues se lee en vez de calcular el ruido. Cerca de una roca o una luna helada pasa de unos 25-40 FPS a 160-200. `horneado` da el estado (planetas horneados, trabajo en curso, filas pintadas); `horneado <no|1024|2048|4096> [radios]` lo cambia solo para esta partida. **Con `--frames` hay que darla con `--cmd-at 3`**: los ajustes del menu se aplican despues de los `--cmd` y la pisarian. Para comparar capturas con y sin horneado, `--fixed-step`: hornear cambia el tiempo de los fotogramas y, sin el, la camara acaba en otro sitio. Muy de cerca (un texel en mas de tres pixeles) se vuelve al calculo completo |
 | `analisis` | Marca como usado el análisis del objetivo, para el tutorial |
-| `central` | Despliega una central en el objetivo. |
+| `principal` | La origami fabrica una estación principal (con su generador de antimateria) en la estrella objetivo; con la origami plegada a bordo usa la carga de la nave, y suelta, el material que se le entregó en ese sistema. `central` sigue funcionando como alias. |
 | `drones`, `recoger-drones` | Manda los drones mineros al objetivo (un planeta o un campo analizado, a menos de 40 000 km) o los hace volver |
 | `estacion` | Suelta la estación origami donde está la nave: dentro de un sistema, fuera de órbita, con el impulso y a menos de 2 km/s |
 | `usar` | Recoge de una estación, entrega material a la origami o explora una estructura |
@@ -238,6 +276,9 @@ Receta (armamento humano sin ir a ninguna estación): `--cmd creativo --cmd "pla
 | `apuntar [arma]` | Gira el rumbo a la solución de tiro |
 | `alinear` | El rumbo sigue la solución del cañón espinal |
 | `danar_enemigo [zona %]` | Golpe del jugador, sin escudos, en una zona del alienígena objetivo (o del más cercano): el % es de su casco entero. Sin nada, lista sus zonas con sus nombres (`cuchilla de babor`, `ojo`...) |
+| `puertas_acero [si|no]` | Fuerza cerradas las puertas de acero exteriores (parachoques) de los ventanales del anillo. En partida se cierran solas mientras la nave está en combate (`GameSession::WindowShuttersClosed`). Receta: `--cmd "puertas_acero si" --cmd "vista 15 0.75 15"` |
+| `apartamento [luz si|no] [persiana abierta|cerrada]` | Luz y persiana de tu apartamento: con luz y persiana abierta, su ventanal brilla más visto desde fuera |
+| `apartamento_ver <si\|no> [x y z] [giro] [elevación]` | El apartamento A por dentro (`apartamento.gltf`), con el ventanal como cámara exterior a 6 fps y la luz de la estrella entrando por él. x a lo largo de la fachada (0-10), y profundidad desde el ventanal (0-30), z altura (m); giro 180 mira al ventanal. Sin argumentos dice si entra el sol. Variables de prueba: `EPS_APTO_FEED=1` pone en pantalla lo que ve la cámara del ventanal y `EPS_APTO_LOG=1` escribe cada fotograma si entra el sol y la dirección del haz. Receta con sol: `--cmd "saltar estrella" --cmd "girar 145 0" --cmd "apartamento_ver si 8 14 1.7 195 -8" --cmd cine` |
 | `cinematica [si\|no]` | Modo cinemática, también con la **N**: tras cada impacto tuyo en un blanco, la cámara lo rodea mirando al golpe durante 6 s reales, con el tiempo a ×0,25 |
 
 Receta (planeta coraza): `--frames 120 --cmd "creativo si" --cmd "aparecer coraza 150000" --cmd alerta` lo pone delante; dispara y avisa al entrar en su rango de percepción.
@@ -260,7 +301,7 @@ Pasos del tutorial: 0 mando (R), 1 frenar (Espacio), 2 cursor (C), 3 escáner, 4
 |---|---|
 | `estado` | Qué funciones están activas |
 | `activar <función>`, `desactivar <función>`, `alternar <función>` | Funciones: `cielo`, `nebulosa`, `asteroides`, `agujeros`, `modelos`, `orbitas`, `rutas`, `hud`, `bloom`, `vineta`, `aberracion`, `grano`, `streaming`, `descarte`, `colisiones`, o `todo` |
-| `fijar [variable] [valor]` | Lista o cambia una variable: `bloom.fuerza`, `bloom.umbral`, `exposicion`, `vineta.fuerza`, `aberracion.fuerza`, `grano.fuerza`, `detalle`, `colision.rocas` |
+| `fijar [variable] [valor]` | Lista o cambia una variable: `bloom.fuerza`, `bloom.umbral`, `exposicion`, `vineta.fuerza`, `aberracion.fuerza`, `grano.fuerza`, `destello.fuerza` (destellos de cámara al mirar una estrella; 0 los quita), `detalle`, `colision.rocas` |
 | `impactos` | Lista los choques pendientes y los últimos |
 | `cargados` | Cuenta lo que hay en memoria |
 | `ayuda` | Lista los comandos |
@@ -282,13 +323,13 @@ Comprueba en la salida que `motor hibrida` respondió «Híbrida». Si dice «No
 **Destrucción de naves.** `dano 14 10000` revienta el núcleo (zona 14) y `dano 13 10000` parte la espina y apaga la nave (medio casco: con más, el casco llega a 0 y la nave estalla sin apagarse); `destruir` acaba con la anomalía objetivo. Con `--cmd-at` se elige el fotograma, y `--destruccion 0` a `2` fuerza el nivel sin cambiar la calidad:
 
 ```
-epsilon_game.exe --frames 3000 --restos 3 --mode 2 --no-tutorial --quality 3 --cmd "vista 100 1.8 35" --cmd-at 60 "dano 14 10000" --screenshot nucleo.png
-epsilon_game.exe --frames 3000 --restos 10.5 --mode 2 --no-tutorial --quality 3 --cmd-at 60 "dano 13 10000" --screenshot deriva.png
+epsilon_game.exe --frames 3000 --restos 3 --mode 2 --no-tutorial --quality 4 --cmd "vista 100 1.8 35" --cmd-at 60 "dano 14 10000" --screenshot nucleo.png
+epsilon_game.exe --frames 3000 --restos 10.5 --mode 2 --no-tutorial --quality 4 --cmd-at 60 "dano 13 10000" --screenshot deriva.png
 ```
 
-La primera captura cae 3 s después de la explosión; la segunda, 2,5 s después de que la nave apagada se parta (lo hace a los 8 s, con las cápsulas ya fuera). `--restos` fija el instante: el modo sin manos va entre 60 y 125 fotogramas por segundo según el momento, así que contar fotogramas no sirve. Repetir con `--quality 0`, `--quality 2` y `--destruccion 0` para comparar: la partida debe ser la misma y solo cambiar el dibujo.
+La primera captura cae 3 s después de la explosión; la segunda, 2,5 s después de que la nave apagada se parta (lo hace a los 8 s, con las cápsulas ya fuera). `--restos` fija el instante: el modo sin manos va entre 60 y 125 fotogramas por segundo según el momento, así que contar fotogramas no sirve. Repetir con `--quality 1`, `--quality 3` y `--destruccion 0` para comparar: la partida debe ser la misma y solo cambiar el dibujo.
 
-**Rendimiento por calidad.** La misma orden con `--quality 0` a `--quality 3`. En un equipo donde el límite es el procesador, las cuatro dan lo mismo.
+**Rendimiento por calidad.** La misma orden con `--quality 0` a `--quality 5`. En un equipo donde el límite es el procesador, de Mínima a Ultra dan casi lo mismo; Cinemática pinta cuatro veces más píxeles.
 
 **Rendimiento con menos núcleos.** Limita el juego a unos pocos núcleos: `55` son 4 núcleos sin hyperthreading en un Xeon de 28 hilos.
 
@@ -317,11 +358,11 @@ epsilon_game.exe --frames 300 --mode 2 --no-tutorial --save prueba.sav --screens
 **Estación origami.** El despliegue va en segundos reales: unos 90 fotogramas por segundo en este equipo, con vsync a 60. A 330 fotogramas se está abriendo alrededor de la nave, a 1000 se aparta a popa y a 1800 ya ha sacado los brazos. Con `atracar ya` la nave atraca en su esclusa:
 
 ```bash
-epsilon_game.exe --frames 330 --mode 2 --no-tutorial --quality 3 --save prueba.sav --cmd estacion --cmd "vista 150 2.2 25" --screenshot abriendo.png
+epsilon_game.exe --frames 330 --mode 2 --no-tutorial --quality 4 --save prueba.sav --cmd estacion --cmd "vista 150 2.2 25" --screenshot abriendo.png
 ```
 
 ```bash
-epsilon_game.exe --frames 2000 --mode 2 --no-tutorial --quality 3 --save prueba.sav --cmd estacion --cmd "objetivo estacion" --cmd "atracar ya" --cmd "vista 100 3.2 35" --screenshot atracada.png
+epsilon_game.exe --frames 2000 --mode 2 --no-tutorial --quality 4 --save prueba.sav --cmd estacion --cmd "objetivo estacion" --cmd "atracar ya" --cmd "vista 100 3.2 35" --screenshot atracada.png
 ```
 
 **Drones mineros.** El panel de la bodega dice cuántos están fuera. A 60 veces el tiempo vuelan a 720 km/s reales, así que de lejos solo se ve el brillo de sus motores:
@@ -376,6 +417,32 @@ Escáner con la nave en marcha: señala Espacio y dice «Mando a cero: no» y «
 **Tutorial entero sin modo creativo.** Una sola ejecución, con `--cmd-at` (cada paso nuevo empieza leyendo sus líneas: `tutorial N` las salta). Ritmo medido, a ×60, a ~140 FPS: R, 1 s; frenar, 8 s; barrido, 30 s; Ir al planeta, 45 s; Ir a la estrella, 60 s; Usar en la central, 20 s; barrido de la estructura, 30 s; Ir a la estructura, 50 s; explorarla, 120 s. El eco exacto del paso 9 sale en el primer barrido desde la órbita de la estrella. Un `escaner` mientras la ruta asistida sigue en curso falla: «El barrido exige la nave quieta». Para ver la Híbrida junto a la estructura: `--frames 2600 --cmd "tutorial 11" --cmd "emisores 1" --cmd "aparecer estructura 400000" --cmd ir`.
 
 Para ver las líneas del diálogo, `tutorial N leer`. Cada línea necesita dos clics con `--cursor`: uno la completa y otro pasa a la siguiente. El cuadro está hacia (800, 570) a 1600 × 900.
+
+**Reflejos del entorno.** La misma captura con y sin ellos (en PowerShell, `$env:EPS_SIN_ENTORNO=1` antes de la segunda y `Remove-Item Env:EPS_SIN_ENTORNO` después):
+
+```
+epsilon_game.exe --frames 200 --mode 2 --no-tutorial --quality 3 --save prueba.sav --cmd "creativo si" --cmd "vista 100 1.8 35" --screenshot entorno.png
+epsilon_game.exe --frames 200 --mode 2 --no-tutorial --quality 3 --save prueba.sav --cmd "creativo si" --cmd "saltar planeta 30000" --cmd "vista 100 1.8 35" --screenshot entorno_planeta.png
+```
+
+Con `--quality 0` o `1` no hay reflejos del entorno.
+
+**Suavizado temporal (TAA).** Las mismas capturas con y sin él (`$env:EPS_SIN_TAA=1`). Sin él se ven escalones en los bordes de los anillos y las tiras de luces cian salen a puntos; con él, lisos y continuos. Para buscar estelas, la nave girando 3° por fotograma en los últimos 40:
+
+```
+$giro = @(); foreach ($f in 160..199) { $giro += "--cmd-at"; $giro += "$f"; $giro += "girar 3 1" }
+epsilon_game.exe --frames 200 --mode 2 --no-tutorial --quality 3 --save prueba.sav --cmd "creativo si" --cmd "saltar planeta 30000" --cmd "vista 100 1.8 35" @giro --screenshot taa_giro.png
+```
+
+Con `--quality 0` o `1` está apagado, y en `ajustes.txt` es `suavizado 0|1`.
+
+**Oclusión ambiental (GTAO).** Se ve mejor dentro, que es una escena quieta: fuera, el anillo gira con el reloj y dos ejecuciones no salen iguales. La misma captura con y sin ella (`$env:EPS_SIN_AO=1`):
+
+```
+epsilon_game.exe --frames 200 --mode 2 --no-tutorial --quality 3 --save prueba.sav --cmd pordentro --cmd "pisar 0 -499.5 180" --screenshot oclusion.png
+```
+
+Con ella, el pie de cada escalón de las gradas se oscurece. `EPS_AO_VER=1` pinta la oclusión sola. Con `--quality 0` a `2` está apagada, y en `ajustes.txt` es `oclusion 0|1`.
 
 ### Consejos
 

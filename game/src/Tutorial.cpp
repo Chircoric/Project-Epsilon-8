@@ -127,7 +127,7 @@ bool NeedRange(const GameSession& g, const TargetRef& t, double range, Guidance&
 }  // namespace
 
 const char* Name(WheelOption option) {
-    static const char* const kNames[] = {"Escáner", "Ir", "Órbita", "Atracar", "A pie", "Usar", "Drones", "Central", "Estación", "Mejorar", "Análisis", "Mapa", "Disparar", "Trayectoria", "Taller"};
+    static const char* const kNames[] = {"Escáner", "Ir", "Órbita", "Atracar", "A pie", "Usar", "Drones", "Principal", "Estación", "Mejorar", "Análisis", "Mapa", "Disparar", "Trayectoria", "Taller"};
     static_assert(sizeof(kNames) / sizeof(kNames[0]) == static_cast<std::size_t>(WheelOption::Count));
     const int i = static_cast<int>(option);
     return i >= 0 && i < static_cast<int>(WheelOption::Count) ? kNames[i] : "";
@@ -380,12 +380,12 @@ std::vector<DialogueStep> MakeTutorial() {
     // La central.
     {
         DialogueStep s;
-        s.lines = {{kAi, "Para salir de este sistema hace falta antimateria, y solo la fabrica una central."},
-                   {kAi, "Tenemos materiales para una. Se despliega en la órbita de una estrella."},
-                   {kAi, "Fije la estrella con Tab, vaya con Ir y elija Central en la rueda."}};
-        s.objective = "Despliega una central en la estrella";
+        s.lines = {{kAi, "Para salir de este sistema hace falta antimateria, y solo la fabrica una estación principal."},
+                   {kAi, "La origami la construye, y con ella a bordo tenemos materiales para una. Va en la órbita de una estrella."},
+                   {kAi, "Fije la estrella con Tab, vaya con Ir y elija Principal en la rueda."}};
+        s.objective = "Fabrica una estación principal en la estrella";
         s.highlight = Highlight::WheelPower;
-        s.done = [](S g) { return g.Stations().Count(StationKind::Power) > 0; };
+        s.done = [](S g) { return g.Stations().Count(StationKind::Main) > 0; };
         s.guide = [](S g, T target, G out) {
             if (!NeedTarget(target, target.kind == Kind::Star, "una estrella", out)) return;
             if (!NeedScanned(g, target, out)) return;
@@ -404,14 +404,14 @@ std::vector<DialogueStep> MakeTutorial() {
     {
         DialogueStep s;
         s.lines = {{kAi, "Cada estrella da una potencia distinta, y las más calientes piden más blindaje."},
-                   {kAi, "La central usa esa luz para fabricar antimateria y guarda la materia que suelta la estrella."},
-                   {kAi, "Para cargar, fije la central, acérquese y elija Usar en la rueda."}};
-        s.objective = "Recoge de la central: Usar, en la rueda";
+                   {kAi, "Su generador de antimateria usa esa luz para fabricarla, y la estación guarda la materia que suelta la estrella."},
+                   {kAi, "Para cargar, fije la estación principal, acérquese y elija Usar en la rueda."}};
+        s.objective = "Recoge de la estación principal: Usar, en la rueda";
         s.highlight = Highlight::WheelUse;
         s.done = [](S g) { return g.Collected() > 0; };
         s.guide = [](S g, T target, G out) {
             const Station* station = target.kind == Kind::Station ? g.Stations().Find(target.index) : nullptr;
-            if (!NeedTarget(target, station && station->kind == StationKind::Power, "la central", out)) return;
+            if (!NeedTarget(target, station && station->kind == StationKind::Main, "la estación principal", out)) return;
             if (g.Ship().relayTier <= 0) NeedRange(g, target, g.Rules().ship.interactRange, out);
         };
         t.push_back(std::move(s));
@@ -498,7 +498,7 @@ std::vector<DialogueStep> MakeTutorial() {
             const double cost = FormationCost(ship, DriveMode::Warp, drive);
             out.blockers.push_back("Burbuja: " + EnergyText(FormationEnergy(ship, DriveMode::Warp, drive)) + " = " + MassText(cost) + " de antimateria; tiene " + MassText(ship.antimatter));
             if (ship.mode != DriveMode::Warp) {
-                if (!CanCurve(ship, DriveMode::Warp, drive)) out.blockers.push_back("Antimateria: faltan " + MassText(std::max(cost - ship.antimatter, 0.0)) + " (recoja de la central)");
+                if (!CanCurve(ship, DriveMode::Warp, drive)) out.blockers.push_back("Antimateria: faltan " + MassText(std::max(cost - ship.antimatter, 0.0)) + " (recoja de la estación principal)");
                 return;
             }
             char line[64];

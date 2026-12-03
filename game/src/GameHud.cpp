@@ -1,6 +1,7 @@
-﻿// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Chircoric
 #include "game/GameHud.h"
+#include "game/AvatarMesh.h"
 #include "game/Units.h"
 
 #include <SDL3/SDL.h>
@@ -244,6 +245,22 @@ struct Ui {
     std::vector<HudAction>& actions;
     std::uint64_t& hovered;  // primer elemento bajo el cursor del fotograma; 0 = ninguno
     Spots* spots = nullptr;  // donde apuntar lo que el tutorial puede senalar; nulo = no se apunta
+    // Curvatura del visor (menu): lo dibujado se abomba desde el centro de una pantalla de
+    // curveW x curveH; el raton se endereza con la curva inversa. 0 = plano.
+    float curve = 0.0f, curveW = 0.0f, curveH = 0.0f;
+
+    // Donde estaria el raton antes de curvar: se invierte p' = c + (p - c)(1 + k r^2) iterando.
+    ImVec2 Mouse() const {
+        if (curve <= 0.0f) return ImVec2(in.mouseX, in.mouseY);
+        const float cx = curveW * 0.5f, cy = curveH * 0.5f;
+        ImVec2 p(in.mouseX, in.mouseY);
+        for (int i = 0; i < 4; ++i) {
+            const float nx = (p.x - cx) / cx, ny = (p.y - cy) / cy;
+            const float bend = 1.0f + curve * (nx * nx + ny * ny);
+            p = ImVec2(cx + (in.mouseX - cx) / bend, cy + (in.mouseY - cy) / bend);
+        }
+        return p;
+    }
 
     // Apunta donde ha quedado algo que el tutorial puede senalar.
     void Mark(Highlight h, float x, float y, float w, float hh, bool folded = false) const {
@@ -301,7 +318,8 @@ struct Ui {
     void Center(float x, float y, float size, ImU32 color, const std::string& value) const { Label(x - Width(size, value) * 0.5f, y, size, color, value); }
 
     bool Hover(float x, float y, float w, float h) const {
-        const bool over = in.cursor && in.mouseX >= x && in.mouseX <= x + w && in.mouseY >= y && in.mouseY <= y + h;
+        const ImVec2 m = Mouse();
+        const bool over = in.cursor && m.x >= x && m.x <= x + w && m.y >= y && m.y <= y + h;
         // Se identifica el rectangulo para saber si el cursor acaba de entrar en otro elemento.
         if (over && hovered == 0) {
             const std::int64_t key = static_cast<std::int64_t>(x) * 1000003 + static_cast<std::int64_t>(y) * 7919 + static_cast<std::int64_t>(w) * 31 + static_cast<std::int64_t>(h);
@@ -696,10 +714,10 @@ float CargoPanel(const Ui& u, const GameSession& g, float x, float y) {
         u.Right(ix + iw, line + 1.0f * s, 11.5f, out > 0 ? kNeutral : kMuted, total == 0 ? "Sin bahías" : out > 0 ? Format("%d minando", out) : g.DroneSite() ? "Descargando" : "En sus bahías");
         line += 18.0f * s;
     }
-    const bool freePower = g.Stations().NextIsFree(StationKind::Power);
+    const bool freePower = g.Stations().NextIsFree(StationKind::Main);
     u.Label(ix, line, 13.0f, kYellow, Format("ESTACIONES %d", static_cast<int>(g.Stations().All().size())));
     u.Right(ix + iw, line + 1.0f * s, 11.5f, g.Ship().stationAboard || freePower ? kNeutral : kMuted,
-            g.Ship().stationAboard ? (freePower ? "Origami a bordo, central gratis" : "Origami a bordo") : freePower ? "Central gratis" : "Con coste");
+            g.Ship().stationAboard ? (freePower ? "Origami a bordo, principal gratis" : "Origami a bordo") : freePower ? "Principal gratis" : "Con coste");
     line += 18.0f * s;
     int count = 0;
     for (const Station& st : g.Stations().All()) {
@@ -1206,7 +1224,16 @@ void BodyStats(const Ui& u, const GameSession& g, const astro::BodyData& data, c
     Row(u, x2, y, half, "Presión", m.gas > 0.05 || m.ices > 0.3 ? std::string("sin suelo") : m.pressure <= 1.0e-6 ? std::string("vacío") : Format("%.3g bar", m.pressure)); y += row;
     Row(u, x, y, w, "Atmósfera", AirText(data)); y += row;
     Row(u, x, y, half, "Giro", data.tidallyLocked ? std::string("acoplado") : Duration(2.0 * kPi / data.spin.rate));
-    Row(u, x2, y, half, "Lunas", Format("%.0f", moons)); y += row + 8.0f * s;
+    Row(u, x2, y, half, "Lunas", Format("%.0f", moons)); y += row;
+    // La variante de aspecto (PlanetColor.h), si el astro tiene una.
+    const World& world = g.GetWorld();
+    for (std::size_t s2 = 0; s2 < world.systems.size(); ++s2) {
+        if (world.systems[s2].get() != &system) continue;
+        if (const astro::VariantInfo* look = astro::InfoOf(VariantOf(world, static_cast<int>(s2), index))) { Row(u, x, y, w, "Aspecto", std::string(look->name)); y += row; }
+        if (const astro::RingInfo ring = RingsOf(world, static_cast<int>(s2), index); ring.Present()) { Row(u, x, y, w, "Anillos", Format("%s, hasta %.1f radios", astro::RingStyleName(ring.style), ring.outer)); y += row; }
+        break;
+    }
+    y += 8.0f * s;
 
     Heading(u, x, y, w, "MATERIALES");
     y += 25.0f * s;
@@ -2425,10 +2452,10 @@ void OptionWheel(const Ui& u, const GameSession& g, const TargetRef* target, flo
         {g.Autopilot() ? "Parar" : "Ir", {g.Autopilot() ? HudActionType::Stop : HudActionType::Go}, g.Autopilot().has_value() || kind != Kind::None},
         {"Órbita", {HudActionType::Orbit}, !g.Orbiting() && !g.DominantName().empty()},
         {attached ? "Soltar" : "Atracar", {attached ? HudActionType::Undock : HudActionType::Dock}, attached || kind == Kind::Station},
-        {"A pie", {HudActionType::Disembark}, g.Docked()},
+        {g.Docked() ? "A pie" : "Por dentro", {g.Docked() ? HudActionType::Disembark : HudActionType::WalkAboard}, g.Docked() || g.Phase() == GamePhase::Flying},
         {"Usar", {HudActionType::Use}, kind == Kind::Station || ruin},
         {g.DronesOut() > 0 || g.DroneSite() ? "Recoger drones" : "Drones", {HudActionType::Mine}, kind == Kind::Planet || kind == Kind::Belt || g.DronesOut() > 0 || g.DroneSite().has_value()},
-        {"Central", {HudActionType::Power}, kind == Kind::Star},
+        {"Principal", {HudActionType::Power}, kind == Kind::Star},
         {"Estación", {HudActionType::Shipyard}, g.CanDeployShipyard()},
         {"Mejorar", {HudActionType::Upgrade}, kind == Kind::Station},
         {"Análisis", {HudActionType::Analyze}, astroTarget},
@@ -2496,40 +2523,150 @@ void OptionWheel(const Ui& u, const GameSession& g, const TargetRef* target, flo
     u.actions.push_back({HudActionType::CloseWheel});
 }
 
+std::string Upper(const std::string& text);
+
+// ---- Nutricion y descanso (docs/diseno-mantenimiento-avatar.md, apartado 4) ---------------------
+
+// El color de una barra segun su marca; a cero, parpadea.
+ImU32 NeedColor(const Ui& u, NeedLevel level) {
+    if (level >= NeedLevel::Empty) return Rgba(255, 58, 40, 0.55f + 0.45f * static_cast<float>(std::sin(u.t * 6.0)));
+    if (level == NeedLevel::Bad) return kHostile;
+    if (level == NeedLevel::Poor) return kOrange;
+    return level == NeedLevel::Low ? kYellow : kNeutral;
+}
+
+ImU32 ConditionColor(Condition state) {
+    return state == Condition::Critical ? kHostile : state == Condition::Neglected ? kOrange : state == Condition::Optimal ? kNeutral : kText;
+}
+
+// "Óptimo +5 %", o solo el nombre si no suma ni resta.
+std::string ConditionText(const GameSession& g, int player) {
+    const Condition state = g.ConditionOfPlayer(player);
+    const double bonus = ConditionBonus(state, g.Mode(), g.Rules().needs) * 100.0;
+    if (std::abs(bonus) < 0.05) return Name(state);
+    return Format(std::abs(bonus - std::round(bonus)) < 0.05 ? "%s %+.0f %%" : "%s %+.1f %%", Name(state), bonus);
+}
+
+// Las dos barras en una linea, cada una con su nombre delante: caben en la cabecera de una ventana.
+void NeedStrip(const Ui& u, const Needs& needs, const NeedRules& rules, float x, float y, float w, float size) {
+    const float s = u.s, gap = 10.0f * s, half = (w - gap) * 0.5f, bh = 6.0f * s;
+    for (int i = 0; i < kNeedCount; ++i) {
+        const Need need = static_cast<Need>(i);
+        const NeedLevel level = LevelOf(needs, need, rules);
+        const ImU32 color = NeedColor(u, level);
+        const float left = x + static_cast<float>(i) * (half + gap);
+        const std::string name = Upper(Name(need));
+        u.Label(left, y, size, level == NeedLevel::Fine ? kMuted : color, name);
+        const float bx = left + u.Width(size, name) + 5.0f * s, bw = left + half - bx, by = y + size * s * 0.58f - bh * 0.5f;
+        if (bw < bh) continue;
+        u.d->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), kAmberFaint, bh * 0.5f);
+        const float fill = static_cast<float>(needs.Get(need) / 100.0) * bw;
+        if (fill > 0.0f) u.d->AddRectFilled(ImVec2(bx, by), ImVec2(bx + std::max(fill, bh), by + bh), color, bh * 0.5f);
+        else u.d->AddRect(ImVec2(bx, by), ImVec2(bx + bw, by + bh), color, bh * 0.5f);
+    }
+}
+
+// En el centro, cuando algo ya no puede esperar: una barra por debajo de la marca insistente o la
+// nave sin viveres.
+void NeedAlerts(const Ui& u, const GameSession& g, float width, float y) {
+    const PlayerState& self = g.PlayerAt(g.FocusPlayer());
+    for (int i = 0; i < kNeedCount; ++i) {
+        const Need need = static_cast<Need>(i);
+        const NeedLevel level = LevelOf(self.needs, need, g.Rules().needs);
+        const bool food = need == Need::Nutrition;
+        // De lo que se esta remediando ya no se avisa.
+        if (level < NeedLevel::Bad || self.activity == (food ? Activity::Eating : Activity::Sleeping)) continue;
+        const char* text = level == NeedLevel::Critical ? (food ? "ESTADO CRÍTICO: COME YA" : "ESTADO CRÍTICO: DUERME YA")
+                           : level == NeedLevel::Empty  ? (food ? "NUTRICIÓN A CERO: VE AL COMEDOR" : "DESCANSO A CERO: VE A UN CAMAROTE")
+                                                        : (food ? "NUTRICIÓN BAJA: VE A COMER" : "DESCANSO BAJO: VE A DORMIR");
+        u.Center(width * 0.5f, y, 14.0f, NeedColor(u, level), text);
+        y += 20.0f * u.s;
+    }
+    if (g.VesselAt(g.Focus()).supplies <= 0.0) u.Center(width * 0.5f, y, 14.0f, kHostile, "SIN VÍVERES: ATRACA PARA REPONERLOS");
+}
+
 // A pie: sin paneles de vuelo. Lo que importa es donde se esta, como se mueve y como volver.
 void FootHud(const Ui& u, const GameSession& g, const Camera& camera, float width, float height) {
     const float s = u.s;
     const HumanoidState& me = g.Player();
     const Station* station = g.DockedStation();
-    const float w = 300.0f * s, h = 118.0f * s, x = 14.0f * s, y = 14.0f * s;
-    u.Panel(x, y, w, h, "A PIE", station ? station->name.c_str() : "");
+    const bool aboard = g.Aboard();
+    const float w = 300.0f * s, h = 218.0f * s, x = 14.0f * s, y = 14.0f * s;
+    u.Panel(x, y, w, h, aboard ? "A BORDO" : "A PIE", aboard ? g.Deck().name.c_str() : station ? station->name.c_str() : "");
     const double speed = std::sqrt(me.velocity.x * me.velocity.x + me.velocity.z * me.velocity.z);
     const float ix = x + 16.0f * s, iw = w - 32.0f * s;
     Row(u, ix, y + 32.0f * s, iw, "Velocidad", Format("%.1f m/s", speed));
     Row(u, ix, y + 51.0f * s, iw, "Gravedad", Format("%.2f g", g.Rules().foot.gravity / 9.81));
     Row(u, ix, y + 70.0f * s, iw, "Altura", Format("%.2f m  %s", g.PersonRules().height, me.grounded ? "en el suelo" : "en el aire"));
     Row(u, ix, y + 89.0f * s, iw, "Vista", g.FirstPerson() ? "primera persona" : "tercera persona");
+    const PlayerState& self = g.PlayerAt(g.FocusPlayer());
+    for (int i = 0; i < kNeedCount; ++i) {
+        const Need need = static_cast<Need>(i);
+        u.Meter(ix, y + (110.0f + 30.0f * static_cast<float>(i)) * s, iw, Upper(Name(need)).c_str(), self.needs.Get(need) / 100.0,
+                NeedColor(u, LevelOf(self.needs, need, g.Rules().needs)), Format("%.0f %%", std::floor(self.needs.Get(need))));
+    }
+    u.Label(ix, y + 174.0f * s, 13.0f, kMuted, "Estado");
+    u.Right(ix + iw, y + 174.0f * s, 13.0f, ConditionColor(g.ConditionOfPlayer(g.FocusPlayer())), ConditionText(g, g.FocusPlayer()));
+    const SupplyRules& stores = g.Rules().supplies;
+    const double months = SupplyMonths(stores, stores.shipCrew, g.VesselAt(g.Focus()).supplies);
+    u.Label(ix, y + 193.0f * s, 13.0f, kMuted, "Víveres de la nave");
+    u.Right(ix + iw, y + 193.0f * s, 13.0f, months <= 0.0 ? kHostile : months < stores.warnMonths[0] ? kOrange : kText, Format("%.1f meses", months));
+    NeedAlerts(u, g, width, 60.0f * s);
 
     // La gente lleva su nombre encima, de cerca.
-    const Vec3d origin = g.DeckOrigin();
     for (const Person& p : g.Crew()) {
         Vec3d head = p.body.position;
         head.y += g.PersonRules().height + 0.35;
-        const ScreenPoint at = camera.WorldToScreen(origin + DeckToWorld(head));
+        const ScreenPoint at = camera.WorldToScreen(g.DeckPoint(head));
         Vec3d gap = p.body.position - me.position;
         if (!at.visible || Length(gap) > 18.0) continue;
-        u.Center(at.x, at.y - 8.0f * s, 12.0f, kNeutral, p.name);
+        if (!aboard) u.Center(at.x, at.y - 8.0f * s, 12.0f, kNeutral, p.name);
+    }
+    // Y los demas jugadores que andan por la misma cubierta.
+    const int focus = g.FocusPlayer();
+    for (int i = 0; i < g.PlayerCount(); ++i) {
+        const PlayerState& mate = g.PlayerAt(i);
+        if (i == focus || !mate.onFoot || mate.aboard != aboard || mate.vessel != g.PlayerAt(focus).vessel) continue;
+        Vec3d head = mate.avatar.position;
+        head.y += mate.look.heightCm * 0.01 + 0.35;
+        const ScreenPoint at = camera.WorldToScreen(g.DeckPoint(head));
+        if (at.visible && Length(mate.avatar.position - me.position) < 30.0) u.Center(at.x, at.y - 8.0f * s, 12.0f, kOwn, mate.name);
     }
 
     if (g.FirstPerson()) u.d->AddCircleFilled(ImVec2(width * 0.5f, height * 0.5f), 2.2f * s, kYellow);
-    if (g.CanBoard()) u.Center(width * 0.5f, height * 0.62f, 15.0f, kYellow, "E   VOLVER A LA NAVE");
+    if (aboard) {
+        // Dentro de la nave: el nombre de cada consola y, a mano, lo que hace E.
+        for (const DeckConsole& c : g.Deck().consoles) {
+            const ScreenPoint at = camera.WorldToScreen(g.DeckPoint(c.position + Vec3d{0, 1.6, 0}));
+            if (at.visible) u.Center(at.x, at.y, 12.0f, kOwn, Upper(c.name));
+        }
+        if (g.Docked()) {
+            const ScreenPoint door = camera.WorldToScreen(g.DeckPoint(g.Deck().airlock + Vec3d{0, 1.5, 0}));
+            if (door.visible) u.Center(door.x, door.y - 20.0f * s, 12.0f, kOwn, "ESCLUSA");
+        }
+        if (self.activity != Activity::None) {
+            // Comiendo o durmiendo: nada mas que hacer hasta acabar (o dejarlo). Se pinta al final.
+        } else if (g.SeatedStation() >= 0)
+            u.Center(width * 0.5f, height * 0.62f, 15.0f, kYellow, "E   LEVANTARSE DEL PUESTO");
+        else if (const DeckConsole* c = g.NearConsole())
+            u.Center(width * 0.5f, height * 0.62f, 15.0f, kYellow, c->seat == 0 ? std::string("E   A LOS MANDOS") : "E   OCUPAR " + Upper(c->name));
+        else if (const DeckSpot* spot = g.NearSpot()) {
+            const bool food = spot->kind == SpotKind::Meal;
+            std::string why;
+            const bool can = food ? g.CanEat(&why) : g.CanSleep(&why);
+            u.Center(width * 0.5f, height * 0.62f, 15.0f, can ? kYellow : kMuted, can ? std::string(food ? "E   COMER" : "E   DORMIR") : why);
+        } else if (g.NearStation() >= 0)
+            u.Center(width * 0.5f, height * 0.62f, 15.0f, kYellow, "E   RELEVAR AL TRIPULANTE");
+        else if (g.NearAirlock())
+            u.Center(width * 0.5f, height * 0.62f, 15.0f, kYellow, "E   BAJAR A LA ESTACIÓN");
+    } else if (g.CanBoard()) u.Center(width * 0.5f, height * 0.62f, 15.0f, kYellow, "E   VOLVER A LA NAVE");
     else {
-        const ScreenPoint door = camera.WorldToScreen(origin + DeckToWorld(g.Deck().airlock + Vec3d{0, 1.5, 0}));
+        const ScreenPoint door = camera.WorldToScreen(g.DeckPoint(g.Deck().airlock + Vec3d{0, 1.5, 0}));
         if (door.visible) u.Center(door.x, door.y - 20.0f * s, 12.0f, kOwn, "ESCLUSA");
     }
 
     struct Hint { const char* key; const char* text; };
-    const Hint hints[] = {{"WASD", "Andar"}, {"Ratón", "Mirar"}, {"Mayús", "Correr"}, {"Espacio", "Saltar"}, {"V", "Vista"}, {"E", "A bordo"}, {"M", "Mapa"}};
+    const Hint hints[] = {{"WASD", "Andar"}, {"Ratón", "Mirar"}, {"Mayús", "Correr"}, {"Espacio", "Saltar"}, {"V", "Vista"}, {"X", "Nave"}, {"E", "A bordo"}, {"M", "Mapa"}};
     float total = 0, step = 0;
     for (const Hint& hint : hints) {
         u.Key(-1000.0f, 0.0f, hint.key, hint.text, &step);
@@ -2540,6 +2677,21 @@ void FootHud(const Ui& u, const GameSession& g, const Camera& camera, float widt
         u.Key(hx, height - 32.0f * s, hint.key, hint.text, &step);
         hx += step;
     }
+
+    if (self.activity == Activity::None) return;
+    const double length = Duration(self.activity, g.Rules().needs);
+    const double done = length > 0.0 ? std::clamp(1.0 - self.activityLeft / length, 0.0, 1.0) : 1.0;
+    const bool asleep = self.activity == Activity::Sleeping;
+    // Al dormir la vista se funde a negro y vuelve al despertar (dos segundos cada fundido).
+    if (asleep) {
+        const double fade = std::clamp(std::min(length - self.activityLeft, self.activityLeft) / 2.0, 0.0, 1.0);
+        u.d->AddRectFilled(ImVec2(0.0f, 0.0f), ImVec2(width, height), Rgba(0, 0, 0, static_cast<float>(0.96 * fade)));
+    }
+    const float bw = 260.0f * s, bh = 8.0f * s, bx = (width - bw) * 0.5f, by = height * 0.62f;
+    u.Center(width * 0.5f, by - 26.0f * s, 16.0f, kYellow, asleep ? "DURMIENDO" : "COMIENDO");
+    u.d->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), kAmberFaint, bh * 0.5f);
+    u.d->AddRectFilled(ImVec2(bx, by), ImVec2(bx + std::max(static_cast<float>(done) * bw, bh), by + bh), kNeutral, bh * 0.5f);
+    u.Center(width * 0.5f, by + 18.0f * s, 12.5f, kMuted, asleep ? "E para levantarte" : "E para dejarlo");
 }
 
 // Las teclas que sirven ahora mismo, segun lo que este haciendo el jugador.
@@ -2563,11 +2715,13 @@ void KeyBar(const Ui& u, const GameSession& g, const TargetRef* target, float wi
         hints.push_back({"N", g.Cinematic() ? "Cinemática: sí" : "Cinemática"});
     }
     hints.push_back({"K", "Escudo"});
+    hints.push_back({"P", "Vista cine"});
     hints.push_back({"Espacio", "Frenar"});
     hints.push_back({HyperUnlocked(g.Ship(), g.Rules().drive) ? "1 2 3 4" : HybridUnlocked(g.Ship()) ? "1 2 3" : "1 2", "Motor"});
     (void)kind;
     if (!u.in.cursor) hints.push_back({"C", "Cursor"});
     hints.push_back({"V", "Centrar vista"});
+    hints.push_back({"X", "Avatar"});
     hints.push_back({"H", "Ocultar"});
 
     float total = 0, step = 0;
@@ -2851,10 +3005,11 @@ float ScanWindow(const Ui& u, const GameSession& g, float x, float y) {
     return h;
 }
 
-void Log(const Ui& u, const GameSession& g, float x, float y) {
+// Las lineas que quedarian por encima de minY (una ventana ocupa ese sitio) no se pintan.
+void Log(const Ui& u, const GameSession& g, float x, float y, float minY = 0.0f) {
     float line = y;
     for (const std::string& text : g.Log()) {
-        u.Label(x, line, 12.5f, kText, text);
+        if (line >= minY) u.Label(x, line, 12.5f, kText, text);
         line += 16.0f * u.s;
     }
 }
@@ -2958,7 +3113,7 @@ void ContractingLines(const Ui& u, float mid, float half, float top, float botto
 // como si fuera rapido, y se le puede dar un estiramiento extra (stretch) desde x, que es su borde
 // izquierdo o, con centered, su centro.
 void Logo(const Ui& u, float x, float y, float size, bool centered) {
-    const std::string title = "EPSILON INFINITE";
+    const std::string title = "EPSILON";
     const float stretch = 1.0f, slant = 0.22f;
     const float width = u.WidthIn(u.logo, size, title);
     const float left = std::floor(centered ? x - width * 0.5f : x), top = std::floor(y);
@@ -2987,7 +3142,7 @@ void Logo(const Ui& u, float x, float y, float size, bool centered) {
 
 // Paralelogramo inclinado hacia delante, como el logotipo: la forma de los botones del menu.
 void Slanted(const Ui& u, float x, float y, float w, float h, ImU32 fill, ImU32 edge, float thick) {
-    const float lean = h * 0.35f;
+    const float lean = u.curve > 0.0f ? 0.0f : h * 0.35f;  // en el visor, rectos
     const ImVec2 p[4] = {{x + lean, y}, {x + w, y}, {x + w - lean, y + h}, {x, y + h}};
     u.d->AddConvexPolyFilled(p, 4, fill);
     u.d->AddPolyline(p, 4, edge, ImDrawFlags_Closed, thick);
@@ -3004,7 +3159,7 @@ void MenuButton(const Ui& u, float x, float y, float w, float h, const std::stri
     const float pulse = 0.5f + 0.5f * static_cast<float>(std::sin(u.t * 5.0));
     Slanted(u, x, y, w, h, hover ? Rgba(255, 110, 24, 0.30f + 0.08f * pulse) : Rgba(40, 14, 4, 0.78f), !enabled ? kAmberFaint : hover ? kYellow : kAmberDim, (hover ? 2.0f : 1.2f) * s);
     // Una franja caliente en el borde de entrada, y un marcador delante del elegido.
-    const float lean = h * 0.35f;
+    const float lean = u.curve > 0.0f ? 0.0f : h * 0.35f;
     u.d->AddQuadFilled(ImVec2(x + lean, y), ImVec2(x + lean + 6.0f * s, y), ImVec2(x + 6.0f * s, y + h), ImVec2(x, y + h), hover ? kYellow : kHot);
     if (hover) u.d->AddRectFilled(ImVec2(x - 18.0f * s, y + h * 0.5f - 5.0f * s), ImVec2(x - 8.0f * s, y + h * 0.5f + 5.0f * s), kYellow);
     const ImU32 color = !enabled ? kMuted : hover ? kYellow : kText;
@@ -3015,7 +3170,205 @@ void MenuButton(const Ui& u, float x, float y, float w, float h, const std::stri
     if (hover && u.in.clicked) u.actions.push_back(action);
 }
 
-// Fondo: un velo caliente, lineas de barrido y el marco holografico de Epsilon 0.
+// Lineas del visor: rojizas y apenas visibles.
+const ImU32 kVisor = Rgba(255, 70, 56, 0.16f), kVisorDim = Rgba(255, 70, 56, 0.08f), kVisorLit = Rgba(255, 90, 70, 0.42f);
+
+
+// Forma del visor: una superelipse, de arriba casi plana y esquinas redondeadas, como una careta.
+// a es el angulo y scale cuanto se abre respecto al borde del cristal.
+ImVec2 VisorPoint(float cx, float cy, float rx, float ry, float a, float scale) {
+    constexpr float kPower = 2.0f / 3.6f;  // exponente 3.6: entre elipse (2) y rectangulo
+    const float c = std::cos(a), sn = std::sin(a);
+    const float x = std::copysign(std::pow(std::abs(c), kPower), c), y = std::copysign(std::pow(std::abs(sn), kPower), sn);
+    return ImVec2(cx + x * rx * scale, cy + y * ry * scale);
+}
+
+// Pasa al color del visor lo dibujado desde first con los colores calidos de la interfaz: lo
+// claro (texto, elegido) queda casi blanco, lo medio en rojo tenue y los fondos en rojo muy oscuro
+// y mas transparentes. Los colores frios (cian, violeta) no se tocan.
+void TintHologram(const Ui& u, int first) {
+    for (int i = first; i < u.d->VtxBuffer.Size; ++i) {
+        ImU32& c = u.d->VtxBuffer[i].col;
+        const int r = static_cast<int>(c & 0xFF), g = static_cast<int>((c >> 8) & 0xFF), b = static_cast<int>((c >> 16) & 0xFF);
+        float a = static_cast<float>((c >> 24) & 0xFF) / 255.0f;
+        if (b > r) continue;  // frio: se queda
+        int nr, ng, nb;
+        if (r < 90) {  // fondo
+            nr = r / 2 + 4; ng = r / 8; nb = r / 8;
+            a *= 0.6f;
+        } else if (g > 200) {  // texto claro y lo elegido
+            nr = 244; ng = 232; nb = 224;
+        } else if (g > 130) {  // ambar: lineas y titulos
+            nr = 255; ng = 96; nb = 80;
+            a *= 0.75f;
+        } else {  // naranja intenso: los rellenos (semitransparentes) se quedan en un velo
+            nr = 255; ng = 70; nb = 56;
+            a *= a < 0.7f ? 0.35f : 0.6f;
+        }
+        c = static_cast<ImU32>(nr) | (static_cast<ImU32>(ng) << 8) | (static_cast<ImU32>(nb) << 16) | (static_cast<ImU32>(std::clamp(a, 0.0f, 1.0f) * 255.0f) << 24);
+    }
+}
+
+// El holograma va proyectado en el cristal curvo: todo lo dibujado desde first se abomba hacia
+// fuera desde el centro, como en un visor. Las lineas rectas se ven curvas solo por esto.
+void CurveHologram(const Ui& u, int first) {
+    const float cx = u.curveW * 0.5f, cy = u.curveH * 0.5f;
+    for (int i = first; i < u.d->VtxBuffer.Size; ++i) {
+        ImVec2& p = u.d->VtxBuffer[i].pos;
+        const float nx = (p.x - cx) / cx, ny = (p.y - cy) / cy;
+        const float bend = 1.0f + u.curve * (nx * nx + ny * ny);
+        p.x = cx + (p.x - cx) * bend;
+        p.y = cy + (p.y - cy) * bend;
+    }
+}
+
+// El visor de un casco: los bordes se oscurecen con la forma de una careta y unos arcos finos
+// marcan el cristal.
+void HelmetVisor(const Ui& u, float width, float height) {
+    const float s = u.s, cx = width * 0.5f, cy = height * 0.5f;
+    const float rx = width * 0.50f, ry = height * 0.47f;
+    // Oscurecido continuo: una malla de anillos que comparten vertices, con el color interpolado
+    // entre ellos, para que no se vean escalones.
+    {
+        constexpr int kRings = 24, kSegs = 160;
+        const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+        const auto ringAlpha = [](int i) {
+            const float f = static_cast<float>(i) / kRings;
+            const float g = std::min(1.0f, f * 1.5f);
+            return 0.96f * g * g * (3.0f - 2.0f * g);
+        };
+        u.d->PrimReserve(kRings * kSegs * 6, (kRings + 1) * kSegs);
+        const ImDrawIdx base = static_cast<ImDrawIdx>(u.d->_VtxCurrentIdx);
+        for (int i = 0; i <= kRings; ++i) {
+            const float grow = 0.84f + 0.50f * static_cast<float>(i) / kRings;
+            const ImU32 col = Rgba(4, 1, 1, ringAlpha(i));
+            for (int k = 0; k < kSegs; ++k) u.d->PrimWriteVtx(VisorPoint(cx, cy, rx, ry, kTau * static_cast<float>(k) / kSegs, grow), uv, col);
+        }
+        for (int i = 0; i < kRings; ++i) {
+            for (int k = 0; k < kSegs; ++k) {
+                const int k1 = (k + 1) % kSegs;
+                const ImDrawIdx a = static_cast<ImDrawIdx>(base + i * kSegs + k), b = static_cast<ImDrawIdx>(base + i * kSegs + k1);
+                const ImDrawIdx c = static_cast<ImDrawIdx>(base + (i + 1) * kSegs + k), e = static_cast<ImDrawIdx>(base + (i + 1) * kSegs + k1);
+                u.d->PrimWriteIdx(a); u.d->PrimWriteIdx(b); u.d->PrimWriteIdx(e);
+                u.d->PrimWriteIdx(a); u.d->PrimWriteIdx(e); u.d->PrimWriteIdx(c);
+            }
+        }
+    }
+    // El cristal: el borde de la careta, partido, y dos tramos mas gruesos arriba.
+    (void)s;
+    // Lineas rectas de cristal partido, que cruzan el visor de lado a lado.
+    u.d->AddLine(ImVec2(0, height * 0.18f), ImVec2(width, height * 0.06f), kVisorDim);
+    u.d->AddLine(ImVec2(width * 0.08f, height), ImVec2(width * 0.62f, 0), kVisorDim);
+    u.d->AddLine(ImVec2(0, height * 0.86f), ImVec2(width, height * 0.92f), kVisorDim);
+}
+
+
+// Un corchete de esquina: brazo horizontal y vertical desde (x, y) hacia (dx, dy).
+void Bracket(const Ui& u, float x, float y, float dx, float dy, float arm, ImU32 color, float thick) {
+    u.d->AddLine(ImVec2(x, y), ImVec2(x + arm * dx, y), color, thick);
+    u.d->AddLine(ImVec2(x, y), ImVec2(x, y + arm * dy), color, thick);
+}
+
+// Glifos ajenos (Epsilon Holo) que cambian de vez en cuando, como en un terminal que no es humano.
+std::string Glyphs(int seed, int count) {
+    std::string out;
+    for (int i = 0; i < count; ++i) out += static_cast<char>('A' + static_cast<int>(Hash(seed * 31 + i) * 26.0f));
+    return out;
+}
+
+// El escaneo de la nebulosa: una mira que salta de un punto a otro, se cierra sobre el y lo marca;
+// lineas de referencia de lado a lado, una barra que barre y marcadores que parpadean.
+void NebulaScan(const Ui& u, float width, float height) {
+    const float s = u.s, t = static_cast<float>(u.t);
+    // Cada blanco dura 4 s: se desplaza, se cierra y se fija.
+    constexpr float kCycle = 4.0f;
+    const int target = static_cast<int>(t / kCycle);
+    const float phase = std::fmod(t, kCycle) / kCycle;
+    const auto spot = [&](int n) { return ImVec2(width * (0.42f + 0.40f * Hash(n * 13 + 1)), height * (0.22f + 0.52f * Hash(n * 17 + 5))); };
+    const ImVec2 from = spot(target - 1), to = spot(target);
+    const float travel = std::clamp(phase / 0.25f, 0.0f, 1.0f);
+    const float ease = travel * travel * (3.0f - 2.0f * travel);
+    const ImVec2 f(from.x + (to.x - from.x) * ease, from.y + (to.y - from.y) * ease);
+
+    // Lineas de referencia que pasan por la mira.
+    u.d->AddLine(ImVec2(0, f.y), ImVec2(width, f.y), kVisorDim);
+    u.d->AddLine(ImVec2(f.x, 0), ImVec2(f.x, height), kVisorDim);
+    u.d->AddLine(ImVec2(0, 0), f, kVisorDim);
+    for (float x = std::fmod(f.x, 40.0f * s); x < width; x += 40.0f * s) u.d->AddLine(ImVec2(x, f.y - 3.0f * s), ImVec2(x, f.y + 3.0f * s), kVisorDim);
+
+    // La mira se cierra sobre el blanco y, fija, lo rodea con un cuadro y su ficha.
+    const float close = std::clamp((phase - 0.25f) / 0.25f, 0.0f, 1.0f);
+    const float box = (110.0f - 70.0f * close * close) * s;
+    const bool locked = close >= 1.0f;
+    const ImU32 col = locked ? kVisorLit : kVisor;
+    const float arm = 14.0f * s;
+    Bracket(u, f.x - box, f.y - box, 1, 1, arm, col, 1.4f * s);
+    Bracket(u, f.x + box, f.y - box, -1, 1, arm, col, 1.4f * s);
+    Bracket(u, f.x - box, f.y + box, 1, -1, arm, col, 1.4f * s);
+    Bracket(u, f.x + box, f.y + box, -1, -1, arm, col, 1.4f * s);
+    u.d->AddLine(ImVec2(f.x - 4.0f * s, f.y), ImVec2(f.x + 4.0f * s, f.y), col);
+    u.d->AddLine(ImVec2(f.x, f.y - 4.0f * s), ImVec2(f.x, f.y + 4.0f * s), col);
+    if (locked) {
+        // Cuadro interior que parpadea al fijar y la ficha con su linea guia.
+        if (std::fmod(t, 0.3f) < 0.2f || phase > 0.6f) u.d->AddRect(ImVec2(f.x - 8.0f * s, f.y - 8.0f * s), ImVec2(f.x + 8.0f * s, f.y + 8.0f * s), kVisorLit);
+        const float reveal = std::clamp((phase - 0.5f) / 0.2f, 0.0f, 1.0f);
+        const ImVec2 tag(f.x + box + 30.0f * s, f.y - box - 20.0f * s);
+        u.d->AddLine(ImVec2(f.x + box, f.y - box), ImVec2(f.x + box + 30.0f * s * reveal, f.y - box - 20.0f * s * reveal), kVisor);
+        if (reveal >= 1.0f) {
+            u.d->AddLine(tag, ImVec2(tag.x + 150.0f * s, tag.y), kVisor);
+            u.d->AddText(u.alien, 15.0f * s, ImVec2(tag.x, tag.y - 20.0f * s), kVisorLit, Glyphs(target, 5).c_str());
+            u.Label(tag.x, tag.y + 4.0f * s, 10.5f, Rgba(255, 140, 120, 0.55f), FirstLetters(Format("OBJ-%03d  DENS %.2f  T %04d K", target % 1000, 0.1f + Hash(target) * 0.9f, 400 + static_cast<int>(Hash(target + 3) * 9000.0f)), static_cast<int>((phase - 0.7f) * 160.0f) + 1));
+            // Barras de lectura cortas, como en un analisis.
+            for (int k = 0; k < 4; ++k) {
+                const float w = (20.0f + 90.0f * Hash(target * 5 + k + static_cast<int>(t * 4.0f) % 3)) * s;
+                u.d->AddLine(ImVec2(tag.x, tag.y + (22.0f + 6.0f * k) * s), ImVec2(tag.x + w, tag.y + (22.0f + 6.0f * k) * s), k == 1 ? Rgba(255, 120, 90, 0.40f) : kVisor, 2.0f * s);
+            }
+        }
+    }
+
+    // Barra de barrido que baja por toda la pantalla.
+    const float band = std::fmod(t * 0.09f, 1.0f) * height;
+    u.d->AddRectFilledMultiColor(ImVec2(0, band - 60.0f * s), ImVec2(width, band), Rgba(255, 60, 40, 0.0f), Rgba(255, 60, 40, 0.0f), Rgba(255, 60, 40, 0.035f), Rgba(255, 60, 40, 0.035f));
+    u.d->AddLine(ImVec2(0, band), ImVec2(width, band), kVisor);
+
+    // Marcadores sueltos: pequenos cuadros que se encienden y apagan con su codigo.
+    for (int i = 0; i < 9; ++i) {
+        const float x = width * (0.36f + 0.58f * Hash(i * 7 + 400)), y = height * (0.10f + 0.80f * Hash(i * 11 + 401));
+        const float on = std::sin(t * (0.7f + Hash(i + 402)) + i * 1.7f);
+        if (on < 0.2f) continue;
+        const float r = 5.0f * s;
+        u.d->AddRect(ImVec2(x - r, y - r), ImVec2(x + r, y + r), WithAlpha(kVisorLit, 0.4f + 0.6f * (on - 0.2f)));
+        u.d->AddText(u.alien, 11.0f * s, ImVec2(x + 9.0f * s, y - 7.0f * s), kVisor, Glyphs(i + static_cast<int>(t * 0.5f), 3).c_str());
+    }
+
+    // Columna de lecturas a la derecha, junto al borde del casco.
+    const int tick = static_cast<int>(t * 2.0f);
+    for (int i = 0; i < 10; ++i) {
+        const int n = tick + i;
+        const float y = height * 0.30f + i * 14.0f * s;
+        u.Right(width - 60.0f * s, y, 9.5f, i == 9 ? kVisorLit : kVisor, Format("%02X%02X  %05.1f", static_cast<int>(Hash(n) * 255.0f), static_cast<int>(Hash(n + 1) * 255.0f), Hash(n + 2) * 999.0f));
+    }
+}
+
+// Opcion del menu principal: solo texto, como en un visor. La elegida se aclara y avanza un poco.
+void MenuItem(const Ui& u, float x, float y, const std::string& caption, const std::string& detail, HudAction action, int order, std::string& hint, bool enabled = true) {
+    const float s = u.s;
+    const float arrive = std::clamp(static_cast<float>((u.in.pageClock - 0.05 * order) / 0.30), 0.0f, 1.0f);
+    if (arrive <= 0.0f) return;
+    const float size = 20.0f, h = 30.0f * s, w = 360.0f * s;
+    const bool hover = enabled && u.Hover(x - 20.0f * s, y - 4.0f * s, w, h);
+    const float dx = (hover ? 14.0f : 0.0f) * s - (1.0f - arrive) * 30.0f * s;
+    const ImU32 color = !enabled ? Rgba(200, 170, 160, 0.30f) : hover ? Rgba(255, 244, 236) : WithAlpha(Rgba(236, 222, 210), 0.72f * arrive);
+    if (hover) {
+        u.d->AddRectFilledMultiColor(ImVec2(x - 20.0f * s, y - 4.0f * s), ImVec2(x + w, y + h - 4.0f * s), Rgba(255, 70, 56, 0.16f), Rgba(255, 70, 56, 0.0f), Rgba(255, 70, 56, 0.0f), Rgba(255, 70, 56, 0.16f));
+        u.d->AddRectFilled(ImVec2(x - 20.0f * s, y - 4.0f * s), ImVec2(x - 17.0f * s, y + h - 4.0f * s), kVisorLit);
+        hint = detail;
+    }
+    u.Spaced(x + dx, y, size, color, caption);
+    if (hover && u.in.clicked) u.actions.push_back(action);
+}
+
+// Fondo de las paginas de menu (configuracion, ajustes): un velo oscuro, sin el visor.
 void MenuBackdrop(const Ui& u, float width, float height) {
     const float s = u.s;
     u.d->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(width, height), Rgba(46, 10, 2, 0.80f), Rgba(14, 4, 2, 0.50f), Rgba(10, 3, 2, 0.62f), Rgba(52, 12, 2, 0.86f));
@@ -3039,117 +3392,6 @@ void MenuBackdrop(const Ui& u, float width, float height) {
     for (float x = x1 + arm + 40.0f * s; x < x2 - arm - 20.0f * s; x += 32.0f * s) u.d->AddLine(ImVec2(x, y1 + 2.0f * s), ImVec2(x, y1 + 8.0f * s), kAmberDim);
 }
 
-// Carta del sector: anillos, un barrido de radar y los sistemas con su ruta. Es decorativa: los
-// puntos salen de un numero fijo, no de la partida, para que el menu no revele nada.
-void SectorMap(const Ui& u, float cx, float cy, float r) {
-    const float s = u.s;
-    const float t = static_cast<float>(u.t);
-    u.d->AddCircleFilled(ImVec2(cx, cy), r, Rgba(20, 6, 2, 0.55f), 96);
-    for (int ring = 1; ring <= 4; ++ring) u.d->AddCircle(ImVec2(cx, cy), r * static_cast<float>(ring) / 4.0f, ring == 4 ? kAmberDim : kAmberFaint, 96, ring == 4 ? 1.6f * s : 1.0f);
-    u.d->AddLine(ImVec2(cx - r, cy), ImVec2(cx + r, cy), kAmberFaint);
-    u.d->AddLine(ImVec2(cx, cy - r), ImVec2(cx, cy + r), kAmberFaint);
-    for (int i = 0; i < 72; ++i) {
-        const float a = kTau * static_cast<float>(i) / 72.0f;
-        const float inner = r - (i % 6 == 0 ? 12.0f : 5.0f) * s;
-        u.d->AddLine(ImVec2(cx + std::cos(a) * inner, cy + std::sin(a) * inner), ImVec2(cx + std::cos(a) * r, cy + std::sin(a) * r), i % 6 == 0 ? kAmber : kAmberDim);
-    }
-
-    // El barrido deja una estela que se apaga.
-    const float sweep = t * 0.7f;
-    for (int k = 0; k < 28; ++k) {
-        const float a0 = sweep - static_cast<float>(k) * 0.035f, a1 = a0 - 0.035f;
-        u.d->AddTriangleFilled(ImVec2(cx, cy), ImVec2(cx + std::cos(a0) * r, cy + std::sin(a0) * r), ImVec2(cx + std::cos(a1) * r, cy + std::sin(a1) * r), Rgba(255, 96, 24, 0.20f * (1.0f - static_cast<float>(k) / 28.0f)));
-    }
-    u.d->AddLine(ImVec2(cx, cy), ImVec2(cx + std::cos(sweep) * r, cy + std::sin(sweep) * r), kYellow, 1.6f * s);
-
-    constexpr int kNodes = 18;
-    ImVec2 at[kNodes];
-    for (int i = 0; i < kNodes; ++i) {
-        const float a = Hash(i) * kTau + t * 0.015f;
-        const float d = r * (0.12f + 0.82f * Hash(i + 50));
-        at[i] = ImVec2(cx + std::cos(a) * d, cy + std::sin(a) * d);
-    }
-    // La ruta conocida: un tramo de sistemas unidos, con el destino al final.
-    constexpr int route[] = {0, 3, 7, 11, 5, 14};
-    for (int k = 0; k + 1 < static_cast<int>(sizeof(route) / sizeof(route[0])); ++k) {
-        const ImVec2 a = at[route[k]], b = at[route[k + 1]];
-        for (float f = 0.0f; f < 1.0f; f += 0.08f) {
-            const float g = std::min(f + 0.045f, 1.0f);
-            u.d->AddLine(ImVec2(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f), ImVec2(a.x + (b.x - a.x) * g, a.y + (b.y - a.y) * g), kCyanDim, 1.4f * s);
-        }
-    }
-    for (int i = 0; i < kNodes; ++i) {
-        const float a = std::atan2(at[i].y - cy, at[i].x - cx);
-        const float behind = std::fmod(sweep - a + kTau * 8.0f, kTau);  // cuanto hace que paso el barrido
-        const float lit = std::max(1.0f - behind / 1.2f, 0.0f);
-        const float type = Hash(i + 100);
-        const ImU32 base = type < 0.25f ? kCyan : type < 0.55f ? kAmber : type < 0.8f ? kHot : kVoid;
-        const float size = (2.0f + 2.5f * Hash(i + 150) + 3.0f * lit) * s;
-        u.d->AddCircleFilled(at[i], size, base, 12);
-        if (lit > 0.05f) u.d->AddCircle(at[i], size + 6.0f * s * lit, Rgba(255, 228, 96, 0.6f * lit), 16, 1.0f);
-        if (Hash(i + 200) > 0.45f) u.Label(at[i].x + 7.0f * s, at[i].y - 6.0f * s, 10.0f, kMuted, Format("SYS-%02d", static_cast<int>(Hash(i + 300) * 90.0f) + 1));
-    }
-    // El destino parpadea; la nave esta al principio de la ruta.
-    const ImVec2 goal = at[route[5]], ship = at[route[0]];
-    if (std::fmod(u.t, 1.0) < 0.6) {
-        const float g = 10.0f * s;
-        const ImVec2 q[4] = {{goal.x, goal.y - g}, {goal.x + g, goal.y}, {goal.x, goal.y + g}, {goal.x - g, goal.y}};
-        u.d->AddPolyline(q, 4, kYellow, ImDrawFlags_Closed, 1.6f * s);
-    }
-    u.Label(goal.x - 26.0f * s, goal.y + 12.0f * s, 11.0f, kYellow, "DESTINO");
-    u.d->AddTriangleFilled(ImVec2(ship.x, ship.y - 8.0f * s), ImVec2(ship.x - 6.0f * s, ship.y + 5.0f * s), ImVec2(ship.x + 6.0f * s, ship.y + 5.0f * s), kNeutral);
-    u.Label(ship.x - 28.0f * s, ship.y + 10.0f * s, 11.0f, kNeutral, "TU NAVE");
-
-    u.Spaced(cx - r, cy - r - 26.0f * s, 12.0f, kAmber, "CARTA DE SECTOR  N-42");
-    u.Right(cx + r, cy - r - 24.0f * s, 11.0f, kMuted, Format("BARRIDO %03.0f°", std::fmod(sweep * 57.2958f, 360.0f)));
-    u.Label(cx - r, cy + r + 10.0f * s, 11.0f, kMuted, Format("AR 14h %02dm   DEC -08° %02d'   ZOOM x%.1f", static_cast<int>(std::fmod(t * 0.7f, 60.0f)), static_cast<int>(std::fmod(t * 1.3f, 60.0f)), 1.0f + 0.5f * std::sin(t * 0.3f) + 0.5f));
-}
-
-// El archivo de Epsilon 0, que se descifra linea a linea al abrir el menu.
-void ArchivePanel(const Ui& u, float x, float y, float w, float h) {
-    const float s = u.s;
-    u.Panel(x, y, w, h, "ARCHIVO", "N-42 // CLASIFICADO");
-    static const char* const lines[] = {
-        ">> ANÁLISIS SECTOR N-42",
-        ">> CLASE: REMANENTE DE SUPERNOVA",
-        ">> ESTADO: EXPANSIÓN ACTIVA",
-        ">> COMPONENTES: H 70 %   He 28 %   Au",
-        ">> EPSILON-0 ... EPSILON-Y: CERRADOS",
-        ">> EPSILON INFINITE: ABIERTO",
-    };
-    constexpr int kLines = static_cast<int>(sizeof(lines) / sizeof(lines[0]));
-    const double typing = std::max(u.in.pageClock - 0.25, 0.0) * 46.0;  // letras por segundo
-    int budget = static_cast<int>(typing);
-    float line = y + 34.0f * s;
-    for (int i = 0; i < kLines && budget > 0; ++i) {
-        const std::string text = lines[i];
-        const std::string shown = FirstLetters(text, budget);
-        budget -= static_cast<int>(shown.size());
-        const ImU32 color = i == kLines - 1 ? kYellow : i >= 3 ? kText : kAmber;
-        u.Label(x + 16.0f * s, line, 12.5f, color, shown);
-        if (shown.size() < text.size() && std::fmod(u.t, 0.5) < 0.25) u.Label(x + 16.0f * s + u.Width(12.5f, shown), line, 12.5f, kYellow, "_");
-        line += 17.0f * s;
-    }
-    const float progress = std::clamp(static_cast<float>(typing / 190.0), 0.0f, 1.0f);
-    u.Label(x + 16.0f * s, y + h - 30.0f * s, 11.0f, kMuted, progress < 1.0f ? "DESCIFRANDO" : "DESCIFRADO");
-    u.Segments(x + 110.0f * s, y + h - 27.0f * s, w - 180.0f * s, 6.0f * s, progress, progress < 1.0f ? kHot : kNeutral, 24);
-    u.Right(x + w - 16.0f * s, y + h - 30.0f * s, 11.0f, kText, Format("%.0f %%", progress * 100.0f));
-}
-
-// Columna de datos que corre: codigos del sector, como en un terminal.
-void DataColumn(const Ui& u, float x, float y, int rows) {
-    const float s = u.s;
-    const bool blink = std::fmod(u.t, 1.2) < 0.8;
-    u.Label(x, y, 11.5f, blink ? kAmber : kAmberDim, "SEC-09 [ESPERA]");
-    const int tick = static_cast<int>(u.t * 3.0);
-    for (int i = 0; i < rows; ++i) {
-        const int n = tick + i;
-        const ImU32 color = i == rows - 1 ? kYellow : Hash(n * 7) > 0.85f ? kHot : kMuted;
-        u.Label(x, y + (16.0f + 14.0f * static_cast<float>(i)) * s, 10.5f, color,
-                Format("0x%04X  %02X %02X %02X %02X  %s", static_cast<int>(Hash(n) * 65535.0f), static_cast<int>(Hash(n + 1) * 255.0f), static_cast<int>(Hash(n + 2) * 255.0f), static_cast<int>(Hash(n + 3) * 255.0f), static_cast<int>(Hash(n + 4) * 255.0f), Hash(n + 5) > 0.5f ? "OK" : "--"));
-    }
-}
-
 // Alto de la configuracion, sin escalar: la interfaz y la letra, la calidad, la pantalla y el volumen.
 constexpr float SettingsHeight() { return 540.0f; }
 
@@ -3170,7 +3412,10 @@ float SettingsPanel(const Ui& u, float x, float y, float w, bool fromPause) {
             const float bx = ix + (cw + cgap) * static_cast<float>(i);
             const bool on = i == active;
             const bool hover = u.Hover(bx, line, cw, bh);
-            Slanted(u, bx, line, cw, bh, on ? Rgba(255, 110, 24, 0.42f) : hover ? Rgba(255, 150, 40, 0.20f) : Rgba(40, 14, 4, 0.78f), on ? kYellow : hover ? kAmber : kAmberDim, (on ? 2.0f : 1.2f) * s);
+            // En el visor el elegido no se rellena de claro (sus letras se perdian sobre el gas): placa
+            // oscura, marco grueso y letra clara, que se distingue por el marco.
+            const ImU32 onFill = u.curve > 0.0f ? Rgba(46, 12, 4, 0.86f) : Rgba(255, 110, 24, 0.42f);
+            Slanted(u, bx, line, cw, bh, on ? onFill : hover ? Rgba(255, 150, 40, 0.20f) : Rgba(40, 14, 4, 0.78f), on ? kYellow : hover ? kAmber : kAmberDim, (on ? 2.0f : 1.2f) * s);
             u.Center(bx + cw * 0.5f, line + (bh / s - 15.0f) * 0.5f * s, 13.5f, on ? kYellow : hover ? kText : kMuted, caption(i));
             if (hover && u.in.clicked && !on) u.actions.push_back(action(i));
         }
@@ -3201,7 +3446,7 @@ float SettingsPanel(const Ui& u, float x, float y, float w, bool fromPause) {
         const float bx = ix + (bw + gap) * static_cast<float>(i);
         const bool active = q == settings.quality && !settings.Custom();
         const bool hover = u.Hover(bx, line, bw, bh);
-        Slanted(u, bx, line, bw, bh, active ? Rgba(255, 110, 24, 0.42f) : hover ? Rgba(255, 150, 40, 0.20f) : Rgba(40, 14, 4, 0.78f), active ? kYellow : hover ? kAmber : kAmberDim, (active ? 2.0f : 1.2f) * s);
+        Slanted(u, bx, line, bw, bh, active ? (u.curve > 0.0f ? Rgba(46, 12, 4, 0.86f) : Rgba(255, 110, 24, 0.42f)) : hover ? Rgba(255, 150, 40, 0.20f) : Rgba(40, 14, 4, 0.78f), active ? kYellow : hover ? kAmber : kAmberDim, (active ? 2.0f : 1.2f) * s);
         u.Center(bx + bw * 0.5f, line + 11.0f * s, 14.0f, active ? kYellow : hover ? kText : kMuted, Profile(q).name);
         if (hover && u.in.clicked) u.actions.push_back({HudActionType::Quality, i});
     }
@@ -3236,7 +3481,7 @@ float SettingsPanel(const Ui& u, float x, float y, float w, bool fromPause) {
         const float bx = ix + (vw + vgap) * static_cast<float>(i);
         const bool active = settings.uiVolume == value;
         const bool hover = u.Hover(bx, line, vw, vh);
-        Slanted(u, bx, line, vw, vh, active ? Rgba(255, 110, 24, 0.42f) : hover ? Rgba(255, 150, 40, 0.20f) : Rgba(40, 14, 4, 0.78f), active ? kYellow : hover ? kAmber : kAmberDim, (active ? 2.0f : 1.2f) * s);
+        Slanted(u, bx, line, vw, vh, active ? (u.curve > 0.0f ? Rgba(46, 12, 4, 0.86f) : Rgba(255, 110, 24, 0.42f)) : hover ? Rgba(255, 150, 40, 0.20f) : Rgba(40, 14, 4, 0.78f), active ? kYellow : hover ? kAmber : kAmberDim, (active ? 2.0f : 1.2f) * s);
         u.Center(bx + vw * 0.5f, line + 8.0f * s, 12.5f, active ? kYellow : hover ? kText : kMuted, value == 0 ? std::string("NO") : Format("%d %%", value));
         if (hover && u.in.clicked) u.actions.push_back({HudActionType::UiVolume, i});
     }
@@ -3255,7 +3500,7 @@ float GraphicsPanel(const Ui& u, float x, float y, float w) {
     const float s = u.s;
     const GameSettings& settings = u.in.settings;
     const GraphicsOptions& g = settings.graphics;
-    const float h = 546.0f * s;
+    const float h = 618.0f * s;
     u.Panel(x, y, w, h, "GRÁFICOS", settings.Custom() ? "PERSONALIZADA" : Upper(Profile(settings.quality).name).c_str());
     const float ix = x + 18.0f * s, iw = w - 36.0f * s;
     float line = y + 40.0f * s;
@@ -3270,38 +3515,47 @@ float GraphicsPanel(const Ui& u, float x, float y, float w) {
             const float bx = ix + (bw + gap) * static_cast<float>(i);
             const bool active = current == values[i];
             const bool hover = u.Hover(bx, line, bw, bh);
-            Slanted(u, bx, line, bw, bh, active ? Rgba(255, 110, 24, 0.42f) : hover ? Rgba(255, 150, 40, 0.20f) : Rgba(40, 14, 4, 0.78f), active ? kYellow : hover ? kAmber : kAmberDim, (active ? 2.0f : 1.2f) * s);
+            Slanted(u, bx, line, bw, bh, active ? (u.curve > 0.0f ? Rgba(46, 12, 4, 0.86f) : Rgba(255, 110, 24, 0.42f)) : hover ? Rgba(255, 150, 40, 0.20f) : Rgba(40, 14, 4, 0.78f), active ? kYellow : hover ? kAmber : kAmberDim, (active ? 2.0f : 1.2f) * s);
             u.Center(bx + bw * 0.5f, line + 7.0f * s, 12.5f, active ? kYellow : hover ? kText : kMuted, labels[i]);
             if (hover && u.in.clicked && !active) u.actions.push_back({HudActionType::Graphics, static_cast<int>(option), 0, values[i]});
         }
         line += bh + 12.0f * s;
     };
-    static const char* const kScale[4] = {"50 %", "67 %", "75 %", "100 %"};
+    static const char* const kScale[kRenderScaleCount] = {"50 %", "67 %", "75 %", "100 %", "150 %", "200 %"};
     static const char* const kLevel[4] = {"BAJO", "MEDIO", "ALTO", "ULTRA"};
     static const char* const kHull[4] = {"NADA", "QUEMADO", "GRIETAS", "AGUJEROS"};
     static const int kSteps[4] = {0, 1, 2, 3};
-    choice("RESOLUCIÓN DE LA ESCENA", "lo que más alivia a la tarjeta", GraphicsOption::RenderScale, g.renderScale, kScale, kRenderScales);
-    choice("SUPERFICIES", "relieve de planetas y estrellas", GraphicsOption::Surfaces, g.surfaces, kLevel, kSteps);
+    choice("RESOLUCIÓN DE LA ESCENA", "menos, más rápida; más de 100 %, más fina", GraphicsOption::RenderScale, g.renderScale, kScale, kRenderScales, kRenderScaleCount);
+    // "SUPERFICIES" ya no se ensena: los astros se dibujan siempre con el perfil mas alto (main.cpp, applySettings)
+    // y el horneado de los planetas cercanos es lo que alivia de verdad. El valor se sigue guardando.
     choice("LUZ Y NEBULOSA", "pasos de la nube y luz fina", GraphicsOption::Lighting, g.lighting, kLevel, kSteps);
     choice("DAÑO DEL CASCO", "solo lo que se ve; el daño es el mismo", GraphicsOption::HullDamage, g.hullDamage, kHull, kSteps);
     static const char* const kDestruction[3] = {"SIMPLE", "DETALLADA", "MÁXIMA"};
     choice("DESTRUCCIÓN DE NAVES", "cómo se rompe una nave; pide procesador", GraphicsOption::Destruction, g.destruction, kDestruction, kSteps, 3);
+    static const char* const kBake[4] = {"NO", "MEDIO", "ALTO", "ULTRA"};
+    static const char* const kBakeAt[4] = {"4 RADIOS", "8 RADIOS", "16 RADIOS", "32 RADIOS"};
+    choice("PLANETAS CERCANOS", "su superficie se guarda en una textura: mucho más rápido de cerca", GraphicsOption::PlanetBake, g.planetBake, kBake, kSteps);
+    choice("DISTANCIA DEL GUARDADO", "a qué distancia del planeta empieza", GraphicsOption::BakeDistance, g.bakeDistance, kBakeAt, kSteps);
 
-    const auto toggle = [&](const char* name, bool on, GraphicsOption option) {
-        const float th = 30.0f * s;
-        const bool hover = u.Hover(ix, line, iw, th);
-        u.d->AddRectFilled(ImVec2(ix, line), ImVec2(ix + iw, line + th), hover ? Rgba(255, 150, 40, 0.16f) : Rgba(255, 150, 40, 0.05f));
-        u.d->AddRect(ImVec2(ix, line), ImVec2(ix + iw, line + th), hover ? kAmber : kAmberFaint);
-        u.Spaced(ix + 12.0f * s, line + 8.0f * s, 12.5f, hover ? kYellow : kText, name);
-        const float sw = 60.0f * s, sx = ix + iw - sw - 10.0f * s;
+    // Los si o no, de dos en dos: con las opciones del horneado ya no cabian uno debajo de otro.
+    const auto toggle = [&](const char* name, bool on, GraphicsOption option, int column) {
+        const float th = 30.0f * s, gap = 8.0f * s, tw = (iw - gap) * 0.5f, tx = ix + (tw + gap) * static_cast<float>(column);
+        const bool hover = u.Hover(tx, line, tw, th);
+        u.d->AddRectFilled(ImVec2(tx, line), ImVec2(tx + tw, line + th), hover ? Rgba(255, 150, 40, 0.16f) : Rgba(255, 150, 40, 0.05f));
+        u.d->AddRect(ImVec2(tx, line), ImVec2(tx + tw, line + th), hover ? kAmber : kAmberFaint);
+        u.Spaced(tx + 10.0f * s, line + 8.0f * s, 11.5f, hover ? kYellow : kText, name);
+        const float sw = 46.0f * s, sx = tx + tw - sw - 8.0f * s;
         Slanted(u, sx, line + 5.0f * s, sw, 20.0f * s, on ? Rgba(255, 110, 24, 0.55f) : Rgba(40, 14, 4, 0.9f), on ? kYellow : kAmberDim, 1.2f * s);
         u.Center(sx + sw * 0.5f, line + 7.0f * s, 12.0f, on ? kYellow : kMuted, on ? "SÍ" : "NO");
         if (hover && u.in.clicked) u.actions.push_back({HudActionType::Graphics, static_cast<int>(option)});
-        line += th + 6.0f * s;
+        if (column == 1) line += th + 6.0f * s;
     };
-    toggle("BLOOM", g.bloom, GraphicsOption::Bloom);
-    toggle("GRANO Y ABERRACIÓN", g.film, GraphicsOption::Film);
-    toggle("SOMBRAS DE LA NAVE", g.shadows, GraphicsOption::Shadows);
+    toggle("BLOOM", g.bloom, GraphicsOption::Bloom, 0);
+    toggle("GRANO Y ABERRACIÓN", g.film, GraphicsOption::Film, 1);
+    toggle("SOMBRAS DE LA NAVE", g.shadows, GraphicsOption::Shadows, 0);
+    toggle("CÁMARAS EN EL PUENTE", g.shipCameras, GraphicsOption::ShipCameras, 1);
+    toggle("SUAVIZADO TEMPORAL", g.taa, GraphicsOption::Taa, 0);
+    toggle("OCLUSIÓN AMBIENTAL", g.ambientOcclusion, GraphicsOption::AmbientOcclusion, 1);
 
     const float back = 220.0f * s;
     MenuButton(u, x + w - back - 18.0f * s, y + h - 52.0f * s, back, 38.0f * s, "VOLVER", "", "ESC", {HudActionType::MenuPage, static_cast<int>(MenuPage::Settings)}, 0);
@@ -3363,6 +3617,652 @@ void NetworkPanel(const Ui& u, float x, float y, float w) {
         const ImVec4 clip(ix, y + h - 104.0f * s, ix + iw, y + h - 60.0f * s);
         u.d->AddText(u.text, 12.0f * s, ImVec2(ix, y + h - 104.0f * s), kHot, n.status.c_str(), nullptr, iw, &clip);
     }
+    MenuButton(u, x + w - 238.0f * s, y + h - 52.0f * s, 220.0f * s, 38.0f * s, "VOLVER", "", "ESC", {HudActionType::MenuPage, static_cast<int>(MenuPage::Main)}, 0);
+}
+
+// --- Tripulante: el aspecto del jugador a pie ----------------------------------------------------
+
+ImU32 RgbColor(const Rgb& c, float alpha = 1.0f) { return Rgba(c[0], c[1], c[2], alpha); }
+
+// La figura de frente, en plano, con todo lo que se puede elegir. En el holograma se dibuja en
+// tonos de cian y semitransparente; en el puente, con sus colores de verdad.
+void AvatarPreview(const Ui& u, const AvatarLook& look, float cx, float feet, float tall, bool holo = false) {
+    const float hs = look.heightCm / 180.0f;
+    const float K = tall / (2.15f * (205.0f / 180.0f));  // pixeles por metro: la mas alta, con orejas largas, cabe
+    const float wb = AvatarBodyWidth(look);
+    const float g = look.gender / 100.0f;  // 0 femenino, 1 masculino
+    const float flicker = holo ? 0.85f + 0.15f * std::sin(static_cast<float>(u.in.clock) * 9.0f) : 1.0f;
+    const auto C = [&](const Rgb& c, float a = 1.0f) -> ImU32 {
+        if (!holo) return RgbColor(c, a);
+        const float lum = (0.30f * c[0] + 0.59f * c[1] + 0.11f * c[2]) / 255.0f;
+        return Rgba(static_cast<int>(50 + lum * 110), static_cast<int>(170 + lum * 80), 255, (0.30f + 0.55f * lum) * a * flicker);
+    };
+    const auto C3 = [&](int r, int gg, int b, float a = 1.0f) { return C(Rgb{static_cast<std::uint8_t>(r), static_cast<std::uint8_t>(gg), static_cast<std::uint8_t>(b)}, a); };
+    const auto P = [&](float bx, float by) { return ImVec2(cx + bx * K * wb, feet - by * K * hs); };
+    const auto box = [&](float bx, float by, float bw, float bh, ImU32 c, float round = 2.0f) {  // centro y medidas en metros
+        u.d->AddRectFilled(P(bx - bw * 0.5f, by + bh * 0.5f), P(bx + bw * 0.5f, by - bh * 0.5f), c, round * u.s);
+    };
+    const auto quad = [&](ImVec2 a, ImVec2 b, ImVec2 c, ImVec2 d, ImU32 col) { u.d->AddQuadFilled(a, b, c, d, col); };
+    const auto tri = [&](float x0, float y0, float x1, float y1, float x2, float y2, ImU32 col) { u.d->AddTriangleFilled(P(x0, y0), P(x1, y1), P(x2, y2), col); };
+    const auto line = [&](float x0, float y0, float x1, float y1, ImU32 col, float thick) { u.d->AddLine(P(x0, y0), P(x1, y1), col, thick * K * 0.01f); };
+    const auto ellipse = [&](float bx, float by, float rx, float ry, ImU32 col) { u.d->AddEllipseFilled(P(bx, by), ImVec2(rx * K * wb, ry * K * hs), col, 0.0f, 28); };
+    const auto curve = [&](float x0, float y0, float x1, float y1, float x2, float y2, ImU32 col, float thick) {
+        u.d->AddBezierQuadratic(P(x0, y0), P(x1, y1), P(x2, y2), col, thick * K * 0.01f, 20);
+    };
+
+    const AvatarRace race = look.race;
+    const bool human = race == AvatarRace::Human;
+    const ImU32 suit = C(look.suit), trim = C(look.trim), visor = C(look.visor);
+    const Rgb coatRgb = SkinTone(look.skin, race);
+    const ImU32 coat = C(coatRgb);
+    const ImU32 hair = C(PaletteColor(AvatarPaint::Hair, look.hairColor));
+    const ImU32 mark = C(PaletteColor(AvatarPaint::Marks, look.markColor), look.marks == AvatarMarks::Glow ? 1.0f : 0.85f);
+    const ImU32 dark = C3(15, 12, 10);
+    const bool closed = look.helmet == AvatarHelmet::Closed || look.helmet == AvatarHelmet::Crest;
+    const bool showHead = !closed;  // con el casco cerrado no se ve ni pelo, ni orejas, ni sombrero
+    const float sh = (0.20f + 0.05f * g), hip = (0.13f + 0.05f * (1.0f - g)), waist = 0.12f + 0.02f * g;
+    const float headY = 1.62f;
+
+    // --- Detras del cuerpo: cola, mochila, pelo largo y capucha ---
+    switch (race) {
+        case AvatarRace::Feline: curve(0.10f, 0.88f, 0.55f, 0.70f, 0.42f, 1.20f, coat, 4.0f); break;
+        case AvatarRace::Lupine: curve(0.10f, 0.88f, 0.40f, 0.75f, 0.45f, 0.45f, coat, 8.0f); break;
+        case AvatarRace::Vulpine:
+            curve(0.10f, 0.88f, 0.55f, 0.85f, 0.50f, 0.45f, coat, 11.0f);
+            ellipse(0.50f, 0.42f, 0.07f, 0.06f, C3(245, 240, 232));
+            break;
+        case AvatarRace::Leporid: ellipse(0.16f, 0.86f, 0.06f, 0.05f, C3(245, 240, 232)); break;
+        case AvatarRace::Saurian: u.d->AddTriangleFilled(P(0.04f, 0.95f), P(0.18f, 0.80f), P(0.60f, 0.04f), coat); break;
+        case AvatarRace::Avian:
+            for (int i = -2; i <= 2; ++i) tri(-0.05f + i * 0.03f, 0.90f, 0.05f + i * 0.03f, 0.90f, i * 0.10f, 0.50f, coat);
+            break;
+        case AvatarRace::Cervid: ellipse(0.0f, 0.90f, 0.05f, 0.05f, C3(245, 240, 232)); break;
+        default: break;
+    }
+    if (look.pack == AvatarPack::Backpack) box(0, 1.15f, 0.40f, 0.44f, C3(102, 107, 117));
+    if (look.pack == AvatarPack::Tanks) {
+        box(-0.16f, 1.15f, 0.12f, 0.50f, trim);
+        box(0.16f, 1.15f, 0.12f, 0.50f, trim);
+    }
+    if (showHead && look.hat != AvatarHat::Hood) {
+        if (look.hair == AvatarHair::Long) box(0, 1.47f, 0.30f, 0.36f, hair, 6.0f);
+        if (look.hair == AvatarHair::Ponytail) curve(0.08f, 1.70f, 0.22f, 1.60f, 0.16f, 1.36f, hair, 5.0f);
+        if (look.hair == AvatarHair::Braids) {
+            line(-0.12f, 1.62f, -0.14f, 1.30f, hair, 4.0f);
+            line(0.12f, 1.62f, 0.14f, 1.30f, hair, 4.0f);
+        }
+        if (look.hair == AvatarHair::Locks)
+            for (int i = -3; i <= 3; ++i) line(i * 0.035f, 1.66f, i * 0.045f, 1.36f, hair, 3.0f);
+        if (look.hair == AvatarHair::Bob || look.hair == AvatarHair::Blunt) box(0, 1.60f, 0.29f, 0.16f, hair, 6.0f);
+    }
+    if (showHead && look.hat == AvatarHat::Hood) ellipse(0, 1.63f, 0.17f, 0.18f, suit);
+
+    // --- El cuerpo segun el traje ---
+    const bool civilian = look.outfit == AvatarOutfit::Civilian;
+    const bool underwear = look.outfit == AvatarOutfit::Underwear;  // piel a la vista y la prenda encima
+    const ImU32 body = underwear ? coat : suit;
+    const ImU32 legs = civilian ? C3(50, 55, 70) : body;
+    box(-hip + 0.05f, 0.43f, 0.15f, 0.82f, legs);
+    box(hip - 0.05f, 0.43f, 0.15f, 0.82f, legs);
+    box(-hip + 0.05f, 0.07f, 0.19f, 0.14f, underwear ? coat : trim);
+    box(hip - 0.05f, 0.07f, 0.19f, 0.14f, underwear ? coat : trim);
+    // Torso en dos trapecios: de la cadera a la cintura y de la cintura a los hombros.
+    quad(P(-hip - 0.03f, 0.84f), P(hip + 0.03f, 0.84f), P(waist + 0.04f, 1.08f), P(-waist - 0.04f, 1.08f), body);
+    quad(P(-waist - 0.04f, 1.08f), P(waist + 0.04f, 1.08f), P(sh, 1.42f), P(-sh, 1.42f), body);
+    if (g < 0.45f && !underwear) {  // pecho: una sombra suave, sin mas
+        ellipse(-0.075f, 1.28f, 0.065f, 0.045f, C3(0, 0, 0, 0.16f * (0.45f - g) / 0.45f + 0.04f));
+        ellipse(0.075f, 1.28f, 0.065f, 0.045f, C3(0, 0, 0, 0.16f * (0.45f - g) / 0.45f + 0.04f));
+    }
+    if (!underwear) box(0, 0.84f, hip * 2 + 0.08f, 0.07f, trim);  // cinturon
+    // Brazos: de serie con manga larga; la ropa de calle los deja al aire desde el codo.
+    const float ax = sh + 0.04f;
+    for (const float side : {-1.0f, 1.0f}) {
+        box(side * ax, 1.12f, 0.11f, 0.60f, body);
+        if (civilian) box(side * ax, 0.95f, 0.10f, 0.28f, coat);
+        if (!underwear) box(side * ax, 1.42f, 0.16f, 0.08f, trim);
+        box(side * ax, 0.78f, 0.10f, 0.10f, look.helmet == AvatarHelmet::None || civilian || underwear ? coat : trim);
+    }
+    switch (look.outfit) {
+        case AvatarOutfit::Underwear:  // top sin mangas y pantalon corto a medio muslo
+            quad(P(-waist - 0.05f, 1.17f), P(waist + 0.05f, 1.17f), P(sh - 0.05f, 1.42f), P(-sh + 0.05f, 1.42f), trim);
+            quad(P(-hip - 0.04f, 0.90f), P(hip + 0.04f, 0.90f), P(waist + 0.04f, 1.01f), P(-waist - 0.04f, 1.01f), trim);
+            box(-hip + 0.05f, 0.80f, 0.16f, 0.22f, trim);
+            box(hip - 0.05f, 0.80f, 0.16f, 0.22f, trim);
+            break;
+        case AvatarOutfit::Engineer:
+            for (const float px : {-0.14f, -0.05f, 0.05f, 0.14f}) box(px, 0.80f, 0.06f, 0.07f, C3(120, 100, 70));
+            box(-hip + 0.05f, 0.45f, 0.13f, 0.08f, trim);
+            box(hip - 0.05f, 0.45f, 0.13f, 0.08f, trim);
+            break;
+        case AvatarOutfit::Command:
+            box(0, 1.38f, 0.26f, 0.06f, trim);
+            line(-sh + 0.03f, 1.40f, hip, 0.88f, trim, 3.5f);
+            box(-ax, 1.45f, 0.14f, 0.03f, C3(255, 210, 90));
+            box(ax, 1.45f, 0.14f, 0.03f, C3(255, 210, 90));
+            break;
+        case AvatarOutfit::Civilian:
+            quad(P(-sh, 1.42f), P(-0.06f, 1.42f), P(-0.06f, 0.86f), P(-hip - 0.03f, 0.86f), trim);
+            quad(P(0.06f, 1.42f), P(sh, 1.42f), P(hip + 0.03f, 0.86f), P(0.06f, 0.86f), trim);
+            break;
+        case AvatarOutfit::PilotJacket:
+            quad(P(-sh, 1.42f), P(-0.04f, 1.42f), P(-0.06f, 0.88f), P(-hip - 0.04f, 0.88f), C3(110, 70, 40));
+            quad(P(0.04f, 1.42f), P(sh, 1.42f), P(hip + 0.04f, 0.88f), P(0.06f, 0.88f), C3(110, 70, 40));
+            box(0, 1.41f, sh * 2 - 0.04f, 0.06f, C3(225, 210, 185), 6.0f);
+            break;
+        case AvatarOutfit::Science:
+            quad(P(-sh - 0.01f, 1.42f), P(-0.05f, 1.42f), P(-0.07f, 0.45f), P(-hip - 0.08f, 0.45f), C3(235, 238, 240));
+            quad(P(0.05f, 1.42f), P(sh + 0.01f, 1.42f), P(hip + 0.08f, 0.45f), P(0.07f, 0.45f), C3(235, 238, 240));
+            break;
+        default:
+            box(0, 1.25f, 0.30f, 0.14f, trim);
+            box(0.09f, 1.25f, 0.06f, 0.04f, visor);
+            break;
+    }
+    // --- Armadura por encima ---
+    const ImU32 steel = C3(140, 146, 156), steelDark = C3(80, 86, 96);
+    switch (look.armor) {
+        case AvatarArmor::LightVest:
+            box(0, 1.16f, sh * 1.7f, 0.46f, C3(70, 78, 70), 4.0f);
+            box(-0.07f, 1.08f, 0.08f, 0.08f, C3(55, 62, 55));
+            box(0.07f, 1.08f, 0.08f, 0.08f, C3(55, 62, 55));
+            break;
+        case AvatarArmor::Assault:
+            box(0, 1.20f, sh * 1.8f, 0.40f, steel, 5.0f);
+            ellipse(-ax, 1.40f, 0.10f, 0.06f, steelDark);
+            ellipse(ax, 1.40f, 0.10f, 0.06f, steelDark);
+            box(-hip + 0.05f, 0.45f, 0.16f, 0.10f, steel, 4.0f);
+            box(hip - 0.05f, 0.45f, 0.16f, 0.10f, steel, 4.0f);
+            break;
+        case AvatarArmor::Exo:
+            for (const float side : {-1.0f, 1.0f}) {
+                line(side * (hip - 0.05f), 0.10f, side * (hip - 0.05f), 0.84f, C3(230, 190, 60), 2.5f);
+                line(side * ax, 0.80f, side * ax, 1.42f, C3(230, 190, 60), 2.5f);
+                ellipse(side * (hip - 0.05f), 0.45f, 0.03f, 0.03f, C3(60, 60, 64));
+                ellipse(side * ax, 1.10f, 0.03f, 0.03f, C3(60, 60, 64));
+            }
+            line(0, 0.86f, 0, 1.42f, C3(230, 190, 60), 3.0f);
+            break;
+        case AvatarArmor::Void:
+            box(0, 1.14f, sh * 2.2f, 0.62f, C3(225, 228, 232), 8.0f);
+            for (const float side : {-1.0f, 1.0f}) {
+                box(side * ax, 0.80f, 0.14f, 0.14f, C3(200, 204, 210), 4.0f);
+                box(side * (hip - 0.05f), 0.09f, 0.21f, 0.18f, C3(200, 204, 210), 4.0f);
+            }
+            box(0, 1.20f, 0.12f, 0.10f, visor);
+            break;
+        case AvatarArmor::Alien:
+            box(0, 1.16f, sh * 1.8f, 0.50f, C3(60, 30, 80), 10.0f);
+            curve(-sh * 0.8f, 1.38f, 0, 0.95f, sh * 0.8f, 1.38f, C3(120, 255, 230), 2.0f);
+            curve(-sh * 0.6f, 1.00f, 0, 1.25f, sh * 0.6f, 1.00f, C3(120, 255, 230), 1.6f);
+            ellipse(-ax, 1.40f, 0.09f, 0.05f, C3(80, 40, 110));
+            ellipse(ax, 1.40f, 0.09f, 0.05f, C3(80, 40, 110));
+            break;
+        default: break;
+    }
+
+    // --- Cabeza ---
+    box(0, 1.47f, 0.12f, 0.08f, coat);  // cuello
+    if (closed) {
+        u.d->AddCircleFilled(P(0, 1.61f), 0.155f * wb * K, suit, 24);
+        box(0, 1.61f, 0.20f, 0.09f, visor);
+        box(0, 1.48f, 0.26f, 0.04f, trim);
+        if (look.helmet == AvatarHelmet::Crest) box(0, 1.78f, 0.04f, 0.10f, trim);
+        return;
+    }
+    // Orejas por detras de la cara.
+    const ImU32 inner = C3(240, 170, 170);
+    switch (race) {
+        case AvatarRace::Human: ellipse(-0.115f, 1.61f, 0.02f, 0.03f, coat); ellipse(0.115f, 1.61f, 0.02f, 0.03f, coat); break;
+        case AvatarRace::Feline:
+            for (const float sd : {-1.0f, 1.0f}) {
+                tri(sd * 0.03f, 1.72f, sd * 0.12f, 1.70f, sd * 0.10f, 1.85f, coat);
+                tri(sd * 0.055f, 1.725f, sd * 0.105f, 1.715f, sd * 0.095f, 1.81f, inner);
+            }
+            break;
+        case AvatarRace::Lupine:
+            for (const float sd : {-1.0f, 1.0f}) tri(sd * 0.03f, 1.72f, sd * 0.12f, 1.70f, sd * 0.09f, 1.90f, coat);
+            break;
+        case AvatarRace::Vulpine:
+            for (const float sd : {-1.0f, 1.0f}) {
+                tri(sd * 0.02f, 1.72f, sd * 0.14f, 1.68f, sd * 0.12f, 1.93f, coat);
+                tri(sd * 0.105f, 1.86f, sd * 0.135f, 1.86f, sd * 0.12f, 1.93f, C3(40, 30, 28));
+            }
+            break;
+        case AvatarRace::Leporid:
+            for (const float sd : {-1.0f, 1.0f}) {
+                ellipse(sd * 0.06f, 1.86f, 0.035f, 0.14f, coat);
+                ellipse(sd * 0.06f, 1.86f, 0.018f, 0.11f, inner);
+            }
+            break;
+        case AvatarRace::Saurian:
+            for (const float sd : {-1.0f, 1.0f}) tri(sd * 0.10f, 1.68f, sd * 0.10f, 1.56f, sd * 0.19f, 1.66f, C(PaletteColor(AvatarPaint::Marks, look.markColor)));
+            break;
+        case AvatarRace::Avian:
+            for (int i = -1; i <= 1; ++i) tri(i * 0.04f - 0.02f, 1.72f, i * 0.04f + 0.02f, 1.72f, i * 0.06f, 1.88f, hair);
+            break;
+        case AvatarRace::Cervid:
+            for (const float sd : {-1.0f, 1.0f}) {
+                ellipse(sd * 0.14f, 1.66f, 0.05f, 0.02f, coat);
+                const ImU32 antler = C3(150, 115, 80);
+                line(sd * 0.05f, 1.72f, sd * 0.12f, 1.95f, antler, 2.2f);
+                line(sd * 0.09f, 1.84f, sd * 0.17f, 1.88f, antler, 1.8f);
+                line(sd * 0.11f, 1.91f, sd * 0.06f, 1.99f, antler, 1.6f);
+            }
+            break;
+        default: break;
+    }
+    // La cara segun su forma.
+    switch (look.face) {
+        case AvatarFace::Round: ellipse(0, headY, 0.125f, 0.12f, coat); break;
+        case AvatarFace::Long: ellipse(0, headY, 0.10f, 0.14f, coat); break;
+        case AvatarFace::Square: box(0, headY, 0.23f, 0.24f, coat, 10.0f); break;
+        case AvatarFace::Angular:
+            ellipse(0, headY + 0.02f, 0.115f, 0.11f, coat);
+            tri(-0.11f, headY, 0.11f, headY, 0, headY - 0.13f, coat);
+            break;
+        case AvatarFace::Heart:
+            ellipse(0, headY + 0.02f, 0.12f, 0.11f, coat);
+            tri(-0.11f, headY + 0.01f, 0.11f, headY + 0.01f, 0, headY - 0.12f, coat);
+            break;
+        default: ellipse(0, headY, 0.11f, 0.13f, coat); break;
+    }
+    // Hocico o pico.
+    if (race == AvatarRace::Lupine || race == AvatarRace::Vulpine || race == AvatarRace::Saurian)
+        ellipse(0, headY - 0.06f, 0.055f, 0.04f, race == AvatarRace::Saurian ? coat : C3(245, 238, 228));
+    if (race == AvatarRace::Avian) tri(-0.03f, headY - 0.02f, 0.03f, headY - 0.02f, 0, headY - 0.09f, C3(240, 170, 50));
+    if (race == AvatarRace::Feline || race == AvatarRace::Leporid || race == AvatarRace::Cervid) ellipse(0, headY - 0.045f, 0.018f, 0.012f, C3(200, 110, 110));
+    // Marcas de piel, pelaje, escamas o plumas.
+    switch (look.marks) {
+        case AvatarMarks::Stripes:
+            for (const float sd : {-1.0f, 1.0f})
+                for (int i = 0; i < 3; ++i) line(sd * 0.11f, headY + 0.04f - i * 0.035f, sd * 0.06f, headY + 0.03f - i * 0.03f, mark, 1.6f);
+            line(0, headY + 0.12f, 0, headY + 0.07f, mark, 1.8f);
+            break;
+        case AvatarMarks::Spots:
+            for (int i = 0; i < 7; ++i) ellipse(std::sin(i * 2.4f) * 0.08f, headY + std::cos(i * 1.7f) * 0.07f, 0.012f, 0.012f, mark);
+            break;
+        case AvatarMarks::Mask: box(0, headY + 0.01f, 0.22f, 0.05f, mark, 8.0f); break;
+        case AvatarMarks::Gradient: ellipse(0, headY - 0.07f, 0.09f, 0.05f, mark); break;
+        case AvatarMarks::Tribal:
+            for (const float sd : {-1.0f, 1.0f}) {
+                line(sd * 0.03f, headY - 0.02f, sd * 0.06f, headY - 0.05f, mark, 1.5f);
+                line(sd * 0.06f, headY - 0.05f, sd * 0.09f, headY - 0.02f, mark, 1.5f);
+            }
+            break;
+        case AvatarMarks::Glow:
+            for (const float sd : {-1.0f, 1.0f}) {
+                line(sd * 0.04f, headY + 0.05f, sd * 0.09f, headY - 0.06f, C(PaletteColor(AvatarPaint::Marks, look.markColor), 0.25f), 5.0f);
+                line(sd * 0.04f, headY + 0.05f, sd * 0.09f, headY - 0.06f, mark, 1.6f);
+            }
+            break;
+        default: break;
+    }
+    // Ojos.
+    const ImU32 iris = C(PaletteColor(AvatarPaint::Eyes, look.eyeColor));
+    if (look.helmet == AvatarHelmet::Visor) box(0, 1.62f, 0.20f, 0.06f, visor);
+    else {
+        for (const float sd : {-1.0f, 1.0f}) {
+            const float ex = sd * 0.045f, ey = headY + 0.01f;
+            switch (look.eyes) {
+                case AvatarEyes::Round: ellipse(ex, ey, 0.017f, 0.017f, iris); break;
+                case AvatarEyes::Narrow: ellipse(ex, ey, 0.024f, 0.007f, iris); break;
+                case AvatarEyes::Large: ellipse(ex, ey, 0.026f, 0.019f, iris); break;
+                case AvatarEyes::Slit:
+                    ellipse(ex, ey, 0.022f, 0.014f, iris);
+                    ellipse(ex, ey, 0.004f, 0.012f, dark);
+                    break;
+                case AvatarEyes::Hooded:
+                    ellipse(ex, ey, 0.022f, 0.011f, iris);
+                    line(ex - 0.025f, ey + 0.012f, ex + 0.025f, ey + 0.004f, dark, 1.4f);
+                    break;
+                default: ellipse(ex, ey, 0.022f, 0.012f, iris); break;
+            }
+            if (look.eyes != AvatarEyes::Slit) ellipse(ex, ey, 0.006f, 0.006f, dark);
+        }
+    }
+    line(-0.025f, headY - 0.075f, 0.025f, headY - 0.075f, C3(90, 50, 45), 1.2f);  // boca
+    // Rasgos.
+    switch (look.trait) {
+        case AvatarTrait::Freckles:
+            for (int i = 0; i < 6; ++i) ellipse((i < 3 ? -1.0f : 1.0f) * (0.05f + (i % 3) * 0.015f), headY - 0.025f + (i % 2) * 0.01f, 0.004f, 0.004f, C3(150, 90, 60));
+            break;
+        case AvatarTrait::Scar: line(0.02f, headY + 0.06f, 0.08f, headY - 0.04f, C3(200, 120, 120), 1.4f); break;
+        case AvatarTrait::Fangs:
+            tri(-0.02f, headY - 0.075f, -0.01f, headY - 0.075f, -0.015f, headY - 0.10f, C3(250, 250, 245));
+            tri(0.01f, headY - 0.075f, 0.02f, headY - 0.075f, 0.015f, headY - 0.10f, C3(250, 250, 245));
+            break;
+        case AvatarTrait::SmallHorns:
+            tri(-0.08f, headY + 0.10f, -0.04f, headY + 0.11f, -0.07f, headY + 0.19f, C3(225, 215, 195));
+            tri(0.04f, headY + 0.11f, 0.08f, headY + 0.10f, 0.07f, headY + 0.19f, C3(225, 215, 195));
+            break;
+        case AvatarTrait::Whiskers:
+            for (const float sd : {-1.0f, 1.0f})
+                for (int i = 0; i < 3; ++i) line(sd * 0.04f, headY - 0.05f, sd * 0.17f, headY - 0.03f - i * 0.025f, C3(240, 240, 235, 0.8f), 0.8f);
+            break;
+        case AvatarTrait::Piercings:
+            ellipse(-0.118f, 1.58f, 0.008f, 0.008f, C3(255, 210, 90));
+            ellipse(0.118f, 1.58f, 0.008f, 0.008f, C3(255, 210, 90));
+            break;
+        default: break;
+    }
+    // Pelo por encima, si el sombrero lo deja.
+    const bool hatCovers = look.hat == AvatarHat::Beanie || look.hat == AvatarHat::Hood;
+    if (!hatCovers) {
+        switch (look.hair) {
+            case AvatarHair::Bald: break;
+            case AvatarHair::Shaved: ellipse(0, 1.70f, 0.115f, 0.05f, C(PaletteColor(AvatarPaint::Hair, look.hairColor), 0.45f)); break;
+            case AvatarHair::Mohawk: box(0, 1.77f, 0.04f, 0.12f, hair, 3.0f); break;
+            case AvatarHair::Bun:
+                ellipse(0, 1.71f, 0.125f, 0.06f, hair);
+                ellipse(0, 1.80f, 0.05f, 0.045f, hair);
+                break;
+            case AvatarHair::Afro: ellipse(0, 1.73f, 0.15f, 0.09f, hair); break;
+            default: ellipse(0, 1.71f, 0.125f, 0.065f, hair); break;
+        }
+    }
+    // Sombrero.
+    switch (look.hat) {
+        case AvatarHat::Cap:
+            ellipse(0, 1.73f, 0.125f, 0.06f, suit);
+            box(0.10f, 1.70f, 0.14f, 0.02f, trim, 4.0f);
+            break;
+        case AvatarHat::Beret: ellipse(-0.03f, 1.75f, 0.15f, 0.04f, trim); break;
+        case AvatarHat::WideBrim:
+            ellipse(0, 1.72f, 0.26f, 0.03f, C3(120, 85, 55));
+            box(0, 1.78f, 0.17f, 0.10f, C3(120, 85, 55), 6.0f);
+            box(0, 1.745f, 0.17f, 0.02f, trim);
+            break;
+        case AvatarHat::Beanie:
+            ellipse(0, 1.72f, 0.128f, 0.08f, suit);
+            box(0, 1.685f, 0.25f, 0.035f, trim, 3.0f);
+            break;
+        case AvatarHat::Bandana:
+            box(0, 1.70f, 0.24f, 0.035f, C3(190, 40, 40), 3.0f);
+            tri(0.11f, 1.71f, 0.11f, 1.69f, 0.20f, 1.64f, C3(190, 40, 40));
+            break;
+        case AvatarHat::Hood: ellipse(0, 1.74f, 0.15f, 0.06f, suit); break;
+        default: break;
+    }
+}
+
+// Lo que hay detras de la figura en cada escenario: un holograma en el espacio, el puente de mando
+// de la nave inicial o una tormenta en un planeta.
+void AvatarBackdrop(const Ui& u, AvatarScene scene, float x, float y, float w, float h) {
+    const float s = u.s, t = static_cast<float>(u.in.clock);
+    ImDrawList* d = u.d;
+    d->PushClipRect(ImVec2(x, y), ImVec2(x + w, y + h), true);
+    const auto stars = [&](float top, float bottom, int count) {
+        for (int i = 0; i < count; ++i) {
+            const std::uint32_t hsh = static_cast<std::uint32_t>(i) * 2654435761u;
+            const float sx = x + (hsh % 1000) / 1000.0f * w, sy = top + ((hsh >> 10) % 1000) / 1000.0f * (bottom - top);
+            const float a = 0.35f + 0.65f * (((hsh >> 20) % 100) / 100.0f) * (0.7f + 0.3f * std::sin(t * 1.3f + i));
+            d->AddCircleFilled(ImVec2(sx, sy), (i % 7 == 0 ? 1.4f : 0.8f) * s, Rgba(255, 240, 220, a));
+        }
+    };
+    switch (scene) {
+        case AvatarScene::Hologram: {
+            d->AddRectFilledMultiColor(ImVec2(x, y), ImVec2(x + w, y + h), Rgba(4, 6, 16), Rgba(10, 6, 14), Rgba(30, 12, 6), Rgba(6, 8, 20));
+            d->AddCircleFilled(ImVec2(x + w * 0.78f, y + h * 0.28f), w * 0.45f, Rgba(255, 120, 40, 0.07f), 48);  // la Nebulosa Naranja al fondo
+            stars(y, y + h, 90);
+            // El proyector: un disco y el cono de luz.
+            const float cx = x + w * 0.5f, base = y + h - 34.0f * s;
+            d->AddTriangleFilled(ImVec2(cx, base), ImVec2(cx - w * 0.36f, y + 30.0f * s), ImVec2(cx + w * 0.36f, y + 30.0f * s), Rgba(90, 225, 255, 0.05f));
+            d->AddEllipseFilled(ImVec2(cx, base + 6.0f * s), ImVec2(w * 0.30f, 10.0f * s), Rgba(30, 60, 80, 0.9f));
+            d->AddEllipse(ImVec2(cx, base + 6.0f * s), ImVec2(w * 0.30f, 10.0f * s), Rgba(90, 225, 255, 0.8f), 0.0f, 40, 1.5f * s);
+            break;
+        }
+        case AvatarScene::Bridge: {
+            d->AddRectFilledMultiColor(ImVec2(x, y), ImVec2(x + w, y + h), Rgba(22, 20, 22), Rgba(22, 20, 22), Rgba(10, 9, 10), Rgba(10, 9, 10));
+            // El ventanal: estrellas y la nebulosa, con montantes.
+            const float wy0 = y + 20.0f * s, wy1 = y + h * 0.55f;
+            d->AddRectFilledMultiColor(ImVec2(x + 14.0f * s, wy0), ImVec2(x + w - 14.0f * s, wy1), Rgba(4, 4, 12), Rgba(30, 10, 6), Rgba(60, 22, 8), Rgba(8, 6, 16));
+            d->PushClipRect(ImVec2(x + 14.0f * s, wy0), ImVec2(x + w - 14.0f * s, wy1), true);
+            stars(wy0, wy1, 60);
+            d->AddCircleFilled(ImVec2(x + w * 0.70f, wy1), w * 0.35f, Rgba(255, 130, 40, 0.10f), 48);
+            d->PopClipRect();
+            for (int i = 0; i <= 4; ++i) {
+                const float mx = x + 14.0f * s + (w - 28.0f * s) * i / 4.0f;
+                d->AddLine(ImVec2(mx, wy0), ImVec2(mx, wy1), Rgba(60, 58, 60), 4.0f * s);
+            }
+            d->AddRect(ImVec2(x + 14.0f * s, wy0), ImVec2(x + w - 14.0f * s, wy1), Rgba(70, 68, 70), 0.0f, 0, 5.0f * s);
+            // Suelo en perspectiva y los puestos a los lados, con sus luces ambar.
+            const float floorY = y + h - 30.0f * s;
+            d->AddQuadFilled(ImVec2(x, floorY - 50.0f * s), ImVec2(x + w, floorY - 50.0f * s), ImVec2(x + w, y + h), ImVec2(x, y + h), Rgba(34, 32, 34));
+            for (int i = 0; i < 6; ++i) d->AddLine(ImVec2(x + w * 0.5f, floorY - 50.0f * s), ImVec2(x + w * (i / 5.0f), y + h), Rgba(255, 150, 40, 0.06f), 1.0f * s);
+            for (const float side : {0.0f, 1.0f}) {
+                const float px = side == 0.0f ? x : x + w - 60.0f * s;
+                d->AddRectFilled(ImVec2(px, floorY - 80.0f * s), ImVec2(px + 60.0f * s, floorY - 20.0f * s), Rgba(48, 46, 50), 4.0f * s);
+                for (int k = 0; k < 4; ++k)
+                    d->AddRectFilled(ImVec2(px + 8.0f * s + k * 12.0f * s, floorY - 70.0f * s), ImVec2(px + 16.0f * s + k * 12.0f * s, floorY - 64.0f * s), Rgba(255, 170, 40, 0.5f + 0.5f * std::sin(t * 2.0f + k + side * 3.0f)));
+            }
+            d->AddEllipseFilled(ImVec2(x + w * 0.5f, floorY + 4.0f * s), ImVec2(w * 0.22f, 7.0f * s), Rgba(0, 0, 0, 0.5f));
+            break;
+        }
+        case AvatarScene::PlanetStorm: {
+            d->AddRectFilledMultiColor(ImVec2(x, y), ImVec2(x + w, y + h), Rgba(30, 26, 40), Rgba(30, 26, 40), Rgba(70, 50, 40), Rgba(70, 50, 40));
+            if (std::fmod(t, 4.0f) < 0.12f) d->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), Rgba(220, 220, 255, 0.25f));
+            for (int i = 0; i < 80; ++i) {
+                const float rx = x + std::fmod(i * 37.0f * s + t * 60.0f * s, w), ry = y + std::fmod(i * 53.0f * s + t * 420.0f * s, h);
+                d->AddLine(ImVec2(rx, ry), ImVec2(rx - 4.0f * s, ry + 14.0f * s), Rgba(180, 190, 220, 0.35f), 1.0f * s);
+            }
+            d->AddRectFilled(ImVec2(x, y + h - 40.0f * s), ImVec2(x + w, y + h), Rgba(50, 40, 34));
+            break;
+        }
+        default: break;
+    }
+    d->PopClipRect();
+}
+
+void AvatarPanel(const Ui& u, float x, float y, float w) {
+    const float s = u.s;
+    const AvatarLook& look = u.in.settings.look;
+    const float h = 600.0f * s;
+    u.Panel(x, y, w, h, "TRIPULANTE", "ASPECTO");
+    // A la izquierda, la figura en su escenario; debajo, los escenarios. A la derecha, las pestañas.
+    const float px = x + 18.0f * s, py = y + 42.0f * s, pw = std::min(w * 0.40f, 340.0f * s), ph = h - 42.0f * s - 120.0f * s;
+    const AvatarScene scene = u.in.avatarScene == AvatarScene::PlanetStorm && !kPlanetSceneReady ? AvatarScene::Hologram : u.in.avatarScene;
+    AvatarBackdrop(u, scene, px, py, pw, ph);
+    const bool holo = scene == AvatarScene::Hologram;
+    const float feet = py + ph - (holo ? 30.0f : 26.0f) * s;
+    if (u.in.avatarImage) {
+        // El tripulante de Blender en 3D (main.cpp lo pinta en una vista cuadrada): se recorta a lo ancho.
+        const float side = ph, cut = std::max(0.0f, (1.0f - pw / side) * 0.5f);
+        // En el holograma, translucido y con un leve parpadeo; en el puente, macizo.
+        const float alpha = holo ? 0.72f + 0.08f * std::sin(static_cast<float>(u.in.clock) * 9.0f) : 1.0f;
+        u.d->AddImage(ImTextureRef(static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(u.in.avatarImage))), ImVec2(px, py), ImVec2(px + pw, py + ph), ImVec2(cut, 0.0f), ImVec2(1.0f - cut, 1.0f),
+                      Rgba(255, 255, 255, alpha));
+    } else {
+        AvatarPreview(u, look, px + pw * 0.5f, feet, ph - 20.0f * s, holo);  // sin modelo: el dibujo en plano
+    }
+    if (holo)  // lineas de barrido del holograma
+        for (float sy = py + std::fmod(static_cast<float>(u.in.clock) * 30.0f * s, 6.0f * s); sy < feet; sy += 6.0f * s)
+            u.d->AddLine(ImVec2(px + pw * 0.2f, sy), ImVec2(px + pw * 0.8f, sy), Rgba(90, 225, 255, 0.06f), 1.0f * s);
+    u.d->AddRect(ImVec2(px, py), ImVec2(px + pw, py + ph), kAmberDim, 6.0f * s);
+    u.Label(px + 8.0f * s, py + ph - 18.0f * s, 11.5f, kMuted, Format("%d cm", look.heightCm));
+
+    // Los tres escenarios. El del planeta espera a que se pueda pisar uno.
+    static const char* kScenes[] = {"HOLOGRAMA", "PUENTE", "PLANETA"};
+    const float sw = (pw - 12.0f * s) / 3.0f, sy = py + ph + 10.0f * s;
+    bool planetHover = false;
+    for (int i = 0; i < 3; ++i) {
+        const float sx = px + i * (sw + 6.0f * s);
+        const bool ready = i != static_cast<int>(AvatarScene::PlanetStorm) || kPlanetSceneReady;
+        u.Pill(sx, sy, sw, 30.0f * s, ready ? kScenes[i] : "PLANETA ×", {HudActionType::Look, static_cast<int>(AvatarField::Scene), 0, i}, ready, static_cast<int>(scene) == i);
+        if (!ready && u.Hover(sx, sy, sw, 30.0f * s)) planetHover = true;
+    }
+    const char* sceneNote = planetHover ? "Tormenta en un planeta: llegará cuando puedas pisar planetas."
+                          : scene == AvatarScene::Bridge ? "En el puente de mando de tu nave."
+                                                         : "Un holograma en medio del espacio.";
+    u.Label(px, sy + 38.0f * s, 11.5f, planetHover ? kHot : kMuted, sceneNote);
+
+    // Pestañas.
+    const float ix = px + pw + 22.0f * s, iw = x + w - 18.0f * s - ix;
+    static const char* kTabs[] = {"CUERPO", "CARA", "PELO Y MARCAS", "EQUIPO", "COLORES"};
+    {
+        float tx = ix;
+        for (int i = 0; i < static_cast<int>(AvatarTab::Count); ++i) {
+            const float tw = u.Width(12.0f, kTabs[i]) + 22.0f * s;
+            u.Pill(tx, py, tw, 28.0f * s, kTabs[i], {HudActionType::Look, static_cast<int>(AvatarField::Tab), 0, i}, true, static_cast<int>(u.in.avatarTab) == i);
+            tx += tw + 6.0f * s;
+        }
+    }
+    float line = py + 42.0f * s;
+    const float rowH = 30.0f * s, labelW = 150.0f * s;
+    const auto cycle = [&](const std::string& name, AvatarField field, int value, int count, const std::string& shown) {
+        u.Label(ix, line + 6.0f * s, 13.0f, kMuted, name);
+        const float bx = ix + labelW, bw = iw - labelW;
+        u.Pill(bx, line, 34.0f * s, rowH, "<", {HudActionType::Look, static_cast<int>(field), 0, (value + count - 1) % count});
+        u.Center(bx + bw * 0.5f, line + 6.0f * s, 14.0f, kText, shown);
+        u.Pill(bx + bw - 34.0f * s, line, 34.0f * s, rowH, ">", {HudActionType::Look, static_cast<int>(field), 0, (value + 1) % count});
+        line += rowH + 6.0f * s;
+    };
+    const auto swatches = [&](const std::string& name, AvatarField field, int count, const std::function<Rgb(int)>& color, int chosen) {
+        u.Label(ix, line + 6.0f * s, 13.0f, kMuted, name);
+        const float bx = ix + labelW, gap = 6.0f * s;
+        const float side = std::min(26.0f * s, (iw - labelW - gap * (count - 1)) / count);
+        for (int i = 0; i < count; ++i) {
+            const float sx = bx + i * (side + gap), sy2 = line + (rowH - side) * 0.5f;
+            const bool hover = u.Hover(sx, sy2, side, side);
+            u.d->AddRectFilled(ImVec2(sx, sy2), ImVec2(sx + side, sy2 + side), RgbColor(color(i)), 4.0f * s);
+            if (i == chosen || hover) u.d->AddRect(ImVec2(sx - 3.0f * s, sy2 - 3.0f * s), ImVec2(sx + side + 3.0f * s, sy2 + side + 3.0f * s), i == chosen ? kYellow : kAmberDim, 5.0f * s, 0, 2.0f * s);
+            if (hover && u.in.clicked) u.actions.push_back({HudActionType::Look, static_cast<int>(field), 0, i});
+        }
+        line += rowH + 8.0f * s;
+    };
+    // Una barra: se arrastra con el raton (o se pulsa donde se quiera) y los botones la mueven a pasos.
+    const auto slider = [&](const std::string& name, AvatarField field, int value, int lo, int hi, int step, const std::string& shown) {
+        u.Label(ix, line + 6.0f * s, 13.0f, kMuted, name);
+        const float bx = ix + labelW, bw = iw - labelW;
+        const int id = static_cast<int>(field);
+        u.Pill(bx, line, 34.0f * s, rowH, "-", {HudActionType::Look, id, 0, std::max(value - step, lo)}, value > lo);
+        u.Pill(bx + bw - 34.0f * s, line, 34.0f * s, rowH, "+", {HudActionType::Look, id, 0, std::min(value + step, hi)}, value < hi);
+        const float tx = bx + 44.0f * s, tw = bw - 88.0f * s;
+        const double fill = (value - lo) / double(hi - lo);
+        const bool over = u.Hover(tx - 5.0f * s, line, tw + 10.0f * s, rowH), dragged = u.in.avatarDrag == id && u.in.mouseDown;
+        u.Center(bx + bw * 0.5f, line - 1.0f * s, 11.5f, kText, shown);
+        u.Segments(tx, line + rowH * 0.5f + 3.0f * s, tw, 7.0f * s, fill, kAmber);
+        const float knob = tx + tw * static_cast<float>(fill);
+        u.d->AddRectFilled(ImVec2(knob - 2.5f * s, line + rowH * 0.5f - 1.0f * s), ImVec2(knob + 2.5f * s, line + rowH * 0.5f + 14.0f * s), over || dragged ? kYellow : kText, 2.0f * s);
+        if ((over && u.in.clicked) || dragged) {
+            const float at = std::clamp((u.Mouse().x - tx) / tw, 0.0f, 1.0f);
+            const int to = lo + static_cast<int>(std::lround(at * static_cast<float>(hi - lo)));
+            if (to != value || u.in.clicked) u.actions.push_back({HudActionType::Look, id, 1, to});
+        }
+        line += rowH + 6.0f * s;
+    };
+    const auto n = [](auto e) { return static_cast<int>(e); };
+    const std::string coat = CoatName(look.race);
+    std::string coatLower = coat;
+    if (!coatLower.empty()) coatLower[0] = static_cast<char>(coatLower[0] - 'A' + 'a');
+    switch (u.in.avatarTab) {
+        case AvatarTab::Body: {
+            static const char* kParts[] = {"GENERAL", "TORSO", "PIERNAS", "COLUMNA"};
+            const int part = n(u.in.avatarPart);
+            const float tw = (iw - 18.0f * s) / 4.0f;
+            for (int i = 0; i < n(AvatarPart::Count); ++i)
+                u.Pill(ix + i * (tw + 6.0f * s), line, tw, 26.0f * s, kParts[i], {HudActionType::Look, n(AvatarField::Part), 0, i}, true, part == i);
+            line += 36.0f * s;
+            if (u.in.avatarPart == AvatarPart::General) {
+                cycle("Raza", AvatarField::Race, n(look.race), n(AvatarRace::Count), Name(look.race));
+                slider("Género aparente", AvatarField::Gender, look.gender, 0, 100, 5, GenderName(look.gender));
+                cycle("Complexión", AvatarField::Build, n(look.build), n(AvatarBuild::Count), IsBuildPreset(look) ? Name(look.build) : "A medida");
+                slider("Altura", AvatarField::Height, look.heightCm, kAvatarMinCm, kAvatarMaxCm, 1, Format("%d cm", look.heightCm));
+            }
+            for (int i = n(kPartSliders[part][0]); i < n(kPartSliders[part][1]); ++i) {
+                const auto which = static_cast<AvatarSlider>(i);
+                const int value = look.Slider(which);
+                slider(Name(which), static_cast<AvatarField>(n(AvatarField::BodyFirst) + i), value, 0, 100, 5, value == 50 ? std::string("0") : Format("%+d", value - 50));
+            }
+            if (u.in.avatarPart == AvatarPart::General) {
+                swatches(coat, AvatarField::Skin, kSkinTones, [&](int i) { return SkinTone(i, look.race); }, look.skin);
+                break;
+            }
+            if (u.in.avatarPart == AvatarPart::Spine) {
+                u.Label(ix, line + 2.0f * s, 11.5f, kMuted, "Hacia la derecha, la curva se marca; hacia la izquierda, se endereza.");
+                line += 20.0f * s;
+            }
+            u.Pill(ix, line + 4.0f * s, 200.0f * s, rowH, "RESTABLECER", {HudActionType::Look, n(AvatarField::ResetPart), 0, part});
+            break;
+        }
+        case AvatarTab::Face:
+            cycle("Cara", AvatarField::Face, n(look.face), n(AvatarFace::Count), Name(look.face));
+            cycle("Ojos", AvatarField::Eyes, n(look.eyes), n(AvatarEyes::Count), Name(look.eyes));
+            swatches("Color de ojos", AvatarField::EyeColor, kPaletteSize, [](int i) { return PaletteColor(AvatarPaint::Eyes, i); }, look.eyeColor);
+            cycle("Cejas", AvatarField::Brows, n(look.brows), n(AvatarBrows::Count), Name(look.brows));
+            cycle("Pestañas", AvatarField::Lashes, n(look.lashes), n(AvatarLashes::Count), Name(look.lashes));
+            cycle("Arrugas", AvatarField::Wrinkles, n(look.wrinkles), n(AvatarWrinkles::Count), Name(look.wrinkles));
+            cycle("Rasgo", AvatarField::Trait, n(look.trait), n(AvatarTrait::Count), Name(look.trait));
+            break;
+        case AvatarTab::Hair: {
+            static const char* kHairPages[] = {"ESTILO Y COLOR", "MECHONES"};
+            const float hw = (iw - 6.0f * s) / 2.0f;
+            for (int i = 0; i < n(AvatarHairPage::Count); ++i)
+                u.Pill(ix + i * (hw + 6.0f * s), line, hw, 26.0f * s, kHairPages[i], {HudActionType::Look, n(AvatarField::HairPage), 0, i}, true, n(u.in.avatarHairPage) == i);
+            line += 36.0f * s;
+            if (u.in.avatarHairPage == AvatarHairPage::Locks) {
+                // Mechones: cada uno es un punto de la cabeza y hacia donde se empuja el pelo de alrededor.
+                const int which = std::clamp(u.in.avatarLock, 0, kHairLocks - 1);
+                const HairLock& lock = look.locks[static_cast<std::size_t>(which)];
+                // Los cuatro mechones (con * los que ya estan movidos) y, al lado, el boton de devolver el elegido a su sitio.
+                const float lw = (iw - 6.0f * kHairLocks * s) / (kHairLocks + 2);
+                for (int i = 0; i < kHairLocks; ++i)
+                    u.Pill(ix + i * (lw + 6.0f * s), line, lw, 26.0f * s, Format("%d%s", i + 1, look.locks[static_cast<std::size_t>(i)].Active() ? "*" : ""), {HudActionType::Look, n(AvatarField::HairLockPick), 0, i}, true, which == i);
+                u.Pill(ix + kHairLocks * (lw + 6.0f * s), line, lw * 2.0f, 26.0f * s, "RESTABLECER", {HudActionType::Look, n(AvatarField::HairLockReset), 0, which}, lock.Active());
+                line += 36.0f * s;
+                if (!(look.hair != AvatarHair::Shaved && look.hair != AvatarHair::Mohawk && look.hair != AvatarHair::Locks && look.hair != AvatarHair::Bun && look.hair != AvatarHair::Bald)) {
+                    u.Label(ix, line, 11.5f, kHot, "Este peinado no se puede mover: elige uno de malla (Corto, Largo, Afro...).");
+                    line += 24.0f * s;
+                }
+                const auto bar = [&](const char* name, HairLockBar b, int value, const std::string& shown) {
+                    slider(name, static_cast<AvatarField>(n(AvatarField::LockFirst) + which * n(HairLockBar::Count) + n(b)), value, 0, 100, 5, shown);
+                };
+                const auto signedShown = [](int v) { return v == 50 ? std::string("0") : Format("%+d", v - 50); };
+                bar("Punto: izq.–der.", HairLockBar::AtSide, lock.at[0], signedShown(lock.at[0]));
+                bar("Punto: altura", HairLockBar::AtHeight, lock.at[1], Format("%d", lock.at[1]));
+                bar("Punto: delante", HairLockBar::AtFront, lock.at[2], signedShown(lock.at[2]));
+                bar("Empuje: lados", HairLockBar::PushSide, lock.push[0], signedShown(lock.push[0]));
+                bar("Empuje: arriba", HairLockBar::PushUp, lock.push[1], signedShown(lock.push[1]));
+                bar("Empuje: delante", HairLockBar::PushFront, lock.push[2], signedShown(lock.push[2]));
+                bar("Grosor", HairLockBar::Radius, lock.radius, Format("%d", lock.radius));
+                cycle("Simétrico", static_cast<AvatarField>(n(AvatarField::LockFirst) + which * n(HairLockBar::Count) + n(HairLockBar::Mirror)), lock.mirror, 2, lock.mirror ? "Sí, en los dos lados" : "No");
+                break;
+            }
+            cycle("Peinado", AvatarField::Hair, n(look.hair), n(AvatarHair::Count), Name(look.hair));
+            swatches("Color de pelo", AvatarField::HairColor, kPaletteSize, [](int i) { return PaletteColor(AvatarPaint::Hair, i); }, look.hairColor);
+            cycle("Marcas de " + coatLower, AvatarField::Marks, n(look.marks), n(AvatarMarks::Count), Name(look.marks));
+            swatches("Color de marcas", AvatarField::MarkColor, kPaletteSize, [](int i) { return PaletteColor(AvatarPaint::Marks, i); }, look.markColor);
+            break;
+        }
+        case AvatarTab::Gear: {
+            cycle("Ropa", AvatarField::Outfit, n(look.outfit), n(AvatarOutfit::Count), Name(look.outfit));
+            cycle("Sombrero", AvatarField::Hat, n(look.hat), n(AvatarHat::Count), Name(look.hat));
+            cycle("Casco", AvatarField::Helmet, n(look.helmet), n(AvatarHelmet::Count), Name(look.helmet));
+            cycle("Espalda", AvatarField::Pack, n(look.pack), n(AvatarPack::Count), Name(look.pack));
+            // Las armaduras, todas a la vista: las que faltan, apagadas, para saber que existen.
+            u.Label(ix, line + 4.0f * s, 13.0f, kMuted, "Armadura");
+            line += 24.0f * s;
+            const float cw = (iw - 6.0f * s) / 2.0f;
+            int locked = 0;
+            for (int i = 0; i < n(AvatarArmor::Count); ++i) {
+                const auto armor = static_cast<AvatarArmor>(i);
+                const bool open = ArmorUnlocked(u.in.settings.armorUnlocked, armor);
+                locked += open ? 0 : 1;
+                const float cx2 = ix + (i % 2) * (cw + 6.0f * s), cy2 = line + (i / 2) * (rowH + 6.0f * s);
+                u.Pill(cx2, cy2, cw, rowH, open ? Upper(Name(armor)) : Upper(Name(armor)) + " ×", {HudActionType::Look, static_cast<int>(AvatarField::Armor), 0, i}, open, look.armor == armor);
+            }
+            line += 3 * (rowH + 6.0f * s);
+            if (locked > 0) u.Label(ix, line, 11.5f, kMuted, Format("× bloqueada: %d por conseguir jugando.", locked));
+            line += 20.0f * s;
+            break;
+        }
+        default:
+            swatches("Traje", AvatarField::Suit, kPaletteSize, [](int i) { return PaletteColor(AvatarPaint::Suit, i); }, PaletteIndex(AvatarPaint::Suit, look.suit));
+            swatches("Detalles", AvatarField::Trim, kPaletteSize, [](int i) { return PaletteColor(AvatarPaint::Trim, i); }, PaletteIndex(AvatarPaint::Trim, look.trim));
+            swatches("Visor", AvatarField::Visor, kPaletteSize, [](int i) { return PaletteColor(AvatarPaint::Visor, i); }, PaletteIndex(AvatarPaint::Visor, look.visor));
+            break;
+    }
+    MenuButton(u, ix, y + h - 150.0f * s, iw, 44.0f * s, "AL AZAR", "Un aspecto nuevo cada vez", nullptr, {HudActionType::Look, static_cast<int>(AvatarField::Random), 0, static_cast<int>(u.t * 1000.0)}, 1);
+    u.Label(ix, y + h - 92.0f * s, 11.5f, kMuted, "Así te ven los demás a pie, también en las partidas de otros.");
     MenuButton(u, x + w - 238.0f * s, y + h - 52.0f * s, 220.0f * s, 38.0f * s, "VOLVER", "", "ESC", {HudActionType::MenuPage, static_cast<int>(MenuPage::Main)}, 0);
 }
 
@@ -3472,55 +4372,59 @@ void InterfaceChoice(const Ui& u, float width, float height) {
     u.Center(width * 0.5f, std::min(top + cardH + 30.0f * s, height - 70.0f * s), 13.0f, kMuted, "La letra se puede agrandar en CONFIGURACIÓN  ·  ESC: la experta");
 }
 
-void Menu(const Ui& u, float width, float height) {
-    const float s = u.s;
-    MenuBackdrop(u, width, height);
-    if (u.in.page == MenuPage::Interface) {
-        Logo(u, 70.0f * s, 44.0f * s, 48.0f, false);
-        InterfaceChoice(u, width, height);
+void Menu(const Ui& flat, float width, float height) {
+    const float s = flat.s;
+    if (flat.in.page == MenuPage::Interface) {
+        MenuBackdrop(flat, width, height);
+        Logo(flat, 70.0f * s, 44.0f * s, 48.0f, false);
+        InterfaceChoice(flat, width, height);
         return;
     }
+    // El resto del menu va en el cristal curvo del visor: se dibuja recto y al final se abomba.
+    Ui u = flat;
+    u.curve = 0.05f;
+    u.curveW = width;
+    u.curveH = height;
+    const int hologramFirst = u.d->VtxBuffer.Size;
 
-    // Cabecera, como en Epsilon 0: el nombre arriba a la izquierda y una linea de estado.
-    const float left = 70.0f * s;
-    Logo(u, left, 44.0f * s, 64.0f, false);
-    const float lineY = 132.0f * s;
-    u.d->AddLine(ImVec2(left, lineY), ImVec2(left + 520.0f * s, lineY), kAmber, 3.0f * s);
-    u.d->AddRectFilled(ImVec2(left + 520.0f * s, lineY - 5.0f * s), ImVec2(left + 530.0f * s, lineY + 5.0f * s), kHot);
-    const std::string status = "SISTEMA: EN LÍNEA  //  NEBULOSA NARANJA  //  EPSILON INFINITE";
-    u.Label(left, lineY + 12.0f * s, 12.5f, kMuted, status + (std::fmod(u.t, 1.0) < 0.5 ? "_" : ""));
+    // Visor de casco sobre la nebulosa en 3D, que se va escaneando.
+    NebulaScan(u, width, height);
+    HelmetVisor(u, width, height);
 
-    // Carta y archivo a la izquierda; datos arriba a la derecha. Ceden sitio en ventanas pequenas.
-    const float columnX = width - 500.0f * s;
-    const float archiveTop = height - 260.0f * s, mapTop = lineY + 82.0f * s;
-    // La carta cabe entre la cabecera y el archivo, con sitio para su linea de coordenadas.
-    const float mapR = std::min({height * 0.25f, (columnX - left) * 0.36f, 230.0f * s, (archiveTop - mapTop - 40.0f * s) * 0.5f});
-    if (mapR > 90.0f * s) SectorMap(u, left + 30.0f * s + mapR, mapTop + mapR, mapR);
-    const float archiveW = std::min(520.0f * s, columnX - left - 40.0f * s);
-    if (archiveW > 300.0f * s) ArchivePanel(u, left, archiveTop, archiveW, 186.0f * s);
-    DataColumn(u, width - 300.0f * s, 52.0f * s, 6);
+    // Cabecera minima: el logotipo pequeno y la pagina en la que se esta.
+    const float left = 110.0f * s;
+    const float headY = 64.0f * s;
+    Logo(u, left, headY - 8.0f * s, 34.0f, false);
+    const float headLine = headY + 38.0f * s;
+    u.d->AddLine(ImVec2(left, headLine), ImVec2(width * 0.5f, headLine), kVisor);
+    const char* pageName = u.in.page == MenuPage::Main ? "BIENVENIDO" : u.in.page == MenuPage::NewGame ? "NUEVA MISIÓN" : u.in.page == MenuPage::Settings ? "CONFIGURACIÓN"
+                         : u.in.page == MenuPage::Graphics ? "GRÁFICOS" : u.in.page == MenuPage::Credits ? "CRÉDITOS" : u.in.page == MenuPage::Avatar ? "TRIPULANTE" : "PARTIDA EN RED";
+    u.Spaced(left, headLine + 10.0f * s, 12.0f, Rgba(236, 222, 210, 0.75f), pageName);
+    u.Right(width * 0.5f, headLine + 10.0f * s, 10.0f, kVisor, "NEBULOSA NARANJA  //  N-42");
 
-    const float bx = columnX, bw = 430.0f * s;
-    float by = height * 0.30f;
+    const float bx = left + 30.0f * s, bw = 430.0f * s;
+    float by = height * 0.36f;
+    std::string hint;
+    const int pageFirst = u.d->VtxBuffer.Size;  // las paginas con panel se pasan al color del visor
     switch (u.in.page) {
         case MenuPage::Main: {
-            u.Spaced(bx, by - 30.0f * s, 12.0f, kAmber, "CONSOLA DE MANDO");
             int order = 0;
-            const float bh = 62.0f * s, step = 76.0f * s;
+            const float step = 40.0f * s;
             if (!u.in.savedGame.empty()) {
-                MenuButton(u, bx, by, bw, bh, "CONTINUAR MISIÓN", u.in.savedGame, "ENTER", {HudActionType::LoadGame}, order++);
+                MenuItem(u, bx, by, "CONTINUAR MISIÓN", u.in.savedGame, {HudActionType::LoadGame}, order++, hint);
                 by += step;
             }
-            MenuButton(u, bx, by, bw, bh, "NUEVA MISIÓN", "Cinco modos, de Pacífico a Realista", "1-5", {HudActionType::MenuPage, static_cast<int>(MenuPage::NewGame)}, order++);
+            MenuItem(u, bx, by, "NUEVA MISIÓN", "Cinco modos, de Pacífico a Realista", {HudActionType::MenuPage, static_cast<int>(MenuPage::NewGame)}, order++, hint);
             by += step;
-            MenuButton(u, bx, by, bw, bh, "CONFIGURACIÓN", std::string(u.in.settings.Minimal() ? "Interfaz minimalista" : "Interfaz experta") + "   Gráficos: " + (u.in.settings.Custom() ? "Personalizada" : Profile(u.in.settings.quality).name), nullptr, {HudActionType::MenuPage, static_cast<int>(MenuPage::Settings)}, order++);
+            MenuItem(u, bx, by, "CONFIGURACIÓN", std::string(u.in.settings.Minimal() ? "Interfaz minimalista" : "Interfaz experta") + "  ·  Gráficos: " + (u.in.settings.Custom() ? "Personalizada" : Profile(u.in.settings.quality).name), {HudActionType::MenuPage, static_cast<int>(MenuPage::Settings)}, order++, hint);
             by += step;
-            MenuButton(u, bx, by, bw, bh, "PARTIDA EN RED", u.in.net.joined ? "En la partida de " + u.in.net.where : u.in.net.hosting ? std::string("Tu partida está abierta a la red") : std::string("Abrir la tuya o entrar en la de otro"), nullptr,
-                       {HudActionType::MenuPage, static_cast<int>(MenuPage::Network)}, order++);
+            MenuItem(u, bx, by, "PARTIDA EN RED", u.in.net.joined ? "En la partida de " + u.in.net.where : u.in.net.hosting ? std::string("Tu partida está abierta a la red") : std::string("Abrir la tuya o entrar en la de otro"),
+                     {HudActionType::MenuPage, static_cast<int>(MenuPage::Network)}, order++, hint);
             by += step;
-            MenuButton(u, bx, by, bw, bh, "CRÉDITOS", "Quién hizo Epsilon Infinite", nullptr, {HudActionType::MenuPage, static_cast<int>(MenuPage::Credits)}, order++);
+            MenuItem(u, bx, by, "TRIPULANTE", std::string("Tu aspecto a pie: ") + Name(u.in.settings.look.helmet) + ", " + std::to_string(u.in.settings.look.heightCm) + " cm",
+                     {HudActionType::MenuPage, static_cast<int>(MenuPage::Avatar)}, order++, hint);
             by += step;
-            MenuButton(u, bx, by, bw, bh, "ABORTAR", "Salir del juego", "ESC", {HudActionType::Quit}, order++);
+            MenuItem(u, bx, by, "CRÉDITOS", "Quién hizo Epsilon", {HudActionType::MenuPage, static_cast<int>(MenuPage::Credits)}, order++, hint);
             by += step;
             // Una partida que no se pudo cargar: se dice por que, y que la nueva la sustituira.
             if (u.in.savedGame.empty() && !u.in.saveProblem.empty()) {
@@ -3528,39 +4432,62 @@ void Menu(const Ui& u, float width, float height) {
                 const std::string text = "PARTIDA GUARDADA NO VÁLIDA: " + u.in.saveProblem;
                 u.d->AddText(u.text, 12.0f * s, ImVec2(bx, by), kHot, text.c_str(), nullptr, bw, &clip);
             }
+            // Abortar, abajo a la izquierda, en su placa.
+            const float qx = left, qy = height - 96.0f * s, qw = 150.0f * s, qh = 30.0f * s;
+            const bool qh_over = u.Hover(qx, qy, qw, qh);
+            const float lean = qh * 0.4f;
+            const ImVec2 q[6] = {{qx + lean, qy}, {qx + qw - lean, qy}, {qx + qw, qy + qh * 0.5f}, {qx + qw - lean, qy + qh}, {qx + lean, qy + qh}, {qx, qy + qh * 0.5f}};
+            if (qh_over) u.d->AddConvexPolyFilled(q, 6, Rgba(255, 70, 56, 0.16f));
+            u.d->AddPolyline(q, 6, qh_over ? kVisorLit : kVisor, ImDrawFlags_Closed, 1.2f * s);
+            u.Center(qx + qw * 0.5f, qy + 7.0f * s, 13.0f, qh_over ? Rgba(255, 244, 236) : Rgba(236, 222, 210, 0.7f), "ABORTAR");
+            if (qh_over) {
+                hint = "Salir del juego";
+                if (u.in.clicked) u.actions.push_back({HudActionType::Quit});
+            }
             break;
         }
         case MenuPage::NewGame: {
-            u.Spaced(bx, by - 30.0f * s, 12.0f, kAmber, "NUEVA MISIÓN");
-            if (!u.in.savedGame.empty()) u.Right(bx + bw, by - 29.0f * s, 11.0f, kHot, "SUSTITUYE A LA GUARDADA");
-            const float bh = 58.0f * s, step = 66.0f * s;
+            if (!u.in.savedGame.empty()) u.Label(bx, by - 30.0f * s, 11.0f, kVisorLit, "SUSTITUYE A LA GUARDADA");
+            const float step = 40.0f * s;
             for (int i = 0; i < static_cast<int>(GameModeId::Count); ++i) {
                 const GameMode& mode = ModeInfo(static_cast<GameModeId>(i));
-                MenuButton(u, bx, by, bw, bh, Upper(mode.name), mode.description, nullptr, {HudActionType::StartMode, i}, i);
-                u.Right(bx + bw - 26.0f * s, by + 9.0f * s, 12.0f, kMuted, Format("%d", i + 1));
+                u.Label(bx - 48.0f * s, by + 4.0f * s, 11.0f, kVisor, Format("0%d", i + 1));
+                MenuItem(u, bx, by, Upper(mode.name), mode.description, {HudActionType::StartMode, i}, i, hint);
                 by += step;
             }
-            MenuButton(u, bx + bw - 220.0f * s, by + 6.0f * s, 220.0f * s, 38.0f * s, "VOLVER", "", "ESC", {HudActionType::MenuPage, static_cast<int>(MenuPage::Main)}, 6);
+            by += 14.0f * s;
+            MenuItem(u, bx, by, "VOLVER", "Al menú principal  ·  ESC", {HudActionType::MenuPage, static_cast<int>(MenuPage::Main)}, 6, hint);
             break;
         }
         case MenuPage::Settings:
-            SettingsPanel(u, bx - 40.0f * s, std::max(std::min(by - 30.0f * s, height - (SettingsHeight() + 60.0f) * s), 20.0f * s), bw + 50.0f * s, false);
+            SettingsPanel(u, bx - 40.0f * s, std::max(std::min(headLine + 44.0f * s, height - (SettingsHeight() + 60.0f) * s), 20.0f * s), bw + 50.0f * s, false);
             break;
         case MenuPage::Interface:
             break;  // la dibuja InterfaceChoice, a pantalla completa
         case MenuPage::Graphics:
-            GraphicsPanel(u, bx - 40.0f * s, std::min(by - 30.0f * s, height - 560.0f * s), bw + 50.0f * s);
+            GraphicsPanel(u, bx - 40.0f * s, std::min(headLine + 44.0f * s, height - 560.0f * s), bw + 50.0f * s);
             break;
         case MenuPage::Credits:
-            CreditsPanel(u, bx - 40.0f * s, by - 30.0f * s, bw + 50.0f * s);
+            CreditsPanel(u, bx - 40.0f * s, headLine + 44.0f * s, bw + 50.0f * s);
             break;
         case MenuPage::Network:
-            NetworkPanel(u, bx - 40.0f * s, std::max(std::min(by - 30.0f * s, height - 600.0f * s), 20.0f * s), bw + 50.0f * s);
+            NetworkPanel(u, bx - 40.0f * s, std::max(std::min(headLine + 44.0f * s, height - 600.0f * s), 20.0f * s), bw + 50.0f * s);
+            break;
+        case MenuPage::Avatar:
+            AvatarPanel(u, bx - 40.0f * s, std::max(std::min(headLine + 44.0f * s, height - 640.0f * s), 20.0f * s), std::min(880.0f * s, width - bx + 20.0f * s));
             break;
     }
+    // El editor de aspecto no se tiñe: sus muestras tienen que verse con su color de verdad.
+    if (u.in.page != MenuPage::Main && u.in.page != MenuPage::NewGame && u.in.page != MenuPage::Avatar) TintHologram(u, pageFirst);
 
-    u.Label(left, height - 44.0f * s, 11.0f, kMuted, "EPSILON INFINITE  //  CONSTRUCCIÓN 0.Z  //  ENLACE ESTABLE");
-    u.Right(width - 70.0f * s, height - 44.0f * s, 11.0f, kMuted, "Ratón o teclado  ·  ENTER continuar  ·  ESC atrás");
+    // Barra de abajo: una linea fina con la descripcion de lo que esta bajo el raton en el centro.
+    const float footY = height - 52.0f * s;
+    u.d->AddLine(ImVec2(width * 0.22f, footY), ImVec2(width * 0.78f, footY), kVisorDim);
+    u.d->AddLine(ImVec2(width * 0.5f - 60.0f * s, footY), ImVec2(width * 0.5f + 60.0f * s, footY), kVisor, 2.0f * s);
+    if (!hint.empty()) u.Center(width * 0.5f, footY - 22.0f * s, 12.0f, Rgba(236, 222, 210, 0.8f), hint);
+    u.Label(left, height - 40.0f * s, 9.5f, kVisor, "CONSTRUCCIÓN 0.Z  //  ENLACE ESTABLE");
+    u.Right(width - 110.0f * s, height - 40.0f * s, 9.5f, kVisor, "ENTER continuar  ·  ESC atrás");
+    CurveHologram(u, hologramFirst);
 }
 
 void Paused(const Ui& u, float width, float height) {
@@ -3581,12 +4508,18 @@ void Paused(const Ui& u, float width, float height) {
         NetworkPanel(u, cx - w * 0.5f, std::max(cy - 270.0f * s, 10.0f * s), w);
         return;
     }
+    if (u.in.page == MenuPage::Avatar) {
+        const float w = std::min(880.0f * s, width - 20.0f * s);
+        AvatarPanel(u, cx - w * 0.5f, std::max(cy - 300.0f * s, 10.0f * s), w);
+        return;
+    }
     u.Title(cx - u.TitleWidth(44.0f, "PAUSA") * 0.5f, cy - 130.0f * s, 44.0f, kAmber, "PAUSA");
     u.Button(cx - 130.0f * s, cy - 44.0f * s, 260.0f * s, 38.0f * s, "CONTINUAR", nullptr, {HudActionType::Resume});
     u.Button(cx - 130.0f * s, cy + 4.0f * s, 260.0f * s, 38.0f * s, "GUARDAR", nullptr, {HudActionType::SaveGame});
     u.Button(cx - 130.0f * s, cy + 52.0f * s, 260.0f * s, 38.0f * s, "CONFIGURACIÓN", nullptr, {HudActionType::MenuPage, static_cast<int>(MenuPage::Settings)});
     u.Button(cx - 130.0f * s, cy + 100.0f * s, 260.0f * s, 38.0f * s, "PARTIDA EN RED", nullptr, {HudActionType::MenuPage, static_cast<int>(MenuPage::Network)});
-    u.Button(cx - 130.0f * s, cy + 148.0f * s, 260.0f * s, 38.0f * s, "GUARDAR Y SALIR", nullptr, {HudActionType::Quit});
+    u.Button(cx - 130.0f * s, cy + 148.0f * s, 260.0f * s, 38.0f * s, "TRIPULANTE", nullptr, {HudActionType::MenuPage, static_cast<int>(MenuPage::Avatar)});
+    u.Button(cx - 130.0f * s, cy + 196.0f * s, 260.0f * s, 38.0f * s, "GUARDAR Y SALIR", nullptr, {HudActionType::Quit});
 }
 
 // --- Taller: modulos y motor, atracada en una estacion propia ---------------------------------
@@ -3829,6 +4762,9 @@ void Alerts(const Ui& u, const GameSession& g, float w) {
     } else if (g.Ramming() && g.Ship().defense.charge[static_cast<std::size_t>(ShieldKind::Ablative)] <= 0.0) {
         u.Center(w * 0.5f, 284.0f * s, 14.0f, kOrange, "PRESIÓN DE ARIETE: SIN CONOS, EL CASCO SUFRE");
     }
+    // Los del cuerpo, encima de la nave; si ahi van los del atraque, debajo.
+    const bool docking = g.Docking() == DockPhase::Approaching || g.Docked() || g.Approach().has_value();
+    NeedAlerts(u, g, w, (docking ? 312.0f : 236.0f) * s);
     if (g.Docking() == DockPhase::Approaching) u.Center(w * 0.5f, 236.0f * s, 14.0f, kNeutral, "HAZ DE ATRAQUE");
     else if (g.Docked()) {
         const Station* station = g.DockedStation();
@@ -4004,7 +4940,7 @@ float MiniTarget(const Ui& u, const GameSession& g, const TargetRef& target, flo
         if (station->kind == StationKind::Shipyard) {
             u.Bar(ix, line, iw, "Origami: " + MassText(station->stored.Total()) + " de material", std::min(station->stored.Total() / g.Rules().stations.shipyardGoal, 1.0), kAmber);
         } else {
-            u.Bar(ix, line, iw, "Central: almacén", station->storedAntimatter / g.Stations().AntimatterCapacity(*station), kYellow);
+            u.Bar(ix, line, iw, "Principal: almacén", station->storedAntimatter / g.Stations().AntimatterCapacity(*station), kYellow);
         }
         line += 42.0f * s;
     }
@@ -4082,6 +5018,98 @@ float MiniDetails(const Ui& u, const GameSession& g, float x, float bottom, floa
         const float cx = ix + cw * static_cast<float>(c), cy = y + (kMiniHeader + 10.0f) * s + rowH * static_cast<float>(r);
         u.Label(cx, cy, 12.5f, kMuted, items[i].first);
         u.Label(cx, cy + 16.0f * s, 15.0f, kText, items[i].second);
+    }
+    return h;
+}
+
+// Quien manda la nave: tu ficha y la de su sub capitan, lo que el mando le suma ahora y, para el dueño,
+// a quien cederselo (docs/diseno-mantenimiento-avatar.md, apartado 3). La misma en los dos modos.
+float CaptainPanel(const Ui& u, const GameSession& g, float x, float y, bool minimal) {
+    const float s = u.s, w = (minimal ? kMiniWidth : kLeftWidth) * s;
+    const HudPanel panel = minimal ? HudPanel::MiniCaptain : HudPanel::Captain;
+    const int vessel = g.Focus(), me = g.FocusPlayer();
+    const Vessel& v = g.VesselAt(vessel);
+    const int commander = g.CommanderOf(vessel);
+    const auto shortName = [](const std::string& name) { return name.size() > 16 ? FirstLetters(name, 14) + "..." : name; };
+    const std::string who = commander == me ? std::string("Mandas tú") : commander >= 0 ? "Manda " + shortName(g.PlayerAt(commander).name) : "Sub capitán " + shortName(v.subcaptain.name);
+    const bool owner = g.OwnsVessel(me, vessel);
+    const bool offered = !owner && v.commandOffer == g.PlayerAt(me).id;
+    const std::vector<int> mates = owner ? g.CrewAboard(vessel) : std::vector<int>{};
+    const int listed = std::min(static_cast<int>(mates.size()), 3);
+
+    const float text = (minimal ? 14.0f : 12.5f), row = (minimal ? 22.0f : 17.0f) * s;
+    const float header = (minimal ? kMiniHeader + 10.0f : 34.0f) * s, bh = (minimal ? 32.0f : 26.0f) * s;
+    // Los compañeros a quienes ceder: en experto, de dos en dos, que la columna va justa.
+    const int perRow = minimal ? 1 : 2;
+    const int mateRows = (listed + perRow - 1) / perRow;
+    const float actions = owner ? (bh + 4.0f * s) * static_cast<float>(1 + mateRows) : offered ? row + bh : row;
+    const float h = u.Folded(panel) ? (minimal ? kMiniHeader : kFoldedHeight) * s : header + row * 6.0f + 12.0f * s + actions + 10.0f * s;
+    if (minimal) u.Soft(x, y, w, h, "CAPITÁN", std::string(), panel);
+    else u.Panel(x, y, w, h, "CAPITÁN", "", static_cast<int>(panel));
+    // En la cabecera, plegada o no, tu nutricion y tu descanso.
+    const float from = x + (minimal ? 20.0f * s + u.Width(18.0f, "CAPITÁN") : 16.0f * s + u.SpacedWidth(14.0f, "CAPITÁN")) + 14.0f * s;
+    const float to = x + w - (minimal ? 40.0f : 30.0f) * s;
+    NeedStrip(u, g.PlayerAt(me).needs, g.Rules().needs, from, y + (minimal ? 13.0f : 8.0f) * s, to - from, minimal ? 11.5f : 10.0f);
+    if (u.Folded(panel)) return h;
+
+    const float ix = x + (minimal ? 20.0f : 16.0f) * s, iw = w - (minimal ? 40.0f : 32.0f) * s;
+    float line = y + header;
+    // Quien manda y, a la derecha, tu estado; del sub capitan, su categoria si cabe.
+    const std::string state = ConditionText(g, me);
+    std::string heading = who;
+    if (commander < 0) {
+        const std::string ranked = who + ", " + Name(RankOf(v.subcaptain.sheet));
+        if (u.Width(text + 1.5f, ranked) + u.Width(text, state) + 12.0f * s <= iw) heading = ranked;
+    }
+    u.Label(ix, line, text + 1.5f, kYellow, heading);
+    u.Right(ix + iw, line + 1.0f * s, text, ConditionColor(g.ConditionOfPlayer(me)), state);
+    line += row + 4.0f * s;
+    const SupplyRules& stores = g.Rules().supplies;
+    const double months = SupplyMonths(stores, stores.shipCrew, v.supplies);
+    u.Label(ix, line, text - 1.5f, months <= 0.0 ? kHostile : months < stores.warnMonths[0] ? kOrange : kMuted, Format("VÍVERES %.1f MESES", months));
+    // Una fila por estadistica: lo tuyo, lo del sub capitan y lo que recibe la nave.
+    const float mine = ix + iw * 0.47f, sub = ix + iw * 0.64f;
+    u.Right(mine, line, text - 1.5f, kMuted, "TÚ");
+    u.Right(sub, line, text - 1.5f, kMuted, "SUB");
+    u.Right(ix + iw, line, text - 1.5f, kMuted, "LA NAVE");
+    line += row;
+    const CrewBonus bonus = g.VesselBonus(vessel);
+    for (int i = 0; i < kCrewStatCount; ++i) {
+        const CrewStat stat = static_cast<CrewStat>(i);
+        const double applied = bonus[static_cast<std::size_t>(i)] * 100.0;
+        u.Label(ix, line, text, kMuted, Name(stat));
+        u.Right(mine, line, text, commander == me ? kText : kMuted, Format("%.0f", g.PlayerAt(me).sheet.Get(stat)));
+        u.Right(sub, line, text, commander < 0 ? kText : kMuted, Format("%.0f", v.subcaptain.sheet.Get(stat)));
+        u.Right(ix + iw, line, text, applied > 0.0 ? kNeutral : applied < 0.0 ? kOrange : kMuted, Format("%s %+.1f %%", Effect(stat), applied));
+        line += row;
+    }
+    line += 8.0f * s;
+
+    const auto button = [&](float bx, float bw, const std::string& caption, HudAction action, bool active) {
+        if (minimal) u.Pill(bx, line, bw, bh, caption, action, true, active);
+        else u.Button(bx, line, bw, bh, caption, nullptr, action, true, active);
+    };
+    const float half = (iw - 8.0f * s) * 0.5f;
+    if (owner) {
+        button(ix, half, "MI MANDO", {HudActionType::GiveCommand, static_cast<int>(CommandHolder::Owner)}, v.commander == CommandHolder::Owner);
+        button(ix + half + 8.0f * s, half, "SUB CAPITÁN", {HudActionType::GiveCommand, static_cast<int>(CommandHolder::Subcaptain)}, v.commander == CommandHolder::Subcaptain);
+        for (int i = 0; i < listed; ++i) {
+            if (i % perRow == 0) line += bh + 4.0f * s;
+            const PlayerState& mate = g.PlayerAt(mates[static_cast<std::size_t>(i)]);
+            const bool holds = v.commander == CommandHolder::Player && v.delegate == mate.id;
+            const bool waiting = v.commandOffer == mate.id;
+            const std::string name = minimal ? shortName(mate.name) : mate.name.size() > 8 ? FirstLetters(mate.name, 7) + "." : mate.name;
+            const std::string caption = (holds ? "MANDA " : waiting ? "OFERTA A " : "CEDER A ") + name;
+            const float bx = ix + static_cast<float>(i % perRow) * (half + 8.0f * s);
+            button(bx, minimal ? iw : half, caption, {HudActionType::GiveCommand, static_cast<int>(CommandHolder::Player), 0, i}, holds || waiting);
+        }
+    } else if (offered) {
+        u.Label(ix, line, text, kYellow, "Te ofrecen el mando de la nave");
+        line += row;
+        button(ix, half, "ACEPTAR", {HudActionType::AnswerCommand, 1}, false);
+        button(ix + half + 8.0f * s, half, "RECHAZAR", {HudActionType::AnswerCommand, 0}, false);
+    } else {
+        u.Label(ix, line, text, kMuted, "Solo el dueño de la nave cede el mando");
     }
     return h;
 }
@@ -4267,7 +5295,8 @@ void GameHud::Prepare(SDL_GPUCommandBuffer* cmd) {
         MiniHeader(u, g, w);
 
         const float margin = 16.0f * s;
-        const float left = MiniShip(u, g, margin, margin);
+        float left = MiniShip(u, g, margin, margin) + 10.0f * s;
+        left += CaptainPanel(u, g, margin, margin + left, true);
         FlightStatus(u, g, w, margin + 4.0f * s, margin + left + 14.0f * s);
         const float rightX = w - margin - kMiniWidth * s;
         const float signals = MiniSignals(u, g, target_, rightX, margin);
@@ -4310,13 +5339,20 @@ void GameHud::Prepare(SDL_GPUCommandBuffer* cmd) {
         float leftTop = 14.0f * s;
         leftTop += ShipPanel(u, g, 14.0f * s, leftTop) + 10.0f * s;
         leftTop += CargoPanel(u, g, 14.0f * s, leftTop) + 10.0f * s;
-        // Bajo la bodega, la ventana del sondeo mientras dura; la ruta y la orbita, debajo.
-        const float scanHeight = ScanWindow(u, g, 14.0f * s, leftTop);
-        if (scanHeight > 0.0f) leftTop += scanHeight + 8.0f * s;
-        FlightStatus(u, g, w, 18.0f * s, leftTop + 4.0f * s);
+        leftTop += CaptainPanel(u, g, 14.0f * s, leftTop, false) + 10.0f * s;
+        // Bajo la columna, la ventana del sondeo mientras dura; la ruta y la orbita, debajo. Con la
+        // del capitan abierta la columna llega abajo: las dos pasan a su lado, y el registro solo
+        // pinta las lineas que caben debajo.
+        const bool captainOpen = !u.Folded(HudPanel::Captain);
+        const float captainBottom = captainOpen ? leftTop - 10.0f * s : 0.0f;
+        const float sideX = (captainOpen ? 14.0f + kLeftWidth + 20.0f : 14.0f) * s;
+        float sideTop = captainOpen ? 72.0f * s : leftTop;
+        const float scanHeight = ScanWindow(u, g, sideX, sideTop);
+        if (scanHeight > 0.0f) sideTop += scanHeight + 8.0f * s;
+        FlightStatus(u, g, w, sideX + (captainOpen ? 0.0f : 4.0f * s), sideTop + 4.0f * s);
         const float listH = ContactList(u, g, target_, w - (kRightWidth + 14.0f) * s, 14.0f * s);
         if (target_ && target_->kind != Kind::None) TargetPanel(u, g, *target_, w - (kRightWidth + 14.0f) * s, 24.0f * s + listH);
-        Log(u, g, 16.0f * s, h - 44.0f * s - 16.0f * s * static_cast<float>(g.Log().size()));
+        Log(u, g, 16.0f * s, h - 44.0f * s - 16.0f * s * static_cast<float>(g.Log().size()), captainBottom);
         // El radar, siempre abajo en el centro, encima de las teclas; plegado, baja hasta el fondo.
         const float bottom = h - (input_.showKeys ? 44.0f : 30.0f) * s;
         const float radarY = bottom - (u.Folded(HudPanel::Radar) ? kFoldedHeight : kRadarHeight) * s;
@@ -4359,7 +5395,7 @@ void GameHud::Prepare(SDL_GPUCommandBuffer* cmd) {
 }
 
 void GameHud::Draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass) {
-    if (hasDrawData_) ImGui_ImplSDLGPU3_RenderDrawData(ImGui::GetDrawData(), cmd, pass);
+    if (hasDrawData_ && !(session_ && (session_->photo || session_->cinema))) ImGui_ImplSDLGPU3_RenderDrawData(ImGui::GetDrawData(), cmd, pass);
 }
 
 }  // namespace game

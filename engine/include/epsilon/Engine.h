@@ -59,6 +59,9 @@ public:
     CollisionSystem& Collisions() { return collisions_; }
 
     // Niebla uniforme: oculta lo que este a varias veces distance km. 0 la apaga.
+    // Color del fondo, donde no hay nada dibujado.
+    void SetClearColor(const Color& color) { input_.clearColor = color; }
+
     void SetFog(float distance, const Color& color, const Vec3f& origin = {}) {
         input_.fogDistance = distance;
         input_.fogColor = color;

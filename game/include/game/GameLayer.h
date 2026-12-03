@@ -40,6 +40,10 @@ public:
                 partLamp_.push_back(LampOfPart(p.name, static_cast<int>(partLamp_.size())));
             }
     }
+    // Para montar al vuelo lo que depende de la partida: la figura de cada aspecto y el interior de cada
+    // clase de nave. Sin ella, todos son el piloto de serie y no se dibuja el interior.
+    void SetMeshUpload(MeshUpload upload) { upload_ = std::move(upload); }
+
     // Rotor al que pertenece una pieza de la nave: "rotor1_..." gira con el 1, "rotor2_..." con el
     // 2. 0 = va fija al casco. Los rotores impares giran en un sentido y los pares en el otro.
     static int RotorOfPart(const std::string& name);
@@ -61,9 +65,18 @@ public:
     void Collect(const eps::FrameContext& c, eps::FramePacket& out) override;
     // QualityProfile::hullDamage: cuanto ensena el casco danado. Con 0 no se calcula nada.
     void SetHullDetail(int detail) { hullDetail_ = detail; }
+    // Texturas de material del interior (GameAssets::surfaces): metal que refleja, pintura satinada.
+    // Apagadas, las piezas se ven lisas y mates.
+    void SetSurfaceDetail(bool on) { surfaceDetail_ = on; }
+    // Las pantallas del puente ciclan sus fotogramas (BridgeAsset::screenFrames): Ultra.
+    void SetLiveScreens(bool on) { liveScreens_ = on; }
     // DestructionLevel: como se dibuja una nave que muere. Con 0, lo de siempre y nada mas.
     void SetDestruction(int level) { destruction_ = level; }
     int DestructionLevelNow() const { return destruction_; }
+    // Vista de telescopio (menu): en lugar de la niebla que rodea la camara, la nebulosa entera,
+    // lejos y delante, como vista desde la Tierra.
+    // image: el fondo del menu es una imagen ya horneada, asi que no se calculan las nubes.
+    void SetTelescope(bool on, bool image = false) { telescope_ = on; telescopeImage_ = on && image; }
     // Cuerpos sueltos que se dibujaron en el ultimo fotograma, entre todas las naves rotas. Para pruebas.
     std::size_t WreckBodyCount() const { return wreckBodies_; }
 
@@ -146,7 +159,8 @@ private:
     void DrawClouds(const eps::FrameContext& c, eps::FramePacket& out) const;
     void DrawDust(const eps::FrameContext& c, eps::FramePacket& out) const;
     void DrawWreck(const eps::FrameContext& c, eps::FramePacket& out) const;
-    SceneLight LightAt(const eps::FrameContext& c, const eps::Vec3d& position) const;
+    SceneLight LightAt(const eps::FrameContext& c, const eps::Vec3d& position) const { return LightAt(c.viewRotation, position); }
+    SceneLight LightAt(const eps::Mat4f& viewRotation, const eps::Vec3d& position) const;
     void CollectStarLights(const eps::FrameContext& c, eps::FramePacket& out) const;
     void CollectAtmospheres(const eps::FrameContext& c, eps::FramePacket& out) const;
     void DrawWarpLens(const eps::FrameContext& c, eps::FramePacket& out) const;
@@ -154,11 +168,62 @@ private:
 
     const GameSession& session_;
     GameAssets assets_;
+    MeshUpload upload_;
+    std::map<std::uint64_t, eps::ModelRef> avatars_;   // por LookKey
+    std::map<const DeckPlan*, eps::ModelRef> interiors_;  // por plano: la sesion los guarda y no cambian de sitio
+    // Las pantallas vivas del puente (DeckScreen), por plano: las opacas (camaras, con su carcasa) y
+    // los hologramas, que se dibujan sumando luz.
+    std::map<const DeckPlan*, std::pair<eps::ModelRef, eps::ModelRef>> screens_;
+    bool cockpit_ = false, cameraPass_ = false;
+    eps::TextureId hudTexture_ = eps::kNoTexture;
+    std::array<eps::TextureId, 3> cameraTextures_{eps::kNoTexture, eps::kNoTexture, eps::kNoTexture};
+    void DrawScreens(const eps::FrameContext& c, eps::FramePacket& out, const DeckPlan& plan, const eps::Vec3d& origin, const eps::Quatd& turn);
+    // Lo vivo del puente grande (GameLayerPuente.cpp): las sillas de puesto, que giran, se meten bajo el pupitre y ponen
+    // el arnes a quien se sienta; el tripulante de cada puesto o el jugador que lo releva; los cristales holograficos; y,
+    // en Ultra, los fotogramas de las pantallas desde out.meshes[deckFirst].
+    void DrawBridgeLife(const eps::FrameContext& c, eps::FramePacket& out, const DeckPlan& plan, const eps::Vec3d& origin, const eps::Quatd& turn, std::size_t deckFirst);
+    struct SeatMotion {
+        double phase = 1.0;     // 0 vuelta hacia fuera, 0,5 de cara al pupitre, 1 metida y con el arnes puesto
+        bool crew = true;       // su tripulante esta sentado
+        double away = 0.0;      // s que lleva fuera su tripulante (vuelve a los 20 s si nadie la ocupa)
+        int player = -1;        // el jugador que la ocupa
+    };
+    std::vector<SeatMotion> seatMotion_;
+    eps::ModelRef seatBase_, seatSwivel_, seatHarness_, bridgeHolo_, seatedCrew_;
+    std::map<int, std::pair<AvatarLook, eps::ModelRef>> seatedPlayers_;  // por jugador: su aspecto y su modelo sentado
+    std::map<int, std::pair<AvatarLook, eps::ModelRef>> playerHarness_;  // y su arnes, a su medida
+    double bridgeClock_ = -1.0;  // s: el reloj de las sillas y de las pantallas
+public:
+    // Modo realista: se pilota desde la silla del capitan y la vista es la de dentro del puente.
+    void SetCockpit(bool on) { cockpit_ = on; }
+    // Mientras se arma lo que ve una camara de la nave: se dibuja el casco y no el interior.
+    void SetCameraPass(bool on) { cameraPass_ = on; }
+    // El apartamento A del jugador (rotor 1, fila 1, primera ventana; docs del modelo en assets/modelos/pasillo).
+    // Sus ejes son los del glTF ya cargado, en metros: X a lo largo de la fachada (0 a 10), Y hacia abajo (suelo en
+    // 0) y Z hacia dentro desde el ventanal (0) hasta la galeria (30). ApartmentRotation lleva de ellos al mundo
+    // (gira con el anillo, a la fase de ahora mismo) y ApartmentPoint da un punto suyo en el mundo, en km.
+    eps::Quatd ApartmentRotation(double time) const;
+    eps::Vec3d ApartmentPoint(const eps::Vec3d& metres, double time) const;
+    // La luz que llega a un punto del mundo, con las direcciones en el mundo (hacia la estrella).
+    SceneLight WorldLight(const eps::Vec3d& position) const { return LightAt(eps::Mat4f::Identity(), position); }
+    // Lo que muestran las pantallas: la interfaz (hologramas) y las tres camaras (babor, popa, estribor).
+    void SetLiveTextures(eps::TextureId hud, const std::array<eps::TextureId, 3>& cameras) {
+        if (hud == hudTexture_ && cameras == cameraTextures_) return;  // sin cambios: valen las pantallas ya montadas
+        hudTexture_ = hud;
+        cameraTextures_ = cameras;
+        screens_.clear();
+    }
+private:
+    const eps::ModelAsset& AvatarModel(const AvatarLook& look);
     eps::TextureId glow_, ring_;
     eps::Color fogColor_;
     eps::Quatd wreckRotation_;  // ultima orientacion de la nave, para que se rompa desde ahi
     int hullDetail_ = 2;
+    bool surfaceDetail_ = true;
+    bool liveScreens_ = false;
     int destruction_ = 0;
+    bool telescope_ = false;
+    bool telescopeImage_ = false;
     mutable std::map<int, WreckCache> wreckPlans_;  // por Wreck::id
     mutable std::vector<WreckPlaced> wreckPlaced_;
     mutable std::size_t wreckBodies_ = 0;

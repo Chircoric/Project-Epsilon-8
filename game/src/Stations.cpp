@@ -18,12 +18,12 @@ bool SameSite(const StationSite& a, const StationSite& b) {
 }  // namespace
 
 const char* Name(ModuleKind kind) {
-    static const char* const names[] = {"Colector", "Condensador", "Cuchara"};
-    return names[static_cast<int>(kind) - static_cast<int>(ModuleKind::Collector)];
+    static const char* const names[] = {"Generador de antimateria", "Condensador", "Cuchara"};
+    return names[static_cast<int>(kind) - static_cast<int>(ModuleKind::Generator)];
 }
 
 bool Fits(ModuleKind module, StationKind station) {
-    return station == StationKind::Power && module >= ModuleKind::Collector && module < ModuleKind::Count;  // la origami no es modular todavia
+    return station == StationKind::Main && module >= ModuleKind::Generator && module < ModuleKind::Count;  // la origami no es modular todavia
 }
 
 int StationNetwork::Count(StationKind kind) const {
@@ -66,6 +66,7 @@ int StationNetwork::Deploy(StationKind kind, const StationSite& site, const std:
     s.yield = yield;
     s.angle = static_cast<double>(s.id) * 2.399963;  // angulo aureo: no se amontonan
     s.deployAge = 0.0;
+    if (kind == StationKind::Main) s.modules.push_back({ModuleKind::Generator, 1});  // la origami la entrega con su generador
     stations_.push_back(std::move(s));
     return stations_.back().id;
 }
@@ -81,7 +82,14 @@ double StationNetwork::ModuleBonus(const Station& s, ModuleKind kind, double per
     return bonus;
 }
 
-double StationNetwork::EnergyPerHour(const Station& s) const { return s.yield.energyPerHour * ModuleBonus(s, ModuleKind::Collector, rules_.collectorBonus); }
+// Sin generador de antimateria no se aprovecha nada de la estrella; el nivel 1 da la energia base.
+double StationNetwork::EnergyPerHour(const Station& s) const {
+    int levels = 0;
+    for (const Module& m : s.modules)
+        if (m.kind == ModuleKind::Generator) levels += m.level;
+    if (levels <= 0) return 0.0;
+    return s.yield.energyPerHour * (1.0 + rules_.collectorBonus * (levels - 1));
+}
 // La antimateria vale su masa por c^2, la mitad de lo que da al aniquilarse con materia corriente.
 double StationNetwork::AntimatterFrom(double energyPerHour) const { return energyPerHour * rules_.acceleratorEfficiency / (kAnnihilationEnergy * 0.5); }
 double StationNetwork::AntimatterPerHour(const Station& s) const { return AntimatterFrom(EnergyPerHour(s)); }

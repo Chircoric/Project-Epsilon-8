@@ -148,6 +148,9 @@ float4 PSLine(VsOut i) : SV_Target0 {
 // Fondo real en 3D: reconstruye la direccion de cada pixel y la convierte a coordenadas
 // de un panorama equirectangular. Solo rota con la camara, nunca se traslada.
 float4 PSSky(VsOut i) : SV_Target0 {
+    // Fondo plano (uSkyPad > 0.5): una imagen que llena la pantalla, sin mirar la camara. Es el fondo
+    // del menu: la nebulosa ya horneada en vez de calcularla cada fotograma.
+    if (uSkyPad > 0.5) return gTexture.SampleLevel(gSampler, i.position.xy / uSkyViewport, 0.0) * uSkyTint;
     const float2 pixel = i.position.xy - uSkyViewport * 0.5;
     const float3 viewDir = normalize(float3(pixel / uFocalPx, 1.0));
     const float3 worldDir = mul((float3x3)uCameraToWorld, viewDir);

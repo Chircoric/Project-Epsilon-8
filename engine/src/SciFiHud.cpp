@@ -177,6 +177,7 @@ Vec3f BodyColor(const Body& b, const StarSystemData& system) {
         case PlanetClass::GasGiant: case PlanetClass::HotJupiter: return {1.0f, 0.82f, 0.55f};
         case PlanetClass::IceGiant: return {0.5f, 0.85f, 1.0f};
         case PlanetClass::Desert: return {0.95f, 0.7f, 0.45f};
+        case PlanetClass::Mercurial: return {0.55f, 0.72f, 0.95f};
         case PlanetClass::Comet: return {0.6f, 0.9f, 0.9f};
         case PlanetClass::Moon: return {0.72f, 0.74f, 0.8f};
         default: return {0.8f, 0.76f, 0.72f};
@@ -433,7 +434,13 @@ void DetailPanel(const Canvas& c, const WorldCatalog& w, const HudFrame& f, cons
     c.Row(x, y, half, "Giro", data.tidallyLocked ? "acoplado" : Duration(2.0 * kPi / data.spin.rate));
     c.Row(x2, y, half, "Achatado", Format("%.2f %%", DeriveAppearance(data).flattening * 100.0f)); y += row;
     c.Row(x, y, half, "Eje", Format("%.1f grados", std::acos(std::clamp(Dot(data.spin.axis, Normalize(Cross(MakeOrbit(kNoNode, e).p, MakeOrbit(kNoNode, e).q))), -1.0, 1.0)) * 180.0 / kPi));
-    c.Row(x2, y, half, "Lunas", Format("%.0f", moons)); y += row + 6.0f * s;
+    c.Row(x2, y, half, "Lunas", Format("%.0f", moons)); y += row;
+    // Las variantes de aspecto (PlanetColor.h): solo si el astro tiene una.
+    if (b.extra < 0) {
+        if (const VariantInfo* look = InfoOf(VariantOf(w, b.system, b.data))) { c.Row(x, y, w2, "Aspecto", std::string(look->name)); y += row; }
+        if (const RingInfo ring = RingsOf(w, b.system, b.data); ring.Present()) { c.Row(x, y, w2, "Anillos", Format("%s, hasta %.1f radios", RingStyleName(ring.style), ring.outer)); y += row; }
+    }
+    y += 6.0f * s;
 
     c.Heading(x, y, w2, "MATERIALES");
     y += 18.0f * s;

@@ -162,6 +162,18 @@ void WriteShip(std::ostream& out, const ShipSave& v) {
     out << "base " << v.homeStation << ' ' << (v.lost ? 1 : 0) << '\n';
     out << "reloj " << v.clock << '\n';
     if (v.away) out << "ausente 1\n";  // solo si lo esta: su jugador no estaba conectado
+    if (!v.owner.empty()) out << "dueno " << SafePlayerId(v.owner) << '\n';
+    if (v.commander != CommandHolder::Owner) {
+        out << "mando " << static_cast<int>(v.commander);
+        if (!v.delegate.empty()) out << ' ' << SafePlayerId(v.delegate);
+        out << '\n';
+    }
+    if (v.subcaptain) {
+        out << "subcapitan";
+        for (const double value : v.subcaptain->sheet.value) out << ' ' << value;
+        out << " | " << v.subcaptain->name << '\n';
+    }
+    if (v.supplies) out << "viveres " << *v.supplies << '\n';
 }
 
 // Una linea de una nave. Devuelve false si la clave no es de nave; error se rellena si el dato no vale.
@@ -273,7 +285,23 @@ bool ReadShipLine(const std::string& key, std::istream& in, ShipSave& v, std::st
         v.lost = lost != 0;
     } else if (key == "reloj") in >> v.clock;
     else if (key == "ausente") in >> v.away;
-    else return false;
+    else if (key == "viveres") {
+        double kilotonnes = 0.0;
+        if (in >> kilotonnes) v.supplies = std::max(kilotonnes, 0.0);
+    }
+    else if (key == "dueno") {
+        std::string id;
+        if (in >> id) v.owner = SafePlayerId(id);
+    } else if (key == "mando") {
+        std::string id;
+        if (!(in >> number)) return true;
+        if (number < 0 || number >= static_cast<int>(CommandHolder::Count)) {
+            error = "mando desconocido";
+            return true;
+        }
+        v.commander = static_cast<CommandHolder>(number);
+        if (!in.eof() && in >> id) v.delegate = SafePlayerId(id);  // delegado solo lo lleva el cedido a un jugador
+    } else return false;
     return true;
 }
 
@@ -423,6 +451,16 @@ std::optional<WorldSave> ReadWorld(const std::string& text, std::string* error) 
             ShipSave v;
             in >> v.id;
             d.ships.push_back(std::move(v));
+        } else if (key == "subcapitan") {  // aparte de ReadShipLine: lleva nombre
+            if (d.ships.empty()) return fail("dato de una nave antes de la nave");
+            Subcaptain officer;
+            officer.name = name;
+            for (int i = 0; i < kCrewStatCount; ++i) {
+                double value = 0.0;
+                in >> value;
+                officer.sheet.Set(static_cast<CrewStat>(i), value);
+            }
+            d.ships.back().subcaptain = std::move(officer);
         } else if (key == "proxima-estacion") in >> d.nextStation;
         else if (key == "estacion") {
             Station t;
@@ -441,6 +479,8 @@ std::optional<WorldSave> ReadWorld(const std::string& text, std::string* error) 
                 module.kind = static_cast<ModuleKind>(moduleKind);
                 t.modules.push_back(module);
             }
+            // La mina y la central ya no existen: se leen para avanzar y se descartan.
+            if (kind == kRetiredMiningKind || kind == kRetiredPowerKind) continue;
             d.stations.push_back(std::move(t));
         } else if (key == "defensa") {
             int id = 0, level = 1, state = 0;
@@ -550,6 +590,18 @@ std::string WritePlayer(const PlayerSave& p) {
     out << "analisis " << (p.analysisUsed ? 1 : 0) << '\n';
     out << "recogidas " << p.collected << '\n';
     out << "bajas " << p.kills << '\n';
+    if (!(p.look == AvatarLook{})) out << "aspecto " << EncodeLook(p.look) << '\n';
+    if (!(p.sheet == CrewSheet{})) {
+        out << "ficha";
+        for (const double value : p.sheet.value) out << ' ' << value;
+        out << '\n';
+    }
+    if (!(p.needs == Needs{})) {
+        out << "necesidades";
+        for (const double value : p.needs.value) out << ' ' << value;
+        for (const double seconds : p.needs.empty) out << ' ' << seconds;
+        out << '\n';
+    }
     WriteFlags(out, "sistemas", p.knownSystems);
     WriteFlags(out, "visitados", p.visitedSystems);
     out << "analizados";
@@ -581,6 +633,27 @@ std::optional<PlayerSave> ReadPlayer(const std::string& text, std::string* error
         else if (key == "analisis") in >> p.analysisUsed;
         else if (key == "recogidas") in >> p.collected;
         else if (key == "bajas") in >> p.kills;
+        else if (key == "aspecto") {
+            std::string look;
+            if (in >> look) DecodeLook(look, p.look);
+        }
+        else if (key == "ficha") {
+            for (int i = 0; i < kCrewStatCount; ++i) {
+                double value = 0.0;
+                in >> value;
+                p.sheet.Set(static_cast<CrewStat>(i), value);
+            }
+        }
+        else if (key == "necesidades") {
+            std::array<double, kNeedCount> value{}, empty{};
+            for (double& v : value) in >> v;
+            for (double& s : empty) in >> s;
+            for (int i = 0; i < kNeedCount; ++i) {
+                const std::size_t n = static_cast<std::size_t>(i);
+                p.needs.empty[n] = std::max(empty[n], 0.0);
+                p.needs.Set(static_cast<Need>(i), value[n]);  // por encima de cero, sin tiempo en vacio
+            }
+        }
         else if (key == "sistemas") ReadFlags(in, p.knownSystems);
         else if (key == "visitados") ReadFlags(in, p.visitedSystems);
         else if (key == "analizados") {

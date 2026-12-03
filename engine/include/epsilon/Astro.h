@@ -42,6 +42,7 @@ enum class PlanetClass : std::uint8_t {
     Moon, Comet,
     Asteroid,  // asteroide con nombre: tiene orbita y ficha propias
     Belt,      // el campo entero; solo existe como cuerpo para poder seleccionarlo
+    Mercurial, // mundo pequeno, caliente y de mucho hierro, sin aire: como Mercurio
     Count
 };
 
@@ -99,6 +100,9 @@ struct Materials {
     bool life = false;    // la tierra firme es verde
 };
 
+// Aspecto propio de un astro concreto (tabla en PlanetColor.h).
+enum class PlanetVariant : std::uint8_t;
+
 // Resultado visual de los materiales. El juego lo convierte en un SurfaceLook.
 struct Appearance {
     SurfaceKind kind = SurfaceKind::Rock;
@@ -106,6 +110,14 @@ struct Appearance {
     Vec3f atmosphere;
     float atmosphereStrength = 0;
     float oceanLevel = 0, iceCap = 0, cloudCover = 0, relief = 1, flattening = 0;
+    // Pesos de composicion para el sombreador de roca, de 0 a 1 (el hierro y el silicato ya van
+    // mezclados en a, b y c). iceStyle: 0 = el hielo lo elige la semilla, como antes; 1 Pluton, 2 Europa y
+    // 3 hielo sucio, por composicion (IceStyleOf). En Mercurial, sulfur es la parte de oro y carbon la
+    // saturacion del azul; en la lava, sulfur deja depositos junto a las grietas.
+    float oxide = 0, sulfur = 0, carbon = 0, iceStyle = 0;
+    PlanetVariant variant{};  // 0 = ninguna
+    float variantParam1 = 0, variantParam2 = 0;
+    float variantParam3 = 0;  // lo que depende del astro: en un gigante con brillo de dia, cuanto calor (0 a 1)
 };
 
 struct StarData {
@@ -215,10 +227,36 @@ double HierarchyLimit(double innerSeparation, double innerMass, double outerMass
 double MedianEccentricity(int planets);
 Vec3f BlackbodyColor(double temperature);                           // RGB de 0 a 1
 
+// --- Heliosfera (docs/diseno-heliosfera-color.md, apartado 1) ----------------------
+// El viento de una estrella abre una burbuja en el gas que la rodea. Su frontera (la heliopausa) esta
+// donde el empuje del viento iguala la presion exterior: R = raiz(M' v / (4 pi P)). Es un balance
+// estatico: no crece con el tiempo ni se deforma por el movimiento de la estrella.
+struct StellarWind {
+    double massLoss = 0;  // masas solares por ano
+    double speed = 0;     // km/s
+};
+StellarWind WindOf(StarClass kind);             // valores tipicos de la clase; cero = sin burbuja
+double WindThrust(const StellarWind& wind);     // N; en una pareja cerrada se suman los de las dos
+// La presion se da como P/k, en K/cm3: 1e4 es el medio interestelar local y 1e8, el nucleo de una
+// nebulosa. Devuelve el radio en km; 0 si no hay empuje o la presion no es positiva.
+double HeliosphereRadius(double thrust, double pressureOverK);
+double HeliosphereRadius(const StarData& star, double pressureOverK);
+// Choque de terminacion, como fraccion del radio: Voyager 1 lo cruzo a 94 UA y la heliopausa a 121,6.
+inline constexpr double kTerminationShock = 94.0 / 121.6;
+
 double Density(const Materials& materials);                         // kg/km^3, sin comprimir
 double SurfaceTemperature(double equilibrium, double pressureBar);  // K, con efecto invernadero
 double Flattening(double mass, double radius, double spinRate, bool gaseous);  // (ecuador - polo) / ecuador
+// Sin variante, o con la que se le pase (ChooseVariant, en PlanetColor.h, elige la suya).
+// Estilo de un mundo de hielo por su composicion: 1 Pluton (tolinas), 3 hielo sucio (carbono), 2 Europa;
+// 0 si no esta cubierto de hielo.
+float IceStyleOf(const Materials& m);
 Appearance DeriveAppearance(const BodyData& body);
+Appearance DeriveAppearance(const BodyData& body, PlanetVariant variant);
+
+// Semilla de los elementos de un astro: la usan la tabla periodica, la mineria y las variantes.
+// No cambiar el valor: las partidas guardadas dependen de el.
+inline std::uint32_t ElementSeed(int system, int index) { return static_cast<std::uint32_t>(system) * 1000u + static_cast<std::uint32_t>(index) + 1u; }
 
 // Composicion por elementos, en fracciones de masa que suman 1. Sale de los materiales: el hierro
 // del nucleo, las rocas de silicato, el agua, los hielos y el gas tienen cada uno su receta. De ella
@@ -252,6 +290,9 @@ struct PeriodicInfo {
 PeriodicInfo Periodic(int z);  // z de 1 a 118
 using PeriodicShares = std::array<double, kPeriodicCount>;  // fraccion de masa; el indice es z - 1
 PeriodicShares AllElementsOf(const Composition& main, std::uint32_t seed);
+// Lo que tendria un astro de esa composicion sin variacion ni vetas. Un elemento esta enriquecido
+// segun cuanto pase de esto (las vetas de color, en PlanetColor.h).
+PeriodicShares TypicalElementsOf(const Composition& main);
 
 // Resultado de un choque, segun su energia por unidad de masa.
 enum class ImpactOutcome : std::uint8_t {

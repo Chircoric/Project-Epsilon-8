@@ -3,9 +3,14 @@
 #include "game/OnFoot.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdlib>
 
 #include "epsilon/Astro.h"
+#include "game/BridgeDeck.h"
+#include "game/InteriorModulos.h"
+#include "game/PuenteChoques.h"
 
 namespace game {
 
@@ -75,6 +80,134 @@ DeckPlan MakeDeck(StationKind kind) {
     AddCrate(d, -6.0, -9.0, 1.6, kPlate);
     AddCrate(d, -3.8, -9.0, 1.6, kPlate);
     return d;
+}
+
+DeckPlan MakeShipDeck(int shipClass, double lengthKm) {
+    DeckPlan d;
+    d.name = "Interior de la nave";
+    d.style = "humano";
+    const int cls = std::clamp(shipClass, 0, 9);
+    // Tramos de pasillo de 12 m, cada uno con una sala a cada lado. Ni mas de los que caben en la eslora.
+    const int byLength = static_cast<int>(lengthKm * 1000.0 / 20.0);
+    const int segments = std::clamp(std::min(1 + cls, std::max(byLength, 1)), 1, 10);
+    constexpr double kSegment = 12.0, kReference = 4.0, kKeep = 3.0;
+    const double high = std::clamp(3.2 + 0.5 * cls, 3.2, 8.0);
+    const double hallEnd = segments * kSegment;
+    // El puente grande (BridgeDeck.h) va tras el ventanal de la cupula, y los tramos empiezan en su pared de
+    // popa: la cubierta entera queda a proa del modelo (deck.origin), no en su centro.
+    const auto Z = [&](double z) { return z + kBridgeRear + kBridgeVestibule; };  // tras la sala en T de popa
+    d.height = high;
+
+    // Los modulos de proa a popa (construir_interior.py): el puente, los tramos de pasillo (el primero,
+    // con la esclusa a babor) con una sala a cada lado, e ingenieria. Las salas se modelan a estribor y
+    // se espejan a babor; la primera es el camarote del capitan y luego se alternan camarotes con un
+    // comedor, una enfermeria y un almacen, mientras haya sitio.
+    for (int i = 0; i < segments; ++i) {
+        d.modules.push_back({i == 0 ? "esclusa" : "tramo", Z(kSegment * i)});
+        static const char* const kRooms[] = {"camarote", "comedor", "camarote", "enfermeria", "camarote", "almacen"};
+        for (const double side : {1.0, -1.0}) {
+            if (i == 0 && side < 0) continue;  // la esclusa
+            const int slot = 2 * i + (side > 0 ? 0 : 1) - 1;
+            d.modules.push_back({slot < 0 ? "camarote" : kRooms[slot % 6], Z(kSegment * i), side < 0});
+        }
+    }
+    d.modules.push_back({"ingenieria", Z(hallEnd)});
+
+    // Cada modulo trae sus cajas de choque y sus sitios con nombre. Lo que pasa de 3 m se estira hasta
+    // el techo de la clase, como el modelo.
+    const double stretch = (high - kKeep) / (kReference - kKeep);
+    const auto up = [&](double y) { return y > kKeep ? kKeep + (y - kKeep) * stretch : y; };
+    const Color panel{0.40f, 0.43f, 0.48f, 1.0f};
+    // El trozo de la interfaz (en fracciones de la pantalla) que muestra cada holograma de la silla.
+    static const std::array<std::array<float, 4>, 5> kHologramUv{{
+        {0.000f, 0.000f, 0.285f, 0.540f},  // la nave
+        {0.000f, 0.540f, 0.285f, 0.830f},  // la bodega
+        {0.350f, 0.665f, 0.995f, 0.945f},  // radar, soles y estructura
+        {0.715f, 0.000f, 0.995f, 0.490f},  // sensores y objetivo
+        {0.300f, 0.000f, 0.700f, 0.200f},  // rumbo
+    }};
+    // Donde se come (ante la barra del comedor) y donde se duerme (junto a la cama del camarote), en las
+    // medidas de la sala de estribor de construir_interior.py.
+    for (const DeckModule& m : d.modules) {
+        const double sx = m.mirror ? -1.0 : 1.0;
+        if (m.kind == "comedor") d.spots.push_back({{sx * 8.5, 0.0, m.z + 6.0}, SpotKind::Meal});
+        if (m.kind == "camarote") d.spots.push_back({{sx * 7.1, 0.0, m.z + 8.5}, SpotKind::Bed});
+    }
+    for (const DeckModule& m : d.modules) {
+        const ModuleLayout* layout = FindModuleLayout(d.style, m.kind);
+        if (!layout) continue;
+        const double sx = m.mirror ? -1.0 : 1.0;
+        for (const ModuleSolid& s : layout->solids) {
+            const Vec3d a{sx * s.x0, up(s.y0), s.z0 + m.z}, b{sx * s.x1, up(s.y1), s.z1 + m.z};
+            const Vec3d lo{std::min(a.x, b.x), a.y, a.z}, hi{std::max(a.x, b.x), b.y, b.z};
+            Add(d, (lo + hi) * 0.5, hi - lo, panel, 0.1f);
+        }
+        for (const ModuleMark& k : layout->marks) {
+            const std::string name = k.name;
+            const Vec3d at{sx * k.x, up(k.y), k.z + m.z};
+            const double yaw = sx * k.yaw;
+            if (name == "silla") d.chair = at;
+            else if (name == "aparecer") d.spawn = at;
+            else if (name == "esclusa") d.airlock = at;
+            else if (name.rfind("puesto_", 0) == 0 && name.size() > 9) d.consoles.push_back({at, name[7] - '0', name.substr(9)});
+            else if (name.rfind("camara_", 0) == 0) d.screens.push_back({at, yaw, k.width, k.height, std::atoi(name.c_str() + 7), {0.0f, 0.0f, 1.0f, 1.0f}, false});
+            else if (name.rfind("holograma_", 0) == 0) {
+                const int i = std::clamp(std::atoi(name.c_str() + 10), 0, static_cast<int>(kHologramUv.size()) - 1);
+                d.screens.push_back({at, yaw, k.width, k.height, -1, kHologramUv[static_cast<std::size_t>(i)], true});
+            }
+        }
+    }
+    // El puente es el de BridgeDeck.h: la silla en su plataforma, los puestos en las terrazas, los hologramas y las
+    // camaras en sus sitios. Pilotaje y armas son de aqui; ingenieria viene de su modulo.
+    AddBridgeSolids(d);
+    {
+        const BridgeLayout& bridge = GetBridgeLayout();
+        d.chair = bridge.chair;
+        d.spawn = bridge.spawn;
+        d.consoles.push_back({bridge.pilotage, 0, "Pilotaje"});
+        d.consoles.push_back({bridge.weapons, 1, "Armas y escudos"});
+        for (std::size_t i = 0; i < bridge.holograms.size(); ++i) {
+            const BridgeScreenMark& h = bridge.holograms[i];
+            d.screens.push_back({{h.x, h.y, h.z}, h.yaw, h.width, h.height, -1, kHologramUv[i], true});
+        }
+        for (std::size_t i = 0; i < bridge.cameras.size(); ++i) {
+            const BridgeScreenMark& c = bridge.cameras[i];
+            d.screens.push_back({{c.x, c.y, c.z}, c.yaw, c.width, c.height, static_cast<int>(i), {0.0f, 0.0f, 1.0f, 1.0f}, false});
+        }
+        // Los puestos con silla de las gradas y de los artilleros (PuenteChoques.cpp): en cada uno, un tripulante.
+        for (const BridgeSeat& s : BridgeSeats()) d.stations.push_back({{s.x, s.y, s.z}, s.face});
+    }
+    // Los puestos por su numero: pilotaje, armas y escudos, ingenieria.
+    std::sort(d.consoles.begin(), d.consoles.end(), [](const DeckConsole& a, const DeckConsole& b) { return a.seat < b.seat; });
+    return d;
+}
+
+const DeckConsole* ConsoleNear(const DeckPlan& deck, const Vec3d& at, double range) {
+    const DeckConsole* best = nullptr;
+    double nearest = range;
+    for (const DeckConsole& c : deck.consoles) {
+        Vec3d to = c.position - at;
+        to.y = 0.0;
+        const double distance = std::sqrt(to.x * to.x + to.z * to.z);
+        if (distance <= nearest) {
+            nearest = distance;
+            best = &c;
+        }
+    }
+    return best;
+}
+
+const DeckSpot* SpotNear(const DeckPlan& deck, const Vec3d& at, double range) {
+    const DeckSpot* best = nullptr;
+    double nearest = range;
+    for (const DeckSpot& spot : deck.spots) {
+        const double distance = std::hypot(spot.position.x - at.x, spot.position.z - at.z);
+        if (std::abs(spot.position.y - at.y) < 1.5 && distance <= nearest) {
+            nearest = distance;
+            best = &spot;
+        }
+    }
+    return best;
 }
 
 std::vector<Person> MakeCrew(const DeckPlan& deck, const eps::HumanoidRules& rules, int count, std::mt19937& rng) {

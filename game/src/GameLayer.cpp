@@ -1,11 +1,17 @@
-﻿// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 Chircoric
 #include "game/GameLayer.h"
+#include "game/AvatarMesh.h"
+#include "game/Balance.h"
 
+#include <array>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <string_view>
 
 #include "epsilon/FrameBuilder.h"
+#include "game/MenuNebula.h"
 #include "game/Settings.h"
 
 namespace game {
@@ -66,7 +72,7 @@ Color NebulaColor(float tone) {
 
 // Lejos de todo, la niebla reparte una luz suave. Cerca de una estrella o de un agujero negro
 // manda una sola fuente: el lado iluminado se quema y las sombras se vuelven negras.
-SceneLight GameLayer::LightAt(const FrameContext& c, const Vec3d& position) const {
+SceneLight GameLayer::LightAt(const Mat4f& viewRotation, const Vec3d& position) const {
     const World& w = session_.GetWorld();
     const std::size_t system = static_cast<std::size_t>(session_.NearestSystem());
     const astro::StarSystemData& data = *w.systems[system];
@@ -143,9 +149,9 @@ SceneLight GameLayer::LightAt(const FrameContext& c, const Vec3d& position) cons
     }
 
     SceneLight light;
-    light.direction = Normalize(c.viewRotation.TransformDirection(Vec3f(best.to)));
+    light.direction = Normalize(viewRotation.TransformDirection(Vec3f(best.to)));
     light.color = best.color;
-    light.direction2 = Normalize(c.viewRotation.TransformDirection(Vec3f(second.to)));
+    light.direction2 = Normalize(viewRotation.TransformDirection(Vec3f(second.to)));
     light.color2 = second.color;
     // Cerca de un sol el ambiente casi desaparece (sombras negras, como en el vacio); lejos, la
     // nebulosa pone una luz suave que nunca llega a ser plana del todo.
@@ -311,6 +317,30 @@ void GameLayer::UpdateRings(const FrameContext& c) {
     ringPhase_ = std::fmod(ringPhase_ + ringRate_ * dt, 6.283185307179586 * 64.0);
 }
 
+// El apartamento A: ventana k = 1 de la fila 1 del rotor 1 (ventanas_anillo.py: 204 por vuelta). En Blender el
+// apartamento va con su X a lo largo de la tangente, su Y a lo largo del eje y su Z hacia el eje; cargado, el glTF
+// queda (x, -z, y) de Blender, asi que de los ejes del apartamento a los del modelo de la nave solo hay un giro
+// alrededor del eje (+Z del modelo) y su origen.
+namespace {
+constexpr double kApartmentAngle = 6.283185307179586 / 204.0;
+}
+
+Quatd GameLayer::ApartmentRotation(double time) const {
+    const double phase = ringPhase_ + std::max(ringRate_, 0.0) * std::clamp(time - lastTime_, 0.0, 1.0);
+    const Quatd turn = Quatd::Cast(SpinOf(RotorOfPart("rotor1_anillo_banda"), phase));
+    return session_.Ship().orientation * turn * Quatd::FromAxisAngle({0, 0, 1}, -1.5707963267948966 - kApartmentAngle);
+}
+
+Vec3d GameLayer::ApartmentPoint(const Vec3d& metres, double time) const {
+    const double c = std::cos(kApartmentAngle), s = std::sin(kApartmentAngle);
+    // Origen en Blender: 328,05 m hacia fuera, 5 m atras en la tangente y 14,68 m a lo largo del eje.
+    const Vec3d origin = Vec3d{c, -s, 0.0} * 328.05 - Vec3d{-s, -c, 0.0} * 5.0 + Vec3d{0.0, 0.0, 14.68};
+    const double phase = ringPhase_ + std::max(ringRate_, 0.0) * std::clamp(time - lastTime_, 0.0, 1.0);
+    const Quatd turn = Quatd::Cast(SpinOf(RotorOfPart("rotor1_anillo_banda"), phase));
+    const Vec3d local = origin + Quatd::FromAxisAngle({0, 0, 1}, -1.5707963267948966 - kApartmentAngle).ToMatrix().TransformDirection(metres);
+    return session_.Ship().position + (session_.Ship().orientation * turn).ToMatrix().TransformDirection(local * kMetre);
+}
+
 namespace {
 // Piezas del glTF que no se dibujan nunca: ni montadas en el casco, ni sueltas, ni en los restos.
 // La pieza sigue en el modelo y en su zona, asi que el choque y el casco por zonas no cambian.
@@ -340,6 +370,7 @@ void GameLayer::DrawModel(const FrameContext& c, FramePacket& out, const ModelAs
 
     std::uint32_t part = 0;
     const float parts = static_cast<float>(std::max<std::size_t>(model.parts.size(), 1));
+    const bool shutters = ownShip && session_.WindowShuttersClosed();
     for (const ModelPart& p : model.parts) {
         ++part;
         // Las piezas mod_N solo aparecen con N modulos instalados.
@@ -348,6 +379,8 @@ void GameLayer::DrawModel(const FrameContext& c, FramePacket& out, const ModelAs
         if (zone >= 0 && ZoneLost(*zoneState, zone)) continue;
         if (ownShip && PieceLost(ship, static_cast<int>(part) - 1)) continue;  // arrancada sola
         if (HiddenPart(p)) continue;
+        // Puertas de acero de los ventanales del anillo: solo en combate.
+        if (ownShip && !shutters && p.name.find("_anillo_blindaje") != std::string::npos) continue;
         if (filter != PartFilter::All && (p.name.rfind("andamio_", 0) == 0) != (filter == PartFilter::OnlyScaffold)) continue;
         // Una animacion mueve la parte entera: su centro y su giro.
         Vec3f partPosition = p.position;
@@ -408,6 +441,11 @@ void GameLayer::DrawModel(const FrameContext& c, FramePacket& out, const ModelAs
         m.id = 0x70000000u + id * 256u + part;
         m.mesh = p.mesh;
         m.texture = p.texture;
+        m.soft = p.soft;
+        m.blinkSeed = p.blink ? static_cast<float>(id) : 0.0f;  // cada persona, su parpadeo
+        m.bake = surfaceDetail_ ? p.bake : 0;
+        // Sin texturas de material (calidad Baja y Media), el interior se ve liso, como antes.
+        if (!surfaceDetail_ && m.texture != 0 && std::find(assets_.surfaces.begin(), assets_.surfaces.end(), m.texture) != assets_.surfaces.end()) m.texture = 0;
         // La propia nave va dentro de la burbuja, y con ella lo que lleva encima: la lente no la deforma.
         m.foreground = id == 0 || id >= kCarriedIds;
         if (zone >= 0 && hullDetail_ > 0) {
@@ -428,6 +466,18 @@ void GameLayer::DrawModel(const FrameContext& c, FramePacket& out, const ModelAs
                 m.emissive *= 1.0f + 0.45f * static_cast<float>(ship.loadout.engine - 1);
             }
             m.emissive *= shipLights_ * lampGlow;
+            // El ventanal del apartamento de un jugador: con su luz y la persiana abierta brilla mas que los
+            // vecinos; si no, es cristal oscuro.
+            constexpr std::string_view kWindow = "rotor1_anillo_ventana_jugador_";
+            if (p.name.size() > kWindow.size() && p.name.compare(0, kWindow.size(), kWindow) == 0) {
+                const int player = std::atoi(p.name.c_str() + kWindow.size()) - 1;
+                const bool lit = player >= 0 && player < session_.PlayerCount() && session_.PlayerAt(player).apartmentLight && session_.PlayerAt(player).apartmentBlindOpen;
+                if (lit) m.emissive *= static_cast<float>(kApartmentWindowGlow);
+                else {
+                    m.emissive = 0.0f;
+                    m.color = {0.02f, 0.025f, 0.03f, 1.0f};
+                }
+            }
             if (hullDetail_ >= 3) PartCraters(p, zone, spin, m, out);
         }
         out.meshes.push_back(m);
@@ -474,6 +524,7 @@ void GameLayer::DrawLostPieces(const FrameContext& c, FramePacket& out) const {
             m.id = 0x77000000u + static_cast<std::uint32_t>(piece.model + 1) * 0x10000u + static_cast<std::uint32_t>(piece.zone) * 256u + index;
             m.mesh = p.mesh;
             m.texture = p.texture;
+            m.soft = p.soft;
             if (hullDetail_ > 0) {
                 m.damage = 0.85f;
                 m.damageHeat = heat;
@@ -487,6 +538,32 @@ void GameLayer::DrawLostPieces(const FrameContext& c, FramePacket& out) const {
 
 // Nubes en una rejilla fija del mundo: al avanzar, unas se quedan atras y aparecen otras.
 void GameLayer::DrawClouds(const FrameContext& c, FramePacket& out) const {
+    // Telescopio (menu): la Nebulosa Naranja vista de lejos, como en el menu de Epsilon 0. Una banda
+    // diagonal de gas incandescente, de arriba a la izquierda a abajo a la derecha, con el centro
+    // naranja y amarillo, bordes rojos y nubes moradas y oscuras alrededor que llenan la pantalla.
+    // Cada nube se situa en la pantalla (u de -1 a 1 a lo ancho, v a lo alto, -v arriba) a una
+    // distancia fija; la vista tiene +Z al frente y -Y arriba, con 90 grados de ancho.
+    if (telescope_) {
+        if (telescopeImage_) return;  // el fondo es una imagen: no hay nubes que calcular
+        constexpr float kDistance = 4.0e7f;  // km: solo cuenta la proporcion
+        const float aspect = c.camera.Height() > 0 ? static_cast<float>(c.camera.Height()) / static_cast<float>(c.camera.Width()) : 0.5625f;
+        // La tabla de nubes es la misma con la que el HUD estima el brillo del fondo.
+        const auto& lobes = MenuNebulaLobes();
+        for (std::size_t i = 0; i < lobes.size(); ++i) {
+            const MenuLobe& l = lobes[i];
+            const float z = kDistance * (1.0f + l.depth * 0.5f);
+            const Vec3f view(l.u * z, l.v * z * aspect, z);
+            NebulaInstance n;
+            n.viewCenter = view;
+            n.radius = kDistance * l.r;
+            n.inner = l.inner;
+            n.outer = l.outer;
+            n.density = l.density;
+            n.seed = static_cast<float>(i * 13 + 5) + (l.plasma ? 1000.0f : 0.0f);  // 1000: borde de plasma
+            n.distance = Length(view);
+            out.nebulae.push_back(n);
+        }        return;
+    }
     const World& w = const_cast<GameSession&>(session_).GetWorld();
     const double cell = session_.Visibility() * 1.6;
     const Vec3d absolute = c.cameraPosition + w.origin;
@@ -608,6 +685,7 @@ void GameLayer::DrawWreck(const FrameContext& c, FramePacket& out) const {
         m.id = 0x72000000u + index;
         m.mesh = p.mesh;
         m.texture = p.texture;
+        m.soft = p.soft;
         out.meshes.push_back(m);
     }
 
@@ -1239,6 +1317,7 @@ void GameLayer::DrawWrecks(const FrameContext& c, FramePacket& out) const {
                 m.id = 0x5A000000u + tag + static_cast<std::uint32_t>(i + 1);
                 m.mesh = p.mesh;
                 m.texture = p.texture;
+                m.soft = p.soft;
                 m.doubleSided = true;  // un trozo suelto se ve tambien por dentro
                 if (hullDetail_ > 0) {
                     const double whole = zoned && zonesOf[i] >= 0 ? w.zones[static_cast<std::size_t>(zonesOf[i])] : 0.5;
@@ -1958,24 +2037,167 @@ void GameLayer::DrawDrones(const FrameContext& c, FramePacket& out, const SceneL
     }
 }
 
+const ModelAsset& GameLayer::AvatarModel(const AvatarLook& look) {
+    if (!upload_) return *assets_.pilot;
+    const std::uint64_t key = AvatarModelKey(look);
+    auto found = avatars_.find(key);
+    if (found == avatars_.end()) {
+        if (avatars_.size() > 64) avatars_.clear();  // quien cambia mucho de aspecto no llena la memoria
+        found = avatars_.emplace(key, BuildAvatar(upload_, look, "Jugador")).first;
+    }
+    return *found->second;
+}
+
+void GameLayer::DrawScreens(const FrameContext& c, FramePacket& out, const DeckPlan& plan, const Vec3d& origin, const Quatd& turn) {
+    if (plan.screens.empty() || !upload_) return;
+    auto found = screens_.find(&plan);
+    if (found == screens_.end()) {
+        // Un cuadrado de w x h metros mirando a +Z, con la uv de su trozo de imagen. En los ejes del
+        // motor arriba es -Y: la fila de arriba de la imagen va en y negativa.
+        const auto quad = [&](double w, double h, const std::array<float, 4>& uv) {
+            MeshData m;
+            const float x = static_cast<float>(w * 0.5), y = static_cast<float>(h * 0.5);
+            // Visto de frente, la +X del modelo queda a la izquierda de quien mira: la u va al reves.
+            m.vertices.push_back({{-x, -y, 0}, {0, 0, 1}, uv[2], uv[1]});
+            m.vertices.push_back({{x, -y, 0}, {0, 0, 1}, uv[0], uv[1]});
+            m.vertices.push_back({{x, y, 0}, {0, 0, 1}, uv[0], uv[3]});
+            m.vertices.push_back({{-x, y, 0}, {0, 0, 1}, uv[2], uv[3]});
+            m.indices = {0, 2, 1, 0, 3, 2};
+            return m;
+        };
+        auto solid = std::make_shared<ModelAsset>(), glow = std::make_shared<ModelAsset>();
+        solid->name = "Pantallas del puente";
+        glow->name = "Hologramas del puente";
+        const Color dark{0.06f, 0.065f, 0.075f, 1.0f}, cyan{1.0f, 0.34f, 0.2f, 1.0f};
+        for (const DeckScreen& s : plan.screens) {
+            const Quatf yaw = Quatf::FromAxisAngle({0, 1, 0}, static_cast<float>(s.yaw));
+            const Vec3f at{static_cast<float>(s.center.x), static_cast<float>(-s.center.y), static_cast<float>(s.center.z)};
+            const Vec3f ahead = yaw.ToMatrix().TransformDirection(Vec3f{0, 0, 1});
+            const auto part = [&](ModelAsset& model, const std::string& name, const MeshData& mesh, const Vec3f& position, const Color& color, float emissive, TextureId texture) {
+                ModelPart p;
+                p.name = name;
+                p.mesh = upload_(mesh);
+                p.position = position;
+                p.rotation = yaw;
+                p.radius = MeshRadius(mesh);
+                p.color = color;
+                p.emissive = emissive;
+                p.texture = texture;
+                model.parts.push_back(std::move(p));
+            };
+            if (!s.hologram) {
+                // Monitor de camara: carcasa gruesa, la imagen delante y un mastil hasta el techo.
+                const TextureId feed = s.source >= 0 && s.source < 3 ? cameraTextures_[static_cast<std::size_t>(s.source)] : kNoTexture;
+                part(*solid, "carcasa_camara", MakeBox(static_cast<float>(s.width + 0.14), static_cast<float>(s.height + 0.14), 0.1f), at - ahead * 0.06f, dark, 0.0f, kNoTexture);
+                part(*solid, "pantalla_camara", quad(s.width, s.height, s.uv), at, feed != kNoTexture ? Color{1, 1, 1, 1} : Color{0.02f, 0.03f, 0.04f, 1.0f}, feed != kNoTexture ? 1.3f : 0.05f, feed);
+                const float top = static_cast<float>(s.center.y + s.height * 0.5 + 0.07), mast = static_cast<float>(plan.height) - top;
+                if (mast > 0.05f) part(*solid, "mastil_camara", MakeBox(0.08f, mast, 0.08f), at - ahead * 0.06f + Vec3f{0, -(static_cast<float>(s.height) * 0.5f + 0.07f + mast * 0.5f), 0}, dark, 0.0f, kNoTexture);
+            } else {
+                // Holograma: la imagen de la interfaz en cristal rojizo, con cuatro filos de luz roja.
+                part(*glow, "holograma", quad(s.width, s.height, s.uv), at, cyan, 1.7f, hudTexture_);
+                const float w = static_cast<float>(s.width), h = static_cast<float>(s.height);
+                const MeshData edgeX = quad(s.width, 0.012, {0, 0, 1, 1}), edgeY = quad(0.012, s.height, {0, 0, 1, 1});
+                const Vec3f right = yaw.ToMatrix().TransformDirection(Vec3f{1, 0, 0});
+                part(*glow, "filo_holograma", edgeX, at + Vec3f{0, -h * 0.5f, 0}, cyan, 2.5f, kNoTexture);
+                part(*glow, "filo_holograma", edgeX, at + Vec3f{0, h * 0.5f, 0}, cyan, 2.5f, kNoTexture);
+                part(*glow, "filo_holograma", edgeY, at - right * (w * 0.5f), cyan, 2.5f, kNoTexture);
+                part(*glow, "filo_holograma", edgeY, at + right * (w * 0.5f), cyan, 2.5f, kNoTexture);
+            }
+        }
+        found = screens_.emplace(&plan, std::make_pair(solid->parts.empty() ? nullptr : ModelRef(solid), glow->parts.empty() ? nullptr : ModelRef(glow))).first;
+    }
+    const auto [solid, glow] = found->second;
+    for (const ModelRef& model : {solid, glow}) {
+        if (!model) continue;
+        const std::size_t first = out.meshes.size();
+        DrawModel(c, out, *model, origin, turn, -1, model == glow ? 3u : 4u);
+        for (std::size_t i = first; i < out.meshes.size(); ++i) {
+            out.meshes[i].doubleSided = true;
+            out.meshes[i].glow = model == glow;
+        }
+    }
+}
+
 void GameLayer::Collect(const FrameContext& c, FramePacket& out) {
-    // A pie, dentro de la cubierta: es una caja cerrada, y lo de fuera ni se ve ni se dibuja.
-    if (session_.OnFoot()) {
-        const Vec3d origin = session_.DeckOrigin();
-        DrawModel(c, out, *assets_.powerDeck, origin, Quatd{}, -1, 1u);
+    // A pie en la cubierta de una estacion: una caja cerrada, y lo de fuera ni se dibuja. Dentro de la
+    // nave (andando o, en el modo realista, a los mandos desde la silla del capitan) el interior gira
+    // con ella y por las ventanas se ve el espacio de verdad: todo menos el propio casco, que nos
+    // rodea. Lo que ve una camara de la nave se arma sin el interior y con el casco.
+    const bool cockpit = cockpit_ && !cameraPass_ && !session_.OnFoot();
+    const bool inside = !cameraPass_ && ((session_.OnFoot() && session_.Aboard()) || cockpit);
+    if (!cameraPass_ && (session_.OnFoot() || cockpit)) {
+        const bool aboard = cockpit || session_.Aboard();
+        const std::size_t interiorFirst = out.meshes.size();
+        // El interior de la nave parte del puente (tras el ventanal), no del centro del modelo.
+        const Vec3d origin = aboard ? session_.ShipDeckOrigin() : session_.DeckOrigin();
+        const Quatd turn = aboard ? session_.ShipDeckRotation() : Quatd{};
+        const auto point = [&](const Vec3d& metres) { return aboard ? session_.ShipDeckPoint(metres) : session_.DeckPoint(metres); };
+        const ModelAsset* deck = assets_.powerDeck.get();
+        const DeckPlan* interior = aboard ? &session_.ShipInterior() : nullptr;
+        if (interior) {
+            const DeckPlan& plan = *interior;
+            auto found = interiors_.find(&plan);
+            if (found == interiors_.end() && upload_) {
+                // Los modulos glTF si estan; si no, las mismas cajas que chocan.
+                ModelRef model = assets_.interior ? BuildInteriorModel(upload_, *assets_.interior, plan, plan.name, &assets_.surfaces, &assets_.interiorBakes, assets_.bridge.get()) : nullptr;
+                if (!model) model = BuildDeckModel(upload_, plan, plan.name);
+                found = interiors_.emplace(&plan, model).first;
+            }
+            deck = found != interiors_.end() ? found->second.get() : nullptr;
+            DrawScreens(c, out, plan, origin, turn);
+        }
+        if (deck) {
+            const std::size_t deckFirst = out.meshes.size();
+            DrawModel(c, out, *deck, origin, turn, -1, 1u);
+            if (interior && interior->bridge) DrawBridgeLife(c, out, *interior, origin, turn, deckFirst);
+            // Las lamparas del techo alumbran de verdad: las mas cercanas a quien mira.
+            std::vector<std::pair<double, const ModelPart*>> near;
+            for (const ModelPart& p : deck->parts)
+                if (p.name.find("lampara") != std::string::npos)
+                    near.emplace_back(Length(point({p.position.x, -p.position.y, p.position.z}) - c.cameraPosition) - std::max(p.extent.x, p.extent.z) * kMetre, &p);
+            std::sort(near.begin(), near.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+            for (const auto& [distance, p] : near) {
+                if (static_cast<int>(out.pointLights.size()) >= kMaxPointLights) break;
+                PointLight l;
+                const Vec3d centre{p->position.x, -p->position.y, p->position.z};
+                const Vec3d at = point(centre) - c.cameraPosition;
+                l.viewPosition = c.viewRotation.TransformDirection(Vec3f(at));
+                l.range = 14.0f * kMetre;
+                // Una tira (mucho mas larga que ancha) es una luz de tubo a lo largo de su lado largo; se
+                // recorta un poco para que no alumbre mas alla de sus extremos.
+                const float ex = p->extent.x, ez = p->extent.z;
+                if (std::max(ex, ez) > 1.5f * std::min(ex, ez) && std::max(ex, ez) > 0.4f) {
+                    const Vec3d half = ex > ez ? Vec3d{ex - 0.1, 0, 0} : Vec3d{0, 0, ez - 0.1};
+                    l.viewAxis = c.viewRotation.TransformDirection(Vec3f(point(centre + half) - point(centre)));
+                    l.range = 9.0f * kMetre;  // reparte la luz a lo largo: no hace falta que llegue tan lejos
+                }
+                // Un tubo reparte su luz a lo largo: cuanto mas largo, menos por cada metro, para que una
+                // tira de 11 m no alumbre como once lamparas.
+                const float tube = Length(l.viewAxis) * 2.0f / kMetre;  // m
+                const float power = 2.6f * 4.0f / (4.0f + tube);
+                l.color = {p->color.r * power, p->color.g * power, p->color.b * power, 1.0f};
+                out.pointLights.push_back(l);
+            }
+        }
         std::uint32_t id = 2;
         const auto person = [&](const ModelAsset& model, const HumanoidState& body) {
-            DrawModel(c, out, model, origin + DeckToWorld(body.position), Quatd::FromAxisAngle({0, 1, 0}, body.yaw), -1, id++);
+            DrawModel(c, out, model, point(body.position), turn * Quatd::FromAxisAngle({0, 1, 0}, body.yaw), -1, id++);
         };
-        for (const Person& p : session_.Crew()) person(*assets_.crew, p.body);
-        if (!session_.FirstPerson()) person(*assets_.pilot, session_.Player());
-        // Los companeros de tripulacion que tambien han bajado.
+        if (!aboard)
+            for (const Person& p : session_.Crew()) person(*assets_.crew, p.body);
         const int me = session_.FocusPlayer();
+        // Sentado en un puesto del puente lo dibuja DrawBridgeLife, en su silla.
+        if (session_.OnFoot() && !session_.FirstPerson() && session_.SeatedStation() < 0) person(AvatarModel(session_.PlayerAt(me).look), session_.Player());
+        // Los companeros de tripulacion que andan por la misma cubierta, cada uno con su aspecto.
         for (int p = 0; p < session_.PlayerCount(); ++p) {
             const PlayerState& mate = session_.PlayerAt(p);
-            if (p != me && mate.onFoot && mate.vessel == session_.PlayerAt(me).vessel) person(*assets_.pilot, mate.avatar);
+            if (p != me && mate.onFoot && mate.aboard == aboard && mate.vessel == session_.PlayerAt(me).vessel && mate.station < 0) person(AvatarModel(mate.look), mate.avatar);
         }
-        return;
+        // El interior (y quien lo recorre) va dentro de la burbuja: la curvatura no lo deforma,
+        // solo lo que se ve por las ventanas.
+        if (aboard)
+            for (std::size_t i = interiorFirst; i < out.meshes.size(); ++i) out.meshes[i].foreground = true;
+        if (!aboard) return;
     }
     CollectStarLights(c, out);
     CollectAtmospheres(c, out);
@@ -1987,7 +2209,11 @@ void GameLayer::Collect(const FrameContext& c, FramePacket& out) {
     // Con la calidad maxima, cada golpe sin escudos se clava en el casco; si no, ni se calcula.
     if (hullDetail_ >= 3) SyncCraters();
     else craters_.clear();
-    if (session_.Phase() == GamePhase::Flying) {
+    if (inside) {
+        wreckRotation_ = ship.orientation;  // estamos dentro: el casco no se dibuja, lo de fuera si
+    } else if (session_.Phase() == GamePhase::Flying && (session_.photo || session_.cinema)) {
+        wreckRotation_ = ship.orientation;  // modo foto o vista cine: la nave no se dibuja
+    } else if (session_.Phase() == GamePhase::Flying) {
         wreckRotation_ = ship.orientation;
         DrawModel(c, out, *assets_.ship, ship.position, wreckRotation_, -1, 0);
         const SceneLight shipLight = ShipLight(c, LightAt(c, ship.position));

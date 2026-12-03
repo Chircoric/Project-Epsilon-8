@@ -1,0 +1,11 @@
+Texturas del puente de Nebulosa (Epsilon Infinite)
+==================================================
+
+Las imagenes de esta carpeta (pantallas, teclado, suelo, rejilla, techo y pared, con sus mapas _normal y _orm)
+son obra original de Chircoric, generadas por codigo con assets/modelos/puente/texturas_puente.py.
+No hay imagenes de terceros.
+
+SPDX-License-Identifier: CC-BY-SA-4.0
+Copyright (C) 2026 Chircoric
+
+Texto legal: LICENSES/CC-BY-SA-4.0.txt del repositorio, o https://creativecommons.org/licenses/by-sa/4.0/legalcode.es

@@ -91,6 +91,7 @@ struct ShipState {
     double shipHours = 0;        // tiempo a bordo: va mas lento que el de fuera
     DefenseState defense;
     double massFactor = 1.0;     // la maniobra se divide por esto: las placas de los conos pesan
+    double crewHandling = 1.0;   // y se multiplica por esto: la Adaptabilidad de quien manda (Crew.h). La pone la sesion en cada paso
     ShipLoadout loadout;         // modulos montados y motor de impulso (ShipModules.h)
     bool stationAboard = true;   // la estacion origami va plegada alrededor de las bodegas (Stations.h)
     std::vector<double> pieces;  // integridad de cada pieza del modelo, de 0 a 1; vacio = sin piezas

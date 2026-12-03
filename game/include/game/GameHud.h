@@ -68,12 +68,52 @@ enum class HudActionType : int {
     NetSearch,      // busca partidas en la red local
     NetJoin,        // value: indice en NetView::games; entra en esa partida
     NetLeave,       // vuelve de la partida de otro a la propia
+    Look,           // value: AvatarField; index: su nuevo valor. Cambia el aspecto del jugador. system 1: arrastrando una barra
+    WalkAboard,     // se levanta de los mandos y anda por dentro de la nave
+    GiveCommand,    // value: CommandHolder; index: cual de los de a bordo, si se cede a un jugador
+    AnswerCommand,  // value: 1 acepta el mando ofrecido, 0 lo rechaza
 };
+
+// Lo que cambia cada boton del editor de aspecto (HudActionType::Look).
+enum class AvatarField : int {
+    Build, Height, Skin, Helmet, Pack, Suit, Trim, Visor, Random,
+    Race, Gender, Face, Eyes, EyeColor, Hair, HairColor, Trait, Marks, MarkColor, Hat, Outfit, Armor, Lashes, Wrinkles, Brows,
+    Tab,    // no cambia el aspecto: la pestaña del editor (AvatarTab)
+    Scene,  // tampoco: el escenario donde se ve (AvatarScene)
+    Part,   // ni esta: el apartado de la pestaña del cuerpo (AvatarPart)
+    ResetPart,        // las barras de un apartado, como las deja la complexion (la columna, recta)
+    HairPage,         // tampoco cambia el aspecto: estilo o mechones en la pestaña del pelo (AvatarHairPage)
+    HairLockPick,     // ni esta: que mechon se esta moviendo
+    HairLockReset,    // un mechon vuelve a su sitio; index: cual
+    BodyFirst = 100,  // a partir de aqui, las barras del cuerpo: BodyFirst + AvatarSlider
+    LockFirst = 200,  // y despues los mechones del pelo: LockFirst + mechon * 8 + HairLockBar
+};
+
+// Pestañas del editor de aspecto y escenarios donde se contrasta la figura.
+enum class AvatarTab : int { Body, Face, Hair, Gear, Colors, Count };
+enum class AvatarScene : int { Hologram, Bridge, PlanetStorm, Count };
+// Los apartados de la pestaña del cuerpo, cada uno con sus barras.
+enum class AvatarPart : int { General, Torso, Legs, Spine, Count };
+// Las barras de cada apartado (del primero al anterior al ultimo); las tres de General van con la
+// raza, el genero y la altura.
+inline constexpr AvatarSlider kPartSliders[static_cast<int>(AvatarPart::Count)][2] = {
+    {AvatarSlider::Muscle, AvatarSlider::Shoulders},
+    {AvatarSlider::Shoulders, AvatarSlider::Hips},
+    {AvatarSlider::Hips, AvatarSlider::Lumbar},
+    {AvatarSlider::Lumbar, AvatarSlider::Count},
+};
+// La pestaña del pelo: el peinado y el color, o los mechones que se mueven a mano.
+enum class AvatarHairPage : int { Style, Locks, Count };
+// Las barras de cada mechon (las seis primeras son los dos juegos de tres de HairLock).
+enum class HairLockBar : int { AtSide, AtHeight, AtFront, PushSide, PushUp, PushFront, Radius, Mirror, Count };
+// El de la tormenta en un planeta espera a que el jugador pueda pisar planetas.
+inline constexpr bool kPlanetSceneReady = false;
 
 // Paginas del menu de inicio. La configuracion tambien se abre desde la pausa.
 // Graphics es la pestaña de graficos de la configuracion: se entra desde Settings y se vuelve a ella.
 // Interface es la eleccion entre modo minimalista y experto: sale sola la primera vez.
-enum class MenuPage : int { Main, NewGame, Settings, Credits, Graphics, Interface, Network };
+// Avatar: el editor del aspecto del jugador (TRIPULANTE).
+enum class MenuPage : int { Main, NewGame, Settings, Credits, Graphics, Interface, Network, Avatar };
 
 // Lo que la pagina de red del menu ensena. Lo rellena main.cpp.
 struct NetGame {
@@ -120,6 +160,7 @@ enum class HudScreen : int { Menu, Playing, Paused };
 struct HudInput {
     float mouseX = 0, mouseY = 0;
     bool clicked = false;
+    bool mouseDown = false;   // el boton izquierdo sigue pulsado: arrastra las barras
     bool cursor = false;      // el raton maneja la interfaz, no la nave
     bool showKeys = true;
     int radarRange = 7;       // indice en kRadarRanges
@@ -139,6 +180,13 @@ struct HudInput {
     bool wheel = false;       // rueda de opciones abierta
     AtlasView atlas;
     NetView net;
+    AvatarTab avatarTab = AvatarTab::Body;
+    AvatarScene avatarScene = AvatarScene::Hologram;
+    AvatarPart avatarPart = AvatarPart::General;
+    AvatarHairPage avatarHairPage = AvatarHairPage::Style;
+    int avatarLock = 0;   // el mechon que se esta moviendo
+    int avatarDrag = -1;  // la barra que se esta arrastrando (AvatarField), o -1
+    void* avatarImage = nullptr;  // el tripulante en 3D (SDL_GPUTexture*), cuadrado; nulo = se dibuja en plano
 };
 
 // Donde va la ventana de analisis y la esfera real que muestra.

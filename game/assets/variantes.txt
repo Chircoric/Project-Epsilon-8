@@ -1,0 +1,122 @@
+# variantes.txt - Ajustes de las variantes de planetas (docs/plan-variantes-planetas.md).
+# Una linea por valor: <variante> <parametro> <valores>. Lo que no aparece vale lo de la tabla de
+# engine/src/PlanetColor.cpp. El juego lo vuelve a leer al guardarlo; la orden "ajuste" lo cambia en
+# vivo y "ajuste guardar" lo reescribe entero. colores: oscuro, medio y claro, en hexadecimal.
+
+# Vegetacion de enana roja
+flora-roja colores 12243F 6A2C44 8A7466
+flora-roja azar 1
+
+# Oceano global
+oceano-global colores 0F2F6E 5F7A4A 8E9478
+oceano-global azar 1
+
+# Mundo arido
+mundo-arido colores 1F4A6B A9825A C9B08A
+mundo-arido azar 1
+
+# Desierto salino
+desierto-salino colores B9A995 E3DACB F7F3EA
+desierto-salino azar 1
+
+# Desierto basaltico
+desierto-basaltico colores 1E1B1A 3E3631 8A6A4E
+desierto-basaltico azar 1
+
+# Roca desnuda oscura
+roca-oscura colores 262422 44403B 6A645C
+roca-oscura azar 1
+
+# Lava de carbono
+lava-carbono colores 0D0C0D 242021 C23A10
+lava-carbono azar 1
+
+# Jupiter negro
+jupiter-negro colores 08060A 161016 3A1C18
+jupiter-negro azar 1
+
+# Gigante joven magenta
+gigante-magenta colores 3A1830 7C3560 B86A8E
+gigante-magenta azar 1
+
+# Gigante anillado
+gigante-anillado colores 8A6A3C C8A262 EAD9A8
+gigante-anillado azar 0.5
+gigante-anillado laminar 0.9
+gigante-anillado anillos 1
+
+# Saturno palido
+saturno-palido colores A8895F DEC493 F3E6C4
+saturno-palido azar 1
+
+# Subneptuno brumoso
+subneptuno-brumoso colores 8E9A94 B7BEB2 D8D6C6
+subneptuno-brumoso azar 1
+
+# Enano muy rojo
+enano-muy-rojo colores 3A120C 7A2A18 A84A2E
+enano-muy-rojo azar 1
+
+# Enano pardo rojizo
+enano-pardo colores 6E3E2A A8694A D9B49A
+enano-pardo azar 1
+
+# Enano de la mancha roja
+enano-mancha-roja colores 5F8FE0 F3E2C2 C0381E
+enano-mancha-roja azar 0.333333
+enano-mancha-roja mancha-min 0.40
+enano-mancha-roja mancha-max 0.55
+enano-mancha-roja mancha-fuerza 0.7   # cuanto se nota la mancha, de 0 a 1
+enano-mancha-roja mancha-borde 0.45
+enano-mancha-roja vetas 0.45
+enano-mancha-roja arruga 0.3   # arruga de roca que queda, de 0 a 1
+enano-mancha-roja crateres 0.6   # cuanto se ven los crateres y el relieve, de 0 a 1
+enano-mancha-roja grano 0.3
+
+# Dos caras
+luna-dos-caras colores 2A1E17 6A5A4C CFC9BE
+luna-dos-caras azar 0.5
+luna-dos-caras cara-oscura 0.16   # umbral de la cara oscura: mas alto, menos oscuro
+luna-dos-caras borde 0.3   # cuanto se retuerce el borde entre las dos caras
+luna-dos-caras manchas 0.68   # umbral de las manchas oscuras del borde: mas alto, menos
+luna-dos-caras cresta 0.003   # altura de la cresta del ecuador
+luna-dos-caras cresta-ancho 0.022   # anchura de la cresta, en radianes
+luna-dos-caras arruga 0.3   # arruga de roca que queda, de 0 a 1
+luna-dos-caras crateres 0.95   # cuanto se ven los crateres
+luna-dos-caras grano 0.1   # grano fino del regolito
+
+# Casquete rosa
+casquete-rosa colores 9AA89A CFC8C0 D9A89A
+casquete-rosa azar 0.25
+casquete-rosa casquete 0.1   # umbral del casquete: mas bajo, mas grande
+casquete-rosa casquete-borde 0.35   # cuanto se retuerce su borde
+casquete-rosa hoyuelos 14   # escala de la piel de melon: mas alto, hoyuelos mas pequenos
+casquete-rosa hoyuelos-relieve 0.004   # relieve de los hoyuelos
+casquete-rosa viento 0.5   # fuerza de las rayas oscuras del casquete
+casquete-rosa arruga 0.3   # arruga de roca que queda, de 0 a 1
+casquete-rosa crateres 0.45   # cuanto se ven los crateres (en el casquete, la mitad)
+casquete-rosa grano 0.1   # grano fino del regolito
+
+# Luna blanca
+luna-blanca colores C9DCE4 E9EEF2 8FC4D6
+luna-blanca azar 0.4
+luna-blanca norte 0.15   # latitud (seno) donde empieza el hielo viejo con crateres
+luna-blanca fracturas 0.55   # cuanto se notan las fracturas
+luna-blanca rayas 4   # rayas del polo sur (hasta 8)
+luna-blanca rayas-sep 0.11   # separacion entre rayas
+luna-blanca polo 0.62   # hasta donde llega la zona del polo sur (seno de la latitud)
+luna-blanca arruga 0.3   # arruga de roca que queda, de 0 a 1
+luna-blanca crateres 0.75   # cuanto se ven los crateres del norte (en las llanuras, un 24 %)
+luna-blanca grano 0.1   # grano fino del regolito
+
+# Hielo acanalado
+hielo-acanalado colores 5E544A A79C8E D8D4CC
+hielo-acanalado azar 0.5
+hielo-acanalado oscuro 0.16   # umbral del terreno oscuro: mas alto, mas oscuro
+hielo-acanalado calles 14   # numero de calles claras con surcos (hasta 24)
+hielo-acanalado calle-min 0.04   # anchura minima de una calle, en radianes
+hielo-acanalado calle-max 0.14   # anchura maxima de una calle, en radianes
+hielo-acanalado surcos 12.5   # surcos a lo ancho de una calle
+hielo-acanalado arruga 0.3   # arruga de roca que queda, de 0 a 1
+hielo-acanalado crateres 0.95   # cuanto se ven los crateres en lo oscuro (en lo claro, un 58 %)
+hielo-acanalado grano 0.1   # grano fino del regolito

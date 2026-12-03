@@ -1,0 +1,16 @@
+Texturas de los ojos, las pestanas y las cejas de Nebulosa (Epsilon Infinite)
+=============================================================================
+
+Salen de los ojos "high-poly", las pestanas eyelashes01 a 04 y las cejas eyebrow001, 002, 004, 006, 009 y
+010 del sistema de MakeHuman, que sus autores publicaron como CC0 1.0 en septiembre de 2020:
+
+  Data Collection AB, Joel Palmius y Jonas Hauquier. https://www.makehumancommunity.org
+  «This asset was explicitly released as CC0 in september 2020»
+
+El material original sigue siendo CC0. Lo hecho aqui sobre el (el iris pasado a gris, el blanco aclarado,
+las pestanas y cejas en blanco con su alfa y el mapa de brillo ojo_orm.png, con
+assets/modelos/avatar/construir_ojos.py) va bajo Creative Commons Atribucion-CompartirIgual 4.0
+(CC BY-SA 4.0), Copyright (C) 2026 Chircoric.
+
+SPDX-License-Identifier: CC-BY-SA-4.0
+Texto legal: LICENSES/CC-BY-SA-4.0.txt del repositorio, o https://creativecommons.org/licenses/by-sa/4.0/legalcode.es

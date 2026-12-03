@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <cstdlib>
 #include <fstream>
 #include <map>
@@ -521,12 +523,15 @@ bool LoadGltf(const std::string& path, std::vector<ImportedPart>& out, std::stri
             if (primitive.material && primitive.material->has_pbr_metallic_roughness) {
                 const cgltf_pbr_metallic_roughness& pbr = primitive.material->pbr_metallic_roughness;
                 part.color = {pbr.base_color_factor[0], pbr.base_color_factor[1], pbr.base_color_factor[2], pbr.base_color_factor[3]};
+                part.metallic = pbr.metallic_factor;
+                part.roughness = pbr.roughness_factor;
                 const cgltf_texture* texture = pbr.base_color_texture.texture;
                 if (texture && texture->image && texture->image->uri) part.texturePath = folder + texture->image->uri;
             }
             if (primitive.material) {
                 // Blender exporta la intensidad (> 1) aparte, con KHR_materials_emissive_strength.
                 const cgltf_material& material = *primitive.material;
+                if (material.name) part.material = material.name;
                 const float factor = std::max({material.emissive_factor[0], material.emissive_factor[1], material.emissive_factor[2]});
                 const float strength = material.has_emissive_strength ? material.emissive_strength.emissive_strength : 1.0f;
                 part.emissive = factor * strength;
@@ -1015,6 +1020,8 @@ void LocalSpace::Collect(const FrameContext& c, FramePacket& out) const {
             m.id = 0x10000000u + static_cast<std::uint32_t>(id * 4096 + p);
             m.mesh = part.mesh;
             m.texture = part.texture;
+            m.soft = part.soft;
+            m.bake = part.bake;
             out.meshes.push_back(m);
         }
     }
@@ -1025,4 +1032,58 @@ void ModelLayer::Collect(const FrameContext& c, FramePacket& out) {
     for (const LocalSpace* space : spaces_) space->Collect(c, out);
 }
 
+}  // namespace eps
+
+
+namespace eps {
+namespace {
+std::uint16_t ToHalf(float f) {
+    std::uint32_t x;
+    std::memcpy(&x, &f, 4);
+    const std::uint32_t sign = (x >> 16) & 0x8000u;
+    const int exponent = static_cast<int>((x >> 23) & 0xFF) - 127 + 15;
+    const std::uint32_t mantissa = x & 0x7FFFFFu;
+    if (exponent <= 0) return static_cast<std::uint16_t>(sign);           // muy pequeno: cero
+    if (exponent >= 31) return static_cast<std::uint16_t>(sign | 0x7BFFu);  // muy grande: el mayor finito
+    return static_cast<std::uint16_t>(sign | (static_cast<std::uint32_t>(exponent) << 10) | (mantissa >> 13));
+}
+
+float Hash01(std::uint32_t a, std::uint32_t b) {
+    std::uint32_t h = a * 0x9E3779B1u ^ (b + 0x7F4A7C15u) * 0x85EBCA77u;
+    h ^= h >> 15;
+    h *= 0x2C1B3C6Du;
+    h ^= h >> 12;
+    return static_cast<float>(h & 0xFFFFFFu) / 16777216.0f;
+}
+}  // namespace
+
+float PackBlink(float dy, float dz) {
+    const std::uint32_t bits = static_cast<std::uint32_t>(ToHalf(dy)) | (static_cast<std::uint32_t>(ToHalf(dz)) << 16);
+    float out;
+    std::memcpy(&out, &bits, 4);
+    return out;
+}
+
+namespace {
+float gForcedBlink = -1.0f;
+}
+
+void ForceBlink(float amount) { gForcedBlink = amount; }
+
+float BlinkAmount(double t, float seed) {
+    if (gForcedBlink >= 0.0f) return std::min(gForcedBlink, 1.0f);
+    // Cada tramo de 4 s lleva un parpadeo en un momento al azar (asi salen de 2 a 6 s entre uno y otro).
+    constexpr double kSpan = 4.0;
+    constexpr float kClose = 0.07f, kOpen = 0.13f;  // s: se cierra deprisa y se abre algo mas despacio
+    const std::uint32_t s = static_cast<std::uint32_t>(seed * 7919.0f);
+    const double k = std::floor(t / kSpan);
+    for (double span = k - 1; span <= k; span += 1) {
+        const std::uint32_t n = static_cast<std::uint32_t>(static_cast<std::int64_t>(span));
+        const double start = span * kSpan + Hash01(s, n) * (kSpan - kClose - kOpen);
+        const float in = static_cast<float>(t - start);
+        if (in >= 0.0f && in < kClose) return in / kClose;
+        if (in >= kClose && in < kClose + kOpen) return 1.0f - (in - kClose) / kOpen;
+    }
+    return 0.0f;
+}
 }  // namespace eps

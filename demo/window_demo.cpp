@@ -228,7 +228,7 @@ int FindFocus(World& w, const std::string& name, int system) {
     const struct { const char* name; P kind; } kinds[] = {
         {"lava", P::Lava}, {"rock", P::Rock}, {"desert", P::Desert}, {"terra", P::Terran}, {"ice", P::Ice},
         {"hot", P::HotJupiter}, {"gas", P::GasGiant}, {"icegiant", P::IceGiant}, {"moon", P::Moon}, {"comet", P::Comet},
-        {"asteroid", P::Asteroid}, {"belt", P::Belt}};
+        {"asteroid", P::Asteroid}, {"belt", P::Belt}, {"mercurial", P::Mercurial}};
 
     for (std::size_t s = 0; s < w.state.size(); ++s) {
         if (system >= 0 && static_cast<int>(s) != system) continue;

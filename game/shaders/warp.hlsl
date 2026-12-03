@@ -96,7 +96,12 @@ float4 PSEffect(VsOut i) : SV_Target0 {
     const float3 color = Spectrum(t);
     const float core = exp(-viewAngle * viewAngle * (14.0 + uShape.x * uShape.x * 3.0)) * 1.1;  // la luz azul del frente
     const float haze = 0.10 * (1.0 - smoothstep(0.55, 1.0, t));                                 // resplandor entre las lineas
-    float3 light = color * (lines * 0.85 + haze) + float3(0.55, 0.72, 1.0) * core;
+    // Cerca del eje las lineas son mas finas que un pixel y centellean: se apagan hacia el punto
+    // de fuga, y la suma total se acota para que el bloom no la convierta en un destello.
+    const float axisFade = smoothstep(0.004, 0.05, viewAngle);
+    const float lineLight = min(lines, 1.6) * axisFade;
+    float3 light = color * (lineLight * 0.85 + haze) + float3(0.55, 0.72, 1.0) * min(core, 0.8);
+    light = min(light, float3(1.4, 1.4, 1.4));
 
     // Lo que queda atras se apaga: la escena se oscurece hasta el negro hacia el borde.
     const float rear = smoothstep(0.62, 0.98, t);
