@@ -22,7 +22,21 @@ from mathutils import Vector, Matrix
 SOLO_HOSPITAL = True
 _H = bpy.path.abspath("//hospital.py")
 exec(compile(open(_H, encoding="utf-8").read(), _H, "exec"))
+_A = bpy.path.abspath("//cafeteria_anim.py")          # solo para `clip` (pistas NLA silenciadas)
+exec(compile(open(_A, encoding="utf-8").read(), _A, "exec"))
+T = Matrix.Translation                                # cafeteria_anim define su propia T
 
+# Dos variantes: la residencial (del eje al anillo, calida, con lambris de bambu en la cabina) y la central (entre
+# los niveles de la zona central de la nave: cabina mas grande, puertas mas anchas y cuatro paradas).
+VARIANTES = {
+    "residencial": dict(coleccion="elevadores", prefijo="elev_", x=400.0, elevadores=(-4.8, -1.6, 1.6, 4.8),
+                        destinos=("Eje", "Anillo"), ap=0.7, fondo_cab=1.8, semi_cab=0.95, semi_hueco=1.4,
+                        rotulo="ELEVADORES  -  RESIDENCIAL"),
+    "central": dict(coleccion="elevadores_central", prefijo="elevc_", x=430.0, elevadores=(-5.3, -1.77, 1.77, 5.3),
+                    destinos=("Nivel 1", "Nivel 2", "Nivel 3", "Nivel 4"), ap=0.85, fondo_cab=2.1, semi_cab=1.15,
+                    semi_hueco=1.55, rotulo="ELEVADORES  -  NIVELES"),
+}
+VAR = "residencial"
 ELEVADORES = (-4.8, -1.6, 1.6, 4.8)               # x del centro de cada elevador
 DESTINOS = ("Eje", "Anillo")
 AP = 0.7                                         # semiancho del vano de la puerta
@@ -31,16 +45,23 @@ FONDO_CAB = 1.8                                  # fondo interior de la cabina
 SEMI_CAB = 0.95                                  # semiancho interior de la cabina
 SEMI_HUECO = 1.4                                 # semiancho interior del hueco
 Z_CAB = 2.7                                      # alto interior de la cabina
+Y_CAB = 0.16                                     # de la cara de atras del muro al interior de la cabina: hojas
+                                                 # del rellano (0,005-0,045) y de la cabina (0,065-0,11) por medio
 
 
-def texto(bm, cadena, x, y, z, alto, giro=False):
-    """Letras planas en el plano xz, de cara a -y (con giro, de cara a +y), con la esquina inferior izquierda en (x, z)."""
+def texto(bm, cadena, x, y, z, alto, giro=False, centrado=False):
+    """Letras planas en el plano xz, de cara a -y (con giro, de cara a +y), con la esquina inferior izquierda en (x, z);
+    centrado: x es el centro del rotulo."""
     cu = bpy.data.curves.new("tmp_texto", "FONT")
     cu.body, cu.size = cadena, alto
     ob = bpy.data.objects.new("tmp_texto", cu)
     me = bpy.data.meshes.new_from_object(ob)
     t = bmesh.new()
     t.from_mesh(me)
+    if centrado and t.verts:
+        w = max(v.co.x for v in t.verts) + min(v.co.x for v in t.verts)
+        for v in t.verts:
+            v.co.x -= w / 2
     for v in t.verts:
         v.co = Vector((x - v.co.x, y, z + v.co.y)) if giro else Vector((x + v.co.x, y, z + v.co.y))
     m = bpy.data.meshes.new("tmp_texto_m")
@@ -133,13 +154,14 @@ def hueco(n, xc):
     y1 = yw + FONDO_CAB + 0.45
     bw, br = bmesh.new(), bmesh.new()
     z0, z1 = -3.0, ALTO + 3.0
-    caja(bw, (xc - SEMI_HUECO - G, yw, z0), (xc - SEMI_HUECO, y1 + G, z1))
-    caja(bw, (xc + SEMI_HUECO, yw, z0), (xc + SEMI_HUECO + G, y1 + G, z1))
+    # las paredes de los lados empiezan 5 cm detras del muro: por delante corren las hojas del rellano al abrirse
+    caja(bw, (xc - SEMI_HUECO - G, yw + 0.05, z0), (xc - SEMI_HUECO, y1 + G, z1))
+    caja(bw, (xc + SEMI_HUECO, yw + 0.05, z0), (xc + SEMI_HUECO + G, y1 + G, z1))
     caja(bw, (xc - SEMI_HUECO, y1, z0), (xc + SEMI_HUECO, y1 + G, z1))
     # muro de rellano por encima y por debajo del vano (el del vestibulo solo llega al techo)
     caja(bw, (xc - SEMI_HUECO, yw, ALTO), (xc + SEMI_HUECO, yw + 0.005, z1))
     caja(bw, (xc - SEMI_HUECO, yw, z0), (xc + SEMI_HUECO, yw + 0.005, -0.12))
-    ym = yw + 0.25 + FONDO_CAB / 2
+    ym = yw + Y_CAB + FONDO_CAB / 2
     for s in (-1, 1):                                   # guias de acero en T con sus escuadras
         xg = xc + s * (SEMI_HUECO - 0.03)
         caja(br, (xg - 0.03, ym - 0.05, z0), (xg + 0.03, ym + 0.05, z1))
@@ -156,12 +178,15 @@ def hueco(n, xc):
 def cabina(n, xc):
     """Cabina acolchada, con su vacio `elevador_N` en el centro del suelo; todas sus piezas cuelgan de el."""
     yw = Y1 + G
-    ya, yb = yw + 0.06, yw + 0.06 + FONDO_CAB          # interior de la cabina
+    ya, yb = yw + Y_CAB, yw + Y_CAB + FONDO_CAB        # interior de la cabina
     xa, xb = xc - SEMI_CAB, xc + SEMI_CAB
     nuevos = []
-    bc, bco, bv, bpm, bs, bl, bt, bpan, bbt, bvi = (bmesh.new() for _ in range(10))
+    bc, bco, bv, bpm, bs, bl, bt, bpan, bbt, bvi, bmb = (bmesh.new() for _ in range(11))
     # caja de la cabina: suelo, techo, costados y fondo; el frente lleva dos montantes junto a la boca
-    caja(bc, (xa - 0.06, ya - 0.04, -0.14), (xb + 0.06, yb + 0.06, -0.02))
+    caja(bc, (xa - 0.06, yw + 0.05, -0.14), (xb + 0.06, yb + 0.06, -0.02))
+    caja(bpan, (xc - AP - 0.02, yw + 0.05, -0.02), (xc + AP + 0.02, ya, 0.0))         # umbral de la cabina
+    # dintel con el carril de las puertas de la cabina
+    caja(bpan, (xc - 1.5 * AP - 0.08, yw + 0.06, HP), (xc + 1.5 * AP + 0.08, ya - 0.04, HP + 0.08))
     caja(bc, (xa - 0.06, ya - 0.04, Z_CAB), (xb + 0.06, yb + 0.06, Z_CAB + 0.1))
     caja(bc, (xa - 0.06, ya, -0.02), (xa, yb, Z_CAB))
     caja(bc, (xb, ya, -0.02), (xb + 0.06, yb, Z_CAB))
@@ -170,6 +195,25 @@ def cabina(n, xc):
         x0, x1 = (xa - 0.06, xc - AP) if s < 0 else (xc + AP, xb + 0.06)
         caja(bc, (x0, ya - 0.04, -0.02), (x1, ya, Z_CAB))
     caja(bc, (xc - AP, ya - 0.04, HP), (xc + AP, ya, Z_CAB))
+    # puertas telescopicas: por cada lado una hoja rapida (junto al centro, corre AP) y una lenta (corre AP / 2)
+    for sg in (-1, 1):
+        for rapida, (y0h, y1h), (u0, u1) in ((True, (yw + 0.065, yw + 0.085), (0.0, AP / 2 + 0.02)),
+                                              (False, (yw + 0.09, yw + 0.11), (AP / 2 - 0.02, AP + 0.03))):
+            bh = bmesh.new()
+            x0, x1 = sorted((xc + sg * u0, xc + sg * u1))
+            losa(bh, x0, x1, y0h, y1h, 0.005, HP - 0.01, 0.005)
+            caja(bh, (x0 + 0.04, y0h - 0.003, 1.0), (x1 - 0.04, y0h, 1.02), 1)          # junquillo de goma
+            if rapida:
+                xg = xc + sg * 0.003
+                caja(bh, (min(xc, xg), y0h - 0.004, 0.01), (max(xc, xg), y1h, HP - 0.02), 1)   # goma del cierre
+            c = Vector(((x0 + x1) / 2, (y0h + y1h) / 2, HP / 2))
+            nm = "elevador_%d_cabina_hoja_%s_%s" % (n, "b" if sg < 0 else "e", "rapida" if rapida else "lenta")
+            o = pieza(nm, bh, [MT["estructura"], MT["goma"]], bisel=0.004, seg=2)
+            o.data.transform(T(-c))
+            o.matrix_world = T(ORIGEN) @ T(c)
+            o["desliza"] = AP if rapida else AP / 2 + 0.02
+            o["sentido"] = sg
+            nuevos.append(o)
     # suelo de goma estriada
     caja(bs, (xa, ya, -0.02), (xb, yb, -0.005))
     for k in range(int((xb - xa) / 0.05)):
@@ -185,27 +229,49 @@ def cabina(n, xc):
         caja(bpm, (min(p.x, q.x), min(p.y, q.y), 0.0), (max(p.x, q.x), max(p.y, q.y), 0.12))
         nfil = max(1, round((L - 0.04) / 0.6))
         w = (L - 0.04) / nfil
+        if VAR == "residencial":                         # lambris de listones de bambu de 0,12 a 1,25 m
+            nl = int((L - 0.04) / 0.075)
+            wl = (L - 0.04) / nl
+            for k in range(nl):
+                a_, b_ = O + U * (0.02 + wl * k + 0.003), O + U * (0.02 + wl * (k + 1) - 0.003) + N * 0.03
+                caja(bmb, (min(a_.x, b_.x), min(a_.y, b_.y), 0.125), (max(a_.x, b_.x), max(a_.y, b_.y), 1.245))
+            a_, b_ = O + U * 0.02, O + U * (L - 0.02) + N * 0.045             # tapajuntas de arriba
+            caja(bmb, (min(a_.x, b_.x), min(a_.y, b_.y), 1.245), (max(a_.x, b_.x), max(a_.y, b_.y), 1.275))
         for k in range(nfil):
             for z0, z1 in ((0.12, 1.25), (1.25, Z_CAB - 0.12)):
+                if VAR == "residencial" and z0 < 0.2:
+                    continue
                 s0, s1 = 0.02 + w * k, 0.02 + w * (k + 1)
-                viv = cojin_plano(bco, O, U, N, s0, s1, z0, z1, grosor=0.08)
+                viv = cojin_plano(bco, O, U, N, s0, s1, max(z0, 1.275 if VAR == "residencial" else z0), z1, grosor=0.08)
                 tubo_camino(bv, viv, 0.006, cerrado=True, seg=8)
     # pasamanos de goma en tres lados, a 0,9 m, con soportes de metal
     zr = 0.92
     dd = 0.15
-    tramo = [Vector((xa + dd, ya + 0.35, zr)), Vector((xa + dd, yb - dd, zr)), Vector((xb - dd, yb - dd, zr)), Vector((xb - dd, ya + 0.35, zr))]
-    tubo_camino(bl, tramo, 0.02, False, 14, 0, 2)
-    for p in (tramo[0], tramo[-1]):
+    rr = 0.08                                          # radio de las esquinas del pasamanos
+    xi, xd, yf, y0r = xa + dd, xb - dd, yb - dd, ya + 0.35
+    camino = [Vector((xi, y0r, zr))]
+    camino += [Vector((xi + rr + rr * math.cos(a), yf - rr + rr * math.sin(a), zr)) for a in
+               [math.pi - (math.pi / 2) * k / 8 for k in range(9)]]
+    camino += [Vector((xd - rr + rr * math.cos(a), yf - rr + rr * math.sin(a), zr)) for a in
+               [math.pi / 2 - (math.pi / 2) * k / 8 for k in range(9)]]
+    camino += [Vector((xd, y0r, zr))]
+    tubo_camino(bl, camino, 0.02, False, 14, 0, 0)
+    for p in (camino[0], camino[-1]):
         bmesh.ops.create_uvsphere(bl, u_segments=14, v_segments=7, radius=0.02, matrix=T(p))
-    for p in (tramo[0], (tramo[0] + tramo[1]) / 2, tramo[1] + Vector((0, -0.25, 0)), (tramo[1] + tramo[2]) / 2,
-              tramo[2] + Vector((0, -0.25, 0)), (tramo[2] + tramo[3]) / 2, tramo[3]):
-        if abs(p.x - xa - dd) < 1e-3:
-            q = Vector((xa + 0.05, p.y, zr))
-        elif abs(p.x - xb + dd) < 1e-3:
-            q = Vector((xb - 0.05, p.y, zr))
+    # soportes: del eje del tubo a la cara de la pared (bambu o cojin), con roseta contra ella
+    cara = 0.03 if VAR == "residencial" else 0.085
+    ym = (y0r + yf - rr) / 2
+    for p, N_ in ((Vector((xi, y0r + 0.02, zr)), Vector((-1, 0, 0))), (Vector((xi, ym, zr)), Vector((-1, 0, 0))),
+                  (Vector(((xi + xd) / 2, yf, zr)), Vector((0, 1, 0))),
+                  (Vector((xd, ym, zr)), Vector((1, 0, 0))), (Vector((xd, y0r + 0.02, zr)), Vector((1, 0, 0)))):
+        if N_.x < 0:
+            q = Vector((xa + cara, p.y, zr))
+        elif N_.x > 0:
+            q = Vector((xb - cara, p.y, zr))
         else:
-            q = Vector((p.x, yb - 0.05, zr))
+            q = Vector((p.x, yb - cara, zr))
         tubo(bpan, p, q, 0.009, 10)
+        tubo(bpan, q - N_ * 0.006, q, 0.025, 20)
     # panel de luz en el techo y luz real
     losa(bt, xa + 0.2, xb - 0.2, ya + 0.25, yb - 0.25, Z_CAB - 0.03, Z_CAB, 0.08)
     # botonera interior junto a la boca (a la derecha al entrar): placa, pantalla, destinos y abrir/cerrar
@@ -215,7 +281,7 @@ def cabina(n, xc):
     caja(bvi, (xb_ - 0.019, yb_ - 0.07, 1.42), (xb_ - 0.015, yb_ + 0.07, 1.5))
     rotulos = bmesh.new()
     for i, d in enumerate(DESTINOS):
-        zb = 1.3 - 0.1 * i
+        zb = 1.35 - (0.1 if len(DESTINOS) <= 2 else 0.3 / (len(DESTINOS) - 1)) * i
         tubo(bpan, (xb_ - 0.015, yb_ + 0.05, zb), (xb_ - 0.03, yb_ + 0.05, zb), 0.022, 18)
         tubo(bl, (xb_ - 0.03, yb_ + 0.05, zb), (xb_ - 0.034, yb_ + 0.05, zb), 0.017, 18)
         tmp = bmesh.new()
@@ -237,7 +303,8 @@ def cabina(n, xc):
     vac.matrix_world = T(ORIGEN) @ T((xc, (ya + yb) / 2, 0.0))
     vac["elevador"] = n
     vac["destinos"] = ",".join(DESTINOS)
-    vac["parada"] = "Eje"
+    vac["parada"] = DESTINOS[0]
+    vac["variante"] = VAR
     nuevos += [pieza("elevador_%d_cabina" % n, bc, MT["estructura"], bisel=0.01, seg=2),
                pieza("elevador_%d_cabina_suelo" % n, bs, mat("goma_estriada", (0.16, 0.16, 0.17), 0.85), bisel=0.002, seg=1),
                pieza("elevador_%d_cabina_cojines" % n, bco, MT["cojin"]),
@@ -248,6 +315,8 @@ def cabina(n, xc):
                pieza("elevador_%d_cabina_luz" % n, bt, M_("luz_calida"), suave=False),
                pieza("elevador_%d_cabina_botonera" % n, bbt, MT["estructura"], bisel=0.005, seg=2),
                pieza("elevador_%d_cabina_rotulos" % n, rotulos, M_("vivo_cuero"), suave=False)]
+    if bmb.verts:
+        nuevos.append(pieza("elevador_%d_cabina_bambu" % n, bmb, mat("bambu_barnizado", (0.62, 0.45, 0.24), 0.35), bisel=0.003, seg=1))
     o = pieza("elevador_%d_cabina_pantalla" % n, bvi, MT["pantalla"], suave=False)
     uv_plano(o, Vector((0, 1, 0)), Vector((0, 0, 1)))
     marcar_pantalla(o, "elevador_%d_cabina" % n)
@@ -306,6 +375,23 @@ def banco_central():
     choque("columna", (cx - 0.42, cy - 0.33, 0.0), (cx + 0.42, cy + 0.33, ALTO))
 
 
+def animar(n):
+    """Clips de cada elevador, en pistas NLA silenciadas como los de la cafeteria (`clip` de cafeteria_anim.py):
+    `<prefijo>elevador_N_abrir` y `_cerrar` (hojas del rellano y de la cabina a la vez, 0,8 s) y `_llegar` (la cabina
+    baja 1,5 m frenando hasta la parada, 2 s; el juego la lleva el resto del viaje)."""
+    pre = PREFIJO + "elevador_%d_" % n
+    hojas = [o for o in COL.objects if o.name.startswith(pre) and "hoja" in o.name and "desliza" in o.keys()]
+    for nombre, (fa, fb) in (("abrir", (0.0, 1.0)), ("cerrar", (1.0, 0.0))):
+        for o in hojas:
+            l0 = o.location.copy()
+            d = Vector((o["sentido"] * o["desliza"], 0, 0))
+            L = lambda f: l0 + d * f
+            clip(o, pre + nombre, {"location": [(0, L(fa)), (24, L(fb))]})
+    vac = bpy.data.objects[pre[:-1]]
+    l0 = vac.location.copy()
+    clip(vac, pre + "llegar", {"location": [(0, l0 + Vector((0, 0, 1.5))), (40, l0 + Vector((0, 0, 0.12))), (60, l0)]})
+
+
 def techo_acolchado_elev():
     """Techo de cojines de 2,5 m con 3 cm de junta; junto a los muros, tiras de 1,25 m (como la cafeteria)."""
     bc = bmesh.new()
@@ -325,17 +411,20 @@ def rotulo_vestibulo():
     """Rotulo ELEVADORES sobre el muro del fondo, entre el segundo y el tercer elevador, y franjas de luz en el suelo
     delante de cada puerta."""
     bt, bf = bmesh.new(), bmesh.new()
-    texto(bt, "ELEVADORES", -0.75, Y1 - 0.004, 3.125, 0.16)        # entre los cojines (3,10) y la cornisa (3,30)
+    texto(bt, VARIANTES[VAR]["rotulo"], 0.0, Y1 - 0.004, 3.13, 0.14, centrado=True)   # entre cojines (3,10) y cornisa (3,30)
     for xc in ELEVADORES:
         caja(bf, (xc - AP, Y1 - 0.62, 0.0), (xc + AP, Y1 - 0.58, 0.004))
     pieza("rotulo", bt, M_("vivo_cuero"), suave=False)
     pieza("franjas_suelo", bf, mat("luz_ambar", (1.0, 0.6, 0.15), 0.4, emit=(1.0, 0.55, 0.12), fuerza=4.0), suave=False)
 
 
-def main_elevadores():
-    global X0, X1, Y0, Y1, ALTO
+def main_elevadores(var):
+    global X0, X1, Y0, Y1, ALTO, VAR, ELEVADORES, DESTINOS, AP, FONDO_CAB, SEMI_CAB, SEMI_HUECO
+    v = VARIANTES[var]
+    VAR, ELEVADORES, DESTINOS, AP = var, v["elevadores"], v["destinos"], v["ap"]
+    FONDO_CAB, SEMI_CAB, SEMI_HUECO = v["fondo_cab"], v["semi_cab"], v["semi_hueco"]
     X0, X1, Y0, Y1, ALTO = -7.0, 7.0, 0.0, 9.0, 3.6
-    modulo("elevadores", "elev_", 400.0)
+    modulo(v["coleccion"], v["prefijo"], v["x"])
     vanos = [(xc - AP - X0 + G, xc + AP - X0 + G, HP) for xc in ELEVADORES]
     fondo = ("muro_fondo", (X0 - G, Y1 + G / 2), (X1 + G, Y1 + G / 2), G, vanos, False)
     excl = [(xc - AP - 0.15 - X0, xc + AP + 0.45 - X0) for xc in ELEVADORES]
@@ -353,6 +442,11 @@ def main_elevadores():
             o.location.z = ALTO - 0.2
     rotulo_vestibulo()
     camara_sala(0.0, 0.8, 0)
+    for n in range(len(ELEVADORES)):
+        animar(n)
 
 
-main_elevadores()
+for _v in VARIANTES:
+    main_elevadores(_v)
+for _a in [a for a in bpy.data.actions if a.name.startswith("elev") and "|" in a.name and a.users == 0]:
+    bpy.data.actions.remove(_a)                       # acciones de una pasada anterior

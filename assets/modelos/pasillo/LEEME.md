@@ -326,9 +326,18 @@ Cámaras: `hcam_camara`, `hdia_camara`, `hesp_camara`, `hfar_camara`, `hpab_cama
 
 Las pistas estan silenciadas para que la escena muestre el reposo; el exportador glTF en modo pistas NLA las activa una a una y saca una animacion por pista. Las piezas que solo existen durante el clip (racion, taza, cafe, molido y chorros) llevan `plantilla` = 1 y escala 0 en reposo; al terminar, el juego pone el objeto de verdad en su lugar.
 
-## Zona de elevadores (`elevadores.py`, coleccion `elevadores`, x = 400)
+## Zonas de elevadores (`elevadores.py`)
 
-Vestibulo de 14 x 9 m con el techo a 3,6 m y cuatro elevadores que llevan del centro de la nave (eje) al anillo. Usa la carcasa de las salas del hospital (carga `hospital.py` con `SOLO_HOSPITAL`): boca de pasillo en el muro de y = 0 con su tramo de pasillo fuera, muros y cojines, cornisa de luz y dos luces mas a los lados. Volver a ejecutarlo lo rehace.
+El script arma dos variantes (`VARIANTES`), cada una en su coleccion, con el mismo vestibulo:
+
+| Variante | Coleccion y prefijo | x | Destinos | Cabina | Puerta | Rotulo |
+|---|---|---|---|---|---|---|
+| Residencial | `elevadores`, `elev_` | 400 | Eje y Anillo | 1,9 x 1,8 m, lambris de listones de bambu barnizado hasta 1,25 m y cojines encima | 1,4 m | ELEVADORES - RESIDENCIAL |
+| Central (entre niveles de la zona central) | `elevadores_central`, `elevc_` | 430 | Nivel 1 a 4 | 2,3 x 2,1 m, toda acolchada | 1,7 m | ELEVADORES - NIVELES |
+
+El vacio de cada cabina lleva `variante`, y `parada` empieza en el primer destino. En las dos, el pasamanos tiene esquinas redondeadas propias, y sus cinco soportes van del eje del tubo a la cara de la pared (bambu o cojin), con una roseta contra ella.
+
+Vestibulo de 14 x 9 m con el techo a 3,6 m y cuatro elevadores. Usa la carcasa de las salas del hospital (carga `hospital.py` con `SOLO_HOSPITAL`): boca de pasillo en el muro de y = 0 con su tramo de pasillo fuera, muros y cojines, cornisa de luz y dos luces mas a los lados. Volver a ejecutarlo lo rehace.
 
 - **Elevadores** en x = -4,8, -1,6, 1,6 y 4,8 (`ELEVADORES`), en el muro del fondo, con vanos de 1,4 x 2,4 m. Por el lado del vestibulo, cada uno tiene:
   - marco de acero con canto de goma y umbral con ranura;
@@ -345,7 +354,10 @@ Vestibulo de 14 x 9 m con el techo a 3,6 m y cuatro elevadores que llevan del ce
   - botonera junto a la boca con pantalla (`elevador_N_cabina`), un boton por destino con rotulo, y abrir y cerrar.
   Sus cajas de choque (`choque_elev_elevador_N_cabina_*`) son las que el juego tiene que mover con ella.
 - **Vestibulo:** techo de cojines de 2,5 m con tiras de 1,25 m junto a los muros (las luces quedan debajo), banco redondo acolchado alrededor de una columna forrada de aros de cojin con vivo y capitel de metal, con la pantalla de destinos (`elevadores_destinos`) por los dos lados, y el rotulo ELEVADORES entre los cojines y la cornisa del muro del fondo.
-- Pendiente: las puertas de la cabina (ahora solo hay las del rellano) y la animacion de las puertas y del viaje.
+- **Puertas de la cabina:** son telescopicas, dos hojas por lado (`elevador_N_cabina_hoja_<b|e>_<rapida|lenta>`, con `desliza` y `sentido`) y cuelgan de la cabina. La rapida, junto al centro, corre AP; la lenta, la mitad. Abiertas quedan apiladas dentro del hueco. Llevan dintel con carril y umbral propio. Para dejarles sitio, la cabina empieza 16 cm detras del muro (`Y_CAB`). Las paredes del hueco empiezan 5 cm detras, y por delante corren las hojas del rellano.
+- **Animaciones** (pistas NLA silenciadas, como las de la cafeteria, con `clip` de `cafeteria_anim.py`), a 30 fps:
+  - `<prefijo>elevador_N_abrir` y `_cerrar` (0,8 s): mueven a la vez las hojas del rellano y las de la cabina.
+  - `_llegar` (2 s): la cabina baja 1,5 m frenando hasta la parada. El resto del viaje lo lleva el juego, que mueve el vacio.
 
 ## Puerta de mantenimiento
 
