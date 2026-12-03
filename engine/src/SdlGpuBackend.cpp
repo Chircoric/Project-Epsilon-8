@@ -5,8 +5,10 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -482,6 +484,14 @@ void SdlGpuBackend::Shutdown() {
     }
     localShown_ = localJob_ = LocalTile{};
     localRows_ = -1;
+    if (groundFence_) {
+        SDL_WaitForGPUFences(device_, true, &groundFence_, 1);
+        SDL_ReleaseGPUFence(device_, groundFence_);
+        groundFence_ = nullptr;
+    }
+    if (groundDownload_) SDL_ReleaseGPUTransferBuffer(device_, groundDownload_);
+    groundDownload_ = nullptr;
+    groundWanted_ = false;
     if (cloudPipeline_) SDL_ReleaseGPUGraphicsPipeline(device_, cloudPipeline_);
     cloudPipeline_ = nullptr;
     if (cloudTile_) SDL_ReleaseGPUTexture(device_, cloudTile_);
@@ -2057,8 +2067,10 @@ std::string SdlGpuBackend::BakeStatus() const {
     return "horneados " + std::to_string(BakedPlanets()) + ", trabajos empezados " + std::to_string(bakeJobsStarted_) + ", filas pintadas " +
            std::to_string(bakeRowsDrawn_) + ", trabajo " + std::to_string(bakeJob_) + " (esfera " + std::to_string(bakeJobInstance_) + "), textura " +
            std::to_string(bakeTextureWidth_) + "; rejillas de raices " + std::to_string(rootGridsBuilt_) + (rootReady_ ? " (lista)" : "") + gRootGridInfo +
-           "; baldosas locales " + std::to_string(localTilesBuilt_) + ", ciclos de nubes " + std::to_string(cloudCycles_) + (localRows_ >= 0 ? " (pintando fila " + std::to_string(localRows_) + ")" : "");
+           "; baldosas locales " + std::to_string(localTilesBuilt_) + ", ciclos de nubes " + std::to_string(cloudCycles_) + (localRows_ >= 0 ? " (pintando fila " + std::to_string(localRows_) + ")" : "") +
+           GroundStatus();
 }
+
 
 bool SdlGpuBackend::EnsureBakeTargets() {
     if (!bakeSampler_) {
@@ -2370,6 +2382,25 @@ constexpr Uint32 kLocalSize = 4096;            // texeles por lado: de cerca, el
 constexpr int kLocalPixelsPerFrame = 1000000;  // lo que se pinta por fotograma (unas 240 filas)
 constexpr Uint32 kCloudSize = 2048;            // las nubes son suaves: con la mitad de texeles sobra
 constexpr int kCloudCycleFrames = 4;           // fotogramas por ciclo de nubes (se repintan enteras cada 4)
+constexpr Uint32 kGroundSize = 256;            // lado de la rejilla de alturas: un mipmap de la pendiente de la baldosa
+
+// Un medio flotante (RG16F de la pendiente) a float.
+float HalfToFloat(std::uint16_t h) {
+    const std::uint32_t sign = static_cast<std::uint32_t>(h & 0x8000u) << 16;
+    std::uint32_t exponent = (h >> 10) & 0x1Fu, mantissa = h & 0x3FFu, bits;
+    if (exponent == 0) {
+        if (mantissa == 0) bits = sign;
+        else {   // subnormal: se normaliza
+            exponent = 127 - 15 + 1;
+            while ((mantissa & 0x400u) == 0) { mantissa <<= 1; --exponent; }
+            bits = sign | (exponent << 23) | ((mantissa & 0x3FFu) << 13);
+        }
+    } else if (exponent == 31) bits = sign | 0x7F800000u | (mantissa << 13);
+    else bits = sign | ((exponent + 127 - 15) << 23) | (mantissa << 13);
+    float f;
+    std::memcpy(&f, &bits, sizeof(f));
+    return f;
+}
 
 // Una baldosa en el formato de LocalCB: centro y media anchura; eje x y capa; eje y y texeles por lado.
 template <class Tile>   // SdlGpuBackend::LocalTile, que es privada: se deduce sin nombrarla
@@ -2456,6 +2487,8 @@ void SdlGpuBackend::ScheduleLocalTile(const FramePacket& f) {
     const float altitude = std::max(s.distance / std::max(s.radius, 1e-6f), 1.0001f);
     const float angle = std::min(std::acos(std::min(1.0f / altitude, 1.0f)) + 0.06f, 1.25f);
     const float halfWidth = std::tan(angle);
+    cameraDir_[0] = centre.x, cameraDir_[1] = centre.y, cameraDir_[2] = centre.z;
+    cameraKey_ = key;
 
     const auto describe = [&](LocalTile& t) {
         t.key = key;
@@ -2468,6 +2501,7 @@ void SdlGpuBackend::ScheduleLocalTile(const FramePacket& f) {
         t.axisX[0] = ax.x, t.axisX[1] = ax.y, t.axisX[2] = ax.z;
         t.axisY[0] = ay.x, t.axisY[1] = ay.y, t.axisY[2] = ay.z;
         t.halfWidth = halfWidth;
+        t.radius = s.radius;
         // Como SurfaceDetail (FrameBuilder): los texeles por radian en el centro de la baldosa.
         t.detail = std::clamp(std::log2(static_cast<float>(kLocalSize) / (2.0f * halfWidth) / 3.0f) + 0.5f, 1.0f, 12.0f);
     };
@@ -2675,6 +2709,9 @@ void SdlGpuBackend::DrawLocalBake(SDL_GPUCommandBuffer* cmd) {
         localLayer_ = layer;
         localRows_ = -1;
         ++localTilesBuilt_;
+        groundTile_ = localJob_;   // su pendiente se descarga en el fotograma siguiente (UpdateGround)
+        groundLayer_ = layer;
+        groundWanted_ = true;
     }
 }
 
@@ -2741,6 +2778,7 @@ void SdlGpuBackend::Render(const FramePacket& f) {
         rootSeed_ = rootWantedSeed_;
         BuildRootGrid(rootWantedSeed_);
     }
+    UpdateGround();
     const auto spriteBytes = static_cast<std::uint32_t>(gpuSprites_.size() * sizeof(GpuSprite));
     const auto lineBytes = static_cast<std::uint32_t>(gpuLines_.size() * sizeof(GpuLine));
     const auto sphereBytes = static_cast<std::uint32_t>(gpuSpheres_.size() * sizeof(GpuSphere));
@@ -3487,3 +3525,82 @@ void SdlGpuBackend::SaveScreenshot(SDL_GPUCommandBuffer* cmd) {
 }
 
 }  // namespace eps
+
+// --- Alturas del suelo (GroundHeight.h) --------------------------------------------------------------
+std::string SdlGpuBackend::GroundStatus() const {
+    std::string out = "; rejillas de suelo " + std::to_string(groundGrids_);
+    if (groundGrids_ == 0) return out;
+    char text[160];
+    float km = 0.0f;
+    if (GroundHeightKm(cameraKey_, cameraDir_, km))
+        std::snprintf(text, sizeof(text), " (%.1f ms), suelo bajo la camara a %.0f m del radio medio", groundMs_, km * 1000.0f);
+    else
+        std::snprintf(text, sizeof(text), " (%.1f ms), la camara fuera de la rejilla", groundMs_);
+    return out + text;
+}
+
+bool SdlGpuBackend::GroundHeightKm(std::uint64_t planetKey, const float dir[3], float& km) const {
+    if (planetKey == 0 || planetKey != groundKey_) return false;
+    float h = 0.0f;
+    if (!ground_.Sample(dir, h)) return false;
+    km = h * groundRadius_;
+    return true;
+}
+
+void SdlGpuBackend::UpdateGround() {
+    const Uint32 side = kGroundSize;
+    const Uint32 bytes = side * side * 4;   // RG16F
+    // 1. Lo descargado, si la tarjeta ya acabo: a float, a pendiente en la base del plano y a altura.
+    if (groundFence_) {
+        if (!SDL_QueryGPUFence(device_, groundFence_)) return;
+        SDL_ReleaseGPUFence(device_, groundFence_);
+        groundFence_ = nullptr;
+        const auto* mapped = static_cast<const std::uint16_t*>(SDL_MapGPUTransferBuffer(device_, groundDownload_, false));
+        if (mapped) {
+            const auto start = std::chrono::steady_clock::now();
+            std::vector<float> slope(static_cast<std::size_t>(side) * side * 2);
+            for (std::size_t k = 0; k < slope.size(); ++k) slope[k] = HalfToFloat(mapped[k]);
+            SDL_UnmapGPUTransferBuffer(device_, groundDownload_);
+            eps::GroundGrid grid;
+            for (int k = 0; k < 3; ++k) {
+                grid.center[k] = groundPending_.center[k];
+                grid.axisX[k] = groundPending_.axisX[k];
+                grid.axisY[k] = groundPending_.axisY[k];
+            }
+            grid.halfWidth = groundPending_.halfWidth;
+            eps::BuildGroundGrid(grid, slope.data(), static_cast<int>(side));
+            ground_ = std::move(grid);
+            groundRadius_ = groundPending_.radius;
+            groundKey_ = groundPending_.key;
+            ++groundGrids_;
+            groundMs_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        }
+    }
+    // 2. Pedir la de la ultima baldosa terminada. La cola respeta el orden: va detras de sus mipmaps.
+    if (!groundWanted_ || !localSlope_) return;
+    if (!groundDownload_) {
+        SDL_GPUTransferBufferCreateInfo info{};
+        info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+        info.size = bytes;
+        groundDownload_ = SDL_CreateGPUTransferBuffer(device_, &info);
+        if (!groundDownload_) return;
+    }
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
+    if (!cmd) return;
+    Uint32 mip = 0;
+    while ((kLocalSize >> mip) > side) ++mip;
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTextureRegion region{};
+    region.texture = localSlope_;
+    region.mip_level = mip;
+    region.layer = static_cast<Uint32>(groundLayer_);
+    region.w = region.h = side;
+    region.d = 1;
+    SDL_GPUTextureTransferInfo destination{};
+    destination.transfer_buffer = groundDownload_;
+    SDL_DownloadFromGPUTexture(copy, &region, &destination);
+    SDL_EndGPUCopyPass(copy);
+    groundFence_ = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    groundPending_ = groundTile_;
+    groundWanted_ = false;
+}

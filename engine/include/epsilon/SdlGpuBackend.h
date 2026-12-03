@@ -15,6 +15,7 @@
 
 #include "epsilon/Mesh.h"
 #include "epsilon/Mesh.h"
+#include "epsilon/GroundHeight.h"
 #include "epsilon/RenderTypes.h"
 
 struct SDL_Window;
@@ -109,6 +110,9 @@ public:
     // el ruido en cada fotograma. width = 0 lo apaga. Cambiar el tamano borra lo horneado.
     void SetPlanetBake(int width, float distanceRadii);
     int BakedPlanets() const;  // cuantos planetas hay horneados ahora (para pruebas y diagnostico)
+    // Altura del suelo bajo la direccion dir (coordenadas del cuerpo del planeta de la baldosa local), en km sobre
+    // el radio medio. false si no hay rejilla de ese planeta o cae fuera.
+    bool GroundHeightKm(std::uint64_t planetKey, const float dir[3], float& km) const;
     std::string BakeStatus() const;  // el trabajo en curso y las filas pintadas en total, para la consola
 
     void Render(const FramePacket& frame) override;
@@ -433,6 +437,7 @@ private:
         float axisX[3] = {1, 0, 0}, axisY[3] = {0, 1, 0};
         float halfWidth = 1.0f;       // en el plano tangente (tangente del angulo)
         float detail = 1.0f;
+        float radius = 1.0f;          // del planeta, en km
     };
     SDL_GPUGraphicsPipeline* localPipeline_ = nullptr;  // PSSphereLocalBake
     SDL_GPUTexture* localColor_ = nullptr;              // RGBA8, dos capas, con mipmaps
@@ -444,6 +449,23 @@ private:
     int localJobInstance_ = -1;       // la esfera de localJob_ en gpuSpheres_ este fotograma
     int localShownInstance_ = -1;
     int localTilesBuilt_ = 0;         // diagnostico
+    // Alturas del suelo (GroundHeight.h): al terminar una baldosa se descarga un mipmap de su pendiente
+    // (kGroundSize de lado) en un command buffer aparte, con su valla; cuando la valla salta, se integra.
+    SDL_GPUTransferBuffer* groundDownload_ = nullptr;
+    SDL_GPUFence* groundFence_ = nullptr;
+    bool groundWanted_ = false;       // la baldosa groundTile_ (capa groundLayer_) esta lista para descargar
+    LocalTile groundTile_;
+    LocalTile groundPending_;         // la que se esta descargando
+    int groundLayer_ = 0;
+    eps::GroundGrid ground_;
+    float groundRadius_ = 1.0f;       // km, del planeta de ground_
+    std::uint64_t groundKey_ = 0;
+    float cameraDir_[3] = {0, 0, 1};  // la camara vista desde el planeta de la baldosa
+    std::uint64_t cameraKey_ = 0;
+    int groundGrids_ = 0;             // diagnostico
+    double groundMs_ = 0.0;
+    void UpdateGround();
+    std::string GroundStatus() const;
     // Las nubes de la baldosa (planetas con aire): se repintan sin parar, un cuarto por fotograma, porque se
     // mueven. Dos capas, como el suelo: un ciclo se pinta entero en la de atras antes de verse.
     SDL_GPUGraphicsPipeline* cloudPipeline_ = nullptr;  // PSCloudBake

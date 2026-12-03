@@ -62,6 +62,7 @@ epsilon_add_module(core
     engine/src/Humanoid.cpp
     engine/src/JobSystem.cpp
     engine/src/RootGrid.cpp
+    engine/src/GroundHeight.cpp
     engine/src/SceneGraph.cpp
     engine/src/SoftwareBackend.cpp
 )

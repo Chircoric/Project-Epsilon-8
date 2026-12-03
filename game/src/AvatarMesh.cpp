@@ -456,6 +456,13 @@ std::vector<AvatarPiece> AvatarPieces(const AvatarLook& raw) {
             // elegido. Traen las formas de la cara: no siguen a la cabeza mezclada, que ya va en ellas.
             add("ojos", Of(255, 255, 255), 0.04f);
             add("iris", Of(PaletteColor(AvatarPaint::Eyes, look.eyeColor)), 0.10f);
+            if (look.race == AvatarRace::Feline) {
+                // Los ojos de la cabeza de Tripo3D (construir_ojos_raza.py): globo, iris y pupila de ranura. Sin esa
+                // cabeza en el avatar.bin no se dibujan (el juego se salta lo que no encuentra).
+                add("globo_felino", Of(238, 234, 222), 0.04f);
+                add("retina_felino", Of(PaletteColor(AvatarPaint::Eyes, look.eyeColor)), 0.12f);
+                add("pupila_felino", Of(8, 8, 10), 0.0f);
+            }
             if (look.lashes != AvatarLashes::None) {
                 // Del color del pelo, mucho mas oscuras: las rubias y las de colores tambien se notan.
                 const Rgb h = PaletteColor(AvatarPaint::Hair, look.hairColor);
