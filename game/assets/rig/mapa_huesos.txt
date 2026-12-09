@@ -1,0 +1,131 @@
+# Tabla de huesos: «nombre en el archivo de origen = nombre del esqueleto comun de Epsilon» (engine/Skeleton.h, BoneMap).
+# Una seccion por preset de rig (los que ofrece Tripo3D). Las claves no distinguen mayusculas. «prefijo» se quita del
+# nombre de origen antes de buscarlo. Los huesos que no estan aqui conservan su nombre (un esqueleto que ya es el comun).
+#
+# Solo estan los huesos del cuerpo (22). Los dedos y la cara se anaden igual, uno por linea, cuando se exporte el
+# esqueleto comun completo. Los nombres de ActorCore y UE5 estan por la documentacion de cada uno y SIN COMPROBAR contra
+# una exportacion real de Tripo3D: al llegar el primer modelo rigado, ajusta aqui lo que no case (ver docs/rig_avatar.md).
+# Editar esta tabla no requiere compilar.
+
+[Mixamo]
+prefijo = mixamorig:
+Hips = pelvis
+Spine = spine_01
+Spine1 = spine_02
+Spine2 = spine_03
+Neck = neck_01
+Head = head
+LeftShoulder = clavicle_l
+LeftArm = upperarm_l
+LeftForeArm = lowerarm_l
+LeftHand = hand_l
+LeftUpLeg = thigh_l
+LeftLeg = calf_l
+LeftFoot = foot_l
+LeftToeBase = ball_l
+RightShoulder = clavicle_r
+RightArm = upperarm_r
+RightForeArm = lowerarm_r
+RightHand = hand_r
+RightUpLeg = thigh_r
+RightLeg = calf_r
+RightFoot = foot_r
+RightToeBase = ball_r
+
+[UE5]
+pelvis = pelvis
+spine_01 = spine_01
+spine_02 = spine_02
+spine_03 = spine_03
+neck_01 = neck_01
+head = head
+clavicle_l = clavicle_l
+upperarm_l = upperarm_l
+lowerarm_l = lowerarm_l
+hand_l = hand_l
+thigh_l = thigh_l
+calf_l = calf_l
+foot_l = foot_l
+ball_l = ball_l
+clavicle_r = clavicle_r
+upperarm_r = upperarm_r
+lowerarm_r = lowerarm_r
+hand_r = hand_r
+thigh_r = thigh_r
+calf_r = calf_r
+foot_r = foot_r
+ball_r = ball_r
+
+[Unity]
+Hips = pelvis
+Spine = spine_01
+Chest = spine_02
+UpperChest = spine_03
+Neck = neck_01
+Head = head
+LeftShoulder = clavicle_l
+LeftUpperArm = upperarm_l
+LeftLowerArm = lowerarm_l
+LeftHand = hand_l
+LeftUpperLeg = thigh_l
+LeftLowerLeg = calf_l
+LeftFoot = foot_l
+LeftToes = ball_l
+RightShoulder = clavicle_r
+RightUpperArm = upperarm_r
+RightLowerArm = lowerarm_r
+RightHand = hand_r
+RightUpperLeg = thigh_r
+RightLowerLeg = calf_r
+RightFoot = foot_r
+RightToes = ball_r
+
+[VRM]
+hips = pelvis
+spine = spine_01
+chest = spine_02
+upperChest = spine_03
+neck = neck_01
+head = head
+leftShoulder = clavicle_l
+leftUpperArm = upperarm_l
+leftLowerArm = lowerarm_l
+leftHand = hand_l
+leftUpperLeg = thigh_l
+leftLowerLeg = calf_l
+leftFoot = foot_l
+leftToes = ball_l
+rightShoulder = clavicle_r
+rightUpperArm = upperarm_r
+rightLowerArm = lowerarm_r
+rightHand = hand_r
+rightUpperLeg = thigh_r
+rightLowerLeg = calf_r
+rightFoot = foot_r
+rightToes = ball_r
+
+[ActorCore]
+prefijo = CC_Base_
+CC_Base_Pelvis = pelvis
+CC_Base_Waist = spine_01
+CC_Base_Spine01 = spine_02
+CC_Base_Spine02 = spine_03
+CC_Base_NeckTwist01 = neck_01
+CC_Base_Head = head
+CC_Base_L_Clavicle = clavicle_l
+CC_Base_L_Upperarm = upperarm_l
+CC_Base_L_Forearm = lowerarm_l
+CC_Base_L_Hand = hand_l
+CC_Base_L_Thigh = thigh_l
+CC_Base_L_Calf = calf_l
+CC_Base_L_Foot = foot_l
+CC_Base_L_ToeBase = ball_l
+CC_Base_R_Clavicle = clavicle_r
+CC_Base_R_Upperarm = upperarm_r
+CC_Base_R_Forearm = lowerarm_r
+CC_Base_R_Hand = hand_r
+CC_Base_R_Thigh = thigh_r
+CC_Base_R_Calf = calf_r
+CC_Base_R_Foot = foot_r
+CC_Base_R_ToeBase = ball_r
+

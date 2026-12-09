@@ -182,6 +182,7 @@ void ApartmentView::Build(const GameLayer& layer, const ApartmentAsset& asset, d
     out.hasMiniature = false;
 
     // --- La estrella, vista desde la sala: entra si cae del lado del ventanal (-Z) y las puertas estan abiertas.
+    out.bones.clear();
     const Quatd toWorld = layer.ApartmentRotation(time);
     const SceneLight sun = layer.WorldLight(layer.ApartmentPoint({5.0, -2.0, 0.0}, time));
     const Vec3d toStar = Normalize(toWorld.Conjugate().ToMatrix().TransformDirection(Vec3d(sun.direction)));

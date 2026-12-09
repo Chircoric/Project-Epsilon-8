@@ -18,7 +18,27 @@ struct MeshVertex {
     Vec3f normal;
     float u = 0, v = 0;
     float u2 = 0, v2 = 0;  // segunda UV, sin repetir: la del mapa horneado (relieve fino, oclusion, aristas)
+    // Piel por huesos (Skeleton.h): hasta 4 huesos por vertice, indices y pesos en un byte cada uno (los pesos suman
+    // 255). boneWeights = 0: sin piel, el vertice no se mueve. mesh.hlsl la aplica si la instancia trae paleta.
+    std::uint32_t boneIndices = 0;
+    std::uint32_t boneWeights = 0;
 };
+
+// Una matriz de hueso para la GPU: 3 filas de 4 (la fila de abajo, 0 0 0 1, no se manda). x' = fila0 . (x, y, z, 1).
+// Es hueso en el mundo x inversa de su pose de reposo: lleva un vertice de la malla en reposo a su sitio animado.
+// Huesos que la GPU admite en la paleta de una instancia.
+inline constexpr int kMaxSkinBones = 128;
+
+struct BoneMatrix {
+    float r[3][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};
+};
+inline BoneMatrix ToBoneMatrix(const Mat4f& m) {
+    BoneMatrix b;
+    for (int row = 0; row < 3; ++row)
+        for (int col = 0; col < 4; ++col) b.r[row][col] = m.m[col][row];
+    return b;
+}
+
 
 // El cierre de los parpados de un vertice (cuanto baja en Y y avanza en Z al cerrar) en un float, para v2:
 // dos medios flotantes. mesh.hlsl lo deshace solo en las instancias con blinkSeed > 0.

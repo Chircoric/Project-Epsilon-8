@@ -116,6 +116,7 @@ void FrameBuilder::Build(const FrameInput& input, JobSystem& jobs, FramePacket& 
     out.meshes.clear();
     out.meshBatches.clear();
     out.craters.clear();
+    out.bones.clear();
     out.pointLights.clear();
     out.nebulae.clear();
     out.blackHoles.clear();
