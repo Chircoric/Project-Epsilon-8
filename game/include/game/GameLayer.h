@@ -15,6 +15,7 @@
 #include "epsilon/Layer.h"
 #include "game/GameModels.h"
 #include "game/Session.h"
+#include "game/RigTest.h"
 
 namespace game {
 
@@ -169,6 +170,7 @@ private:
     const GameSession& session_;
     GameAssets assets_;
     MeshUpload upload_;
+    RigTestFigure rigTest_;  // maniqui de prueba de la piel por huesos (orden «rig»)
     std::map<std::uint64_t, eps::ModelRef> avatars_;   // por LookKey
     std::map<const DeckPlan*, eps::ModelRef> interiors_;  // por plano: la sesion los guarda y no cambian de sitio
     // Las pantallas vivas del puente (DeckScreen), por plano: las opacas (camaras, con su carcasa) y

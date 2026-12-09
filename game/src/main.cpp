@@ -69,6 +69,7 @@
 #include "game/GameModels.h"
 #include "game/ApartmentView.h"
 #include "game/AvatarMesh.h"
+#include "game/RigTest.h"
 #include "game/UiSounds.h"
 #include "game/Session.h"
 #include "ps_reticle.h"
@@ -1004,6 +1005,24 @@ int Run(Options options) {
                 const bool fixed = !args.empty() && args[0] != "no";
                 ForceBlink(fixed ? std::clamp(static_cast<float>(std::atof(args[0].c_str())), 0.0f, 1.0f) : -1.0f);
                 return fixed ? "Parpados fijos" : "Parpadeo normal";
+            });
+            engine.Commands().Add("rig", "pruebas: rig <off | reposo | saludo | caminar | ciclo | mezcla <0-1> | ik | noik | giro <rad> | distancia <m> | parar [s] | seguir>: maniqui de prueba con piel por huesos delante de la camara", [&](const CommandRegistry::Args& args) -> std::string {
+                RigTestState& rig = RigTest();
+                if (args.empty()) return std::string("Rig de prueba: ") + (rig.active ? "activo" : "apagado") + ". Uso: rig <off | reposo | saludo | caminar | ciclo | mezcla <0-1> | ik | noik | giro <rad> | distancia <m> | parar [s] | seguir>";
+                const std::string& a = args[0];
+                const auto number = [&](float fallback) { return args.size() > 1 ? static_cast<float>(std::atof(args[1].c_str())) : fallback; };
+                if (a == "off") { rig.active = false; return "Rig de prueba apagado"; }
+                rig.active = true;
+                if (a == "reposo" || a == "saludo" || a == "caminar") { rig.clip = a; rig.cycle = false; rig.mix = -1.0f; return "Rig: " + a; }
+                if (a == "ciclo") { rig.cycle = true; rig.mix = -1.0f; return "Rig: ciclo reposo > saludo > caminar, con fundido de 0,2 s"; }
+                if (a == "mezcla") { rig.mix = std::clamp(number(0.5f), 0.0f, 1.0f); rig.cycle = false; return "Rig: mezcla caminar " + std::to_string(static_cast<int>(std::lround((1.0f - rig.mix) * 100.0f))) + " % + saludo " + std::to_string(static_cast<int>(std::lround(rig.mix * 100.0f))) + " %"; }
+                if (a == "ik") { rig.ik = true; return "Rig: IK de la mano izquierda y la pierna derecha"; }
+                if (a == "noik") { rig.ik = false; return "Rig: sin IK"; }
+                if (a == "giro") { rig.yaw = number(0.5f); return "Rig: giro " + std::to_string(rig.yaw) + " rad"; }
+                if (a == "distancia") { rig.distance = std::clamp(number(3.2f), 0.5f, 30.0f); return "Rig: a " + std::to_string(rig.distance) + " m"; }
+                if (a == "parar") { rig.frozen = true; rig.freezeAt = args.size() > 1 ? number(0.0f) : -1.0f; return "Rig: animacion parada"; }
+                if (a == "seguir") { rig.frozen = false; rig.freezeAt = -1.0f; return "Rig: animacion en marcha"; }
+                return "Rig: no conozco «" + a + "»";
             });
             engine.Commands().Add("armadura", "desbloquea armaduras del tripulante: armadura [todas | <0-5>]", [&](const CommandRegistry::Args& args) -> std::string {
                 if (!args.empty()) {

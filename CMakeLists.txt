@@ -64,6 +64,7 @@ epsilon_add_module(core
     engine/src/RootGrid.cpp
     engine/src/GroundHeight.cpp
     engine/src/SceneGraph.cpp
+    engine/src/Skeleton.cpp
     engine/src/SoftwareBackend.cpp
 )
 target_link_libraries(epsilon_core PUBLIC Threads::Threads)
@@ -119,6 +120,7 @@ if(EPSILON_BUILD_DEMOS AND TARGET epsilon_engine)
         game/src/InteriorModulos.cpp
         game/src/Avatar.cpp
         game/src/AvatarMesh.cpp
+        game/src/RigTest.cpp
         game/src/SaveGame.cpp
         game/src/Settings.cpp
         game/src/ShipWreck.cpp

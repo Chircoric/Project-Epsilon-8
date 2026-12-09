@@ -577,7 +577,7 @@ SDL_GPUGraphicsPipeline* SdlGpuBackend::CreatePipeline(const PipelineDesc& d) {
         }
 
         SDL_GPUVertexBufferDescription buffer{};
-        SDL_GPUVertexAttribute attributes[4]{};
+        SDL_GPUVertexAttribute attributes[6]{};
         if (d.meshInput) {
             buffer.slot = 0;
             buffer.pitch = sizeof(MeshVertex);
@@ -589,7 +589,7 @@ SDL_GPUGraphicsPipeline* SdlGpuBackend::CreatePipeline(const PipelineDesc& d) {
             p.vertex_input_state.vertex_buffer_descriptions = &buffer;
             p.vertex_input_state.num_vertex_buffers = 1;
             p.vertex_input_state.vertex_attributes = attributes;
-            p.vertex_input_state.num_vertex_attributes = 4;
+            p.vertex_input_state.num_vertex_attributes = 6;
             p.rasterizer_state.cull_mode = d.twoSided ? SDL_GPU_CULLMODE_NONE : SDL_GPU_CULLMODE_BACK;
             p.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
         }
@@ -598,6 +598,8 @@ SDL_GPUGraphicsPipeline* SdlGpuBackend::CreatePipeline(const PipelineDesc& d) {
     if (!pipeline) lastError_ = std::string("Pipeline: ") + SDL_GetError();
 
     if (vertex) SDL_ReleaseGPUShader(device_, vertex);
+            attributes[4] = {4, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4, static_cast<Uint32>(offsetof(MeshVertex, boneIndices))};  // piel: mesh.hlsl
+            attributes[5] = {5, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, static_cast<Uint32>(offsetof(MeshVertex, boneWeights))};
     if (fragment) SDL_ReleaseGPUShader(device_, fragment);
     return pipeline;
 }
@@ -720,7 +722,7 @@ SDL_GPUGraphicsPipeline* SdlGpuBackend::CreateShadowPipeline() {
         buffer.slot = 0;
         buffer.pitch = sizeof(MeshVertex);
         buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
-        SDL_GPUVertexAttribute attributes[4]{};
+        SDL_GPUVertexAttribute attributes[6]{};
         attributes[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, static_cast<Uint32>(offsetof(MeshVertex, position))};
         attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, static_cast<Uint32>(offsetof(MeshVertex, normal))};
         attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, static_cast<Uint32>(offsetof(MeshVertex, u))};
@@ -728,7 +730,7 @@ SDL_GPUGraphicsPipeline* SdlGpuBackend::CreateShadowPipeline() {
         p.vertex_input_state.vertex_buffer_descriptions = &buffer;
         p.vertex_input_state.num_vertex_buffers = 1;
         p.vertex_input_state.vertex_attributes = attributes;
-        p.vertex_input_state.num_vertex_attributes = 4;
+        p.vertex_input_state.num_vertex_attributes = 6;
         pipeline = SDL_CreateGPUGraphicsPipeline(device_, &p);
     }
     if (!pipeline) lastError_ = std::string("Pipeline de sombras: ") + SDL_GetError();
@@ -737,6 +739,8 @@ SDL_GPUGraphicsPipeline* SdlGpuBackend::CreateShadowPipeline() {
     return pipeline;
 }
 
+        attributes[4] = {4, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4, static_cast<Uint32>(offsetof(MeshVertex, boneIndices))};  // piel: mesh.hlsl
+        attributes[5] = {5, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, static_cast<Uint32>(offsetof(MeshVertex, boneWeights))};
 bool SdlGpuBackend::DrawShadowMap(SDL_GPUCommandBuffer* cmd, const FramePacket& f, float* out) {
     constexpr Uint32 kShadowSize = 2048;
     if (!shadows_) return false;
@@ -1309,6 +1313,19 @@ void SdlGpuBackend::BuildGpuData(const FramePacket& f) {
             at[4] = c.depth;
             at[5] = c.heat;
             at[6] = c.seed;
+        const std::uint32_t bones = std::min<std::uint32_t>(m.boneCount, static_cast<std::uint32_t>(kMaxSkinBones));
+        if (bones > 0 && m.boneFirst + bones <= f.bones.size()) {
+            // Piel: la paleta va en bloques de cuatro huesos (48 bytes cada uno) y la instancia dice donde empieza (alfa de
+            // lightColor) y cuantos son, en negativo (alfa de light2Color: > 0 son crateres, < 0 huesos; mesh.hlsl).
+            gpuMeshes_[i].lightColor.a = static_cast<float>(gpuMeshes_.size());
+            gpuMeshes_[i].light2Color.a = -static_cast<float>(bones);
+            for (std::uint32_t k = 0; k < bones; k += 4) {
+                GpuMeshInstance block{};
+                std::memcpy(&block, &f.bones[m.boneFirst + k], sizeof(BoneMatrix) * std::min<std::uint32_t>(4, bones - k));
+                gpuMeshes_.push_back(block);
+            }
+            continue;
+        }
             at[7] = 0.0f;
         }
         gpuMeshes_[i].lightColor.a = static_cast<float>(gpuMeshes_.size());
@@ -1909,7 +1926,7 @@ SDL_GPUGraphicsPipeline* SdlGpuBackend::CreateCensorMaskPipeline() {
         buffer.slot = 0;
         buffer.pitch = sizeof(MeshVertex);
         buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
-        SDL_GPUVertexAttribute attributes[4]{};
+        SDL_GPUVertexAttribute attributes[6]{};
         attributes[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, static_cast<Uint32>(offsetof(MeshVertex, position))};
         attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, static_cast<Uint32>(offsetof(MeshVertex, normal))};
         attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, static_cast<Uint32>(offsetof(MeshVertex, u))};
@@ -1917,7 +1934,7 @@ SDL_GPUGraphicsPipeline* SdlGpuBackend::CreateCensorMaskPipeline() {
         p.vertex_input_state.vertex_buffer_descriptions = &buffer;
         p.vertex_input_state.num_vertex_buffers = 1;
         p.vertex_input_state.vertex_attributes = attributes;
-        p.vertex_input_state.num_vertex_attributes = 4;
+        p.vertex_input_state.num_vertex_attributes = 6;
         pipeline = SDL_CreateGPUGraphicsPipeline(device_, &p);
     }
     if (!pipeline) lastError_ = std::string("Pipeline de la censura: ") + SDL_GetError();
@@ -1928,6 +1945,8 @@ SDL_GPUGraphicsPipeline* SdlGpuBackend::CreateCensorMaskPipeline() {
 
 bool SdlGpuBackend::EnsureCensorTargets(CensorTargets& t, int width, int height) {
     if (t.mask && t.source && t.width == width && t.height == height) return true;
+        attributes[4] = {4, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4, static_cast<Uint32>(offsetof(MeshVertex, boneIndices))};  // piel: mesh.hlsl
+        attributes[5] = {5, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, static_cast<Uint32>(offsetof(MeshVertex, boneWeights))};
     ReleaseCensorTargets(t);
     SDL_GPUTextureCreateInfo info{};
     info.type = SDL_GPU_TEXTURETYPE_2D;

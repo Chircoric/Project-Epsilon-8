@@ -21,6 +21,8 @@ struct VsIn {
     float3 normal : TEXCOORD1;
     float2 uv : TEXCOORD2;
     float2 uv2 : TEXCOORD3;  // la del mapa horneado
+    uint4 bones : TEXCOORD4;    // piel por huesos: 4 indices (MeshVertex::boneIndices)
+    float4 weights : TEXCOORD5; // y sus pesos; todos 0 = el vertice no lleva piel
     uint instance : SV_InstanceID;
 };
 
@@ -102,7 +104,24 @@ VsOut VSMesh(VsIn i) {
 
     // Crateres: un bloque de cuatro detras de las instancias (SdlGpuBackend::BuildGpuData).
     const float block = asfloat(gInstances.Load(base + 92));
-    const uint craters = (uint)asfloat(gInstances.Load(base + 124));
+    const float field = asfloat(gInstances.Load(base + 124));
+    if (field < 0.0 && dot(i.weights, float4(1, 1, 1, 1)) > 0.0) {
+        const uint at = (uint)block * kStride;
+        float3 skinned = float3(0, 0, 0), skinnedNormal = float3(0, 0, 0);
+        [unroll] for (uint k = 0; k < 4; ++k) {
+            const float w = i.weights[k];
+            if (w <= 0.0) continue;
+            const uint o = at + i.bones[k] * 48;
+            const float4 r0 = asfloat(gInstances.Load4(o));
+            const float4 r1 = asfloat(gInstances.Load4(o + 16));
+            const float4 r2 = asfloat(gInstances.Load4(o + 32));
+            skinned += w * float3(dot(r0.xyz, local) + r0.w, dot(r1.xyz, local) + r1.w, dot(r2.xyz, local) + r2.w);
+            skinnedNormal += w * float3(dot(r0.xyz, i.normal), dot(r1.xyz, i.normal), dot(r2.xyz, i.normal));
+        }
+        local = skinned;
+        i.normal = normalize(skinnedNormal);
+    }
+    const uint craters = field > 0.0 ? (uint)field : 0;
     float4 c[4] = {float4(0, 0, 0, 0), float4(0, 0, 0, 0), float4(0, 0, 0, 0), float4(0, 0, 0, 0)};
     float4 ci[4] = {float4(0, 0, 0, 0), float4(0, 0, 0, 0), float4(0, 0, 0, 0), float4(0, 0, 0, 0)};
     const float3 rest = local;  // sin hundir: el dibujo del dano no se mueve con la abolladura
@@ -113,6 +132,9 @@ VsOut VSMesh(VsIn i) {
             ci[k] = float4(asfloat(gInstances.Load3(at + k * 32 + 16)), 1.0);
             local += i.normal * CraterDent(distance(rest, c[k].xyz), c[k].w, ci[k].x);
             c[k] *= place.w * 1000.0;  // a metros, como o.metres
+    // Piel por huesos: el alfa de light2Color (base + 124) es negativo si la instancia lleva paleta (menos el numero de huesos) y
+    // el de lightColor (base + 92) dice donde empieza, en bloques de kStride; cada hueso son 3 filas de 4 floats (BoneMatrix).
+    // Es la media de las matrices de los huesos del vertice, ponderada: mueve el punto y la normal. En reposo todas son la identidad.
         }
     }
     const float3 viewPosition = place.xyz + RotateByQuat(rotation, local * place.w);

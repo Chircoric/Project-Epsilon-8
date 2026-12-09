@@ -163,6 +163,7 @@ Se escriben con F1 dentro del juego, o se pasan con `--cmd`. Cada uno deja su re
 | `escudo [tipo]` | `arena`, `plasma`, `em`, `amor` o `no`. Sin nada, el siguiente |
 | `calor [n]` | Muestra el calor; con un número, lo fija. 100 es el límite |
 | `refrigerante <tipo> <si\|no>` | `agua`, `hielo`, `nitrogeno` o `radiadores` |
+| `rig <off|reposo|saludo|caminar|ciclo|mezcla <0-1>|ik|noik|giro <rad>|distancia <m>|parar [s]|seguir>` | Maniquí de prueba de la piel por huesos delante de la cámara, en cualquier modo: clips hechos en código (`reposo`, `saludo`, `caminar`), fundido entre ellos (`ciclo`), mezcla fija de dos (`mezcla`) e IK de la mano izquierda y la pierna derecha (`ik`). Con `parar <s>` se congela en un instante para capturar. Detalle y recetas en [rig_avatar.md](rig_avatar.md) |
 | `creativo [si\|no]` | Invulnerable, todo sin fin, todos los motores y todos los sistemas conocidos |
 | `seguir` | Continúa tras perder la nave: reaparece atracada en la última estación propia donde atracó (o en el punto de partida). Hay que esperar a la pantalla final, unos 7 s reales tras `casco 0`; con `--cmd-at` |
 | `modulo [ranura tipo]` | Monta un módulo (atracada o en creativo). Sin nada, lista tipos y ranuras. Las armas humanas son los tipos 10 a 23 y **no salen en el panel del taller**; piden plano, elementos y que la clase de la nave las admita (la fragata ligera no monta pesadas) |

@@ -34,6 +34,7 @@
 #include "epsilon/RootGrid.h"
 #include "epsilon/GroundHeight.h"
 #include "epsilon/SceneGraph.h"
+#include "epsilon/Skeleton.h"
 #include "epsilon/TripleBuffer.h"
 
 using namespace eps;
@@ -3104,6 +3105,308 @@ int main() {
     const struct { const char* name; void (*fn)(); } tests[] = {
         {"Sonda de la tarjeta gráfica", TestGpuProbe},
         {"Algebra de matrices", TestMatrixAlgebra},
+// --- Piel por huesos, animacion, IK, nombres de huesos y rig.bin (Skeleton.h) -----------------------------------
+
+// Un brazo de tres huesos a lo largo de +X (1 m cada tramo) con un hueso padre en el origen.
+static Skeleton MakeArmSkeleton() {
+    Skeleton s;
+    const char* names[] = {"clavicle_l", "upperarm_l", "lowerarm_l", "hand_l"};
+    for (int i = 0; i < 4; ++i) {
+        Bone b;
+        b.name = names[i];
+        b.parent = i - 1;
+        b.rest.position = i == 0 ? Vec3f{0, 0, 0} : Vec3f{1, 0, 0};
+        s.bones.push_back(b);
+    }
+    std::string error;
+    CHECK(s.Finalize(&error));
+    return s;
+}
+
+static void TestSkeleton() {
+    Skeleton s = MakeArmSkeleton();
+    CHECK(s.Size() == 4 && s.Find("lowerarm_l") == 2 && s.Find("nada") == -1);
+    CHECK(Near(s.RestWorld()[3].Translation().x, 3.0f, 1e-5f));
+
+    // En reposo la paleta es la identidad: la piel no cambia la malla mezclada.
+    std::vector<BoneMatrix> palette;
+    SkinPalette(s, s.RestPose(), palette);
+    CHECK(palette.size() == 4);
+    for (const BoneMatrix& m : palette)
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 4; ++c) CHECK(Near(m.r[r][c], r == c ? 1.0f : 0.0f, 1e-5f));
+
+    // Un esqueleto mal formado se rechaza: padre despues del hijo, nombres repetidos, mas huesos que la paleta.
+    Skeleton bad = s;
+    bad.bones[1].parent = 3;
+    std::string error;
+    CHECK(!bad.Finalize(&error) && !error.empty());
+    bad = s;
+    bad.bones[3].name = "upperarm_l";
+    CHECK(!bad.Finalize(&error));
+    bad = s;
+    bad.bones.resize(kMaxSkinBones + 1, s.bones[1]);
+    CHECK(!bad.Finalize(&error));
+
+    // Hasta 4 influencias, las 4 mas fuertes, normalizadas a 255.
+    const VertexSkin v = MakeVertexSkin({{3, 0.1f}, {1, 0.5f}, {2, 0.3f}, {0, 0.05f}, {7, 0.2f}});
+    CHECK(v.weight[0] + v.weight[1] + v.weight[2] + v.weight[3] == 255);
+    CHECK(v.bone[0] == 1 && v.bone[1] == 2 && v.bone[2] == 7 && v.bone[3] == 3);  // el hueso 0, el mas flojo, se cae
+    CHECK(v.weight[0] > v.weight[1] && v.weight[1] > v.weight[2]);
+    const VertexSkin none = MakeVertexSkin({});
+    CHECK(PackWeights(none) == 0);
+    CHECK((PackBones(v) & 0xFF) == 1 && ((PackBones(v) >> 24) & 0xFF) == 3);
+
+    // La piel se pone en la malla ya mezclada: el numero de vertices tiene que coincidir.
+    MeshData mesh;
+    mesh.vertices.resize(3);
+    SkinPart part;
+    part.vertices = {v, v};
+    CHECK(!ApplySkin(mesh, part));
+    part.vertices.push_back(none);
+    CHECK(ApplySkin(mesh, part) && mesh.vertices[0].boneWeights == PackWeights(v) && mesh.vertices[2].boneWeights == 0);
+
+    // Un punto del antebrazo con peso 1 sigue al hueso: doblar el codo 90 grados sobre Z lo gira alrededor del codo.
+    Pose pose = s.RestPose();
+    pose[2].rotation = Quatf::FromAxisAngle({0, 0, 1}, static_cast<float>(kPi) * 0.5f);
+    SkinPalette(s, pose, palette);
+    const VertexSkin full = MakeVertexSkin({{2, 1.0f}});
+    const Vec3f moved = SkinPoint(palette, PackBones(full), PackWeights(full), {2.5f, 0, 0});  // a 0,5 m del codo (x = 2)
+    CHECK(Near(moved.x, 2.0f, 1e-4f) && Near(moved.y, 0.5f, 1e-4f) && Near(moved.z, 0.0f, 1e-4f));
+    // A medias entre dos huesos, la mitad del movimiento.
+    const VertexSkin half = MakeVertexSkin({{1, 1.0f}, {2, 1.0f}});
+    const Vec3f mid = SkinPoint(palette, PackBones(half), PackWeights(half), {2.5f, 0, 0});
+    CHECK(Near(mid.x, 2.25f, 2e-3f) && Near(mid.y, 0.25f, 2e-3f));
+    // Sin pesos, el punto no se mueve.
+    CHECK(Near(SkinPoint(palette, 0, 0, {1, 2, 3}).y, 2.0f, 0.0f));
+    // El resultado de la CPU es el que calcula el sombreador: la matriz de hueso lleva la normal con su parte lineal.
+    CHECK(Near(palette[2].r[1][0], 1.0f, 1e-5f) && Near(palette[2].r[0][1], -1.0f, 1e-5f));
+}
+
+static void TestAnimation() {
+    const Skeleton s = MakeArmSkeleton();
+    AnimationClip a;
+    a.name = "a";
+    a.duration = 2.0f;
+    BoneTrack t;
+    t.bone = 1;
+    t.rotation = {{0.0f, Quatf{}}, {2.0f, Quatf::FromAxisAngle({0, 0, 1}, 1.0f)}};
+    t.position = {{0.0f, {1, 0, 0}}, {1.0f, {1, 2, 0}}, {2.0f, {1, 0, 0}}};
+    a.tracks = {t};
+
+    Pose pose = s.RestPose();
+    a.Sample(1.0f, pose);
+    CHECK(Near(pose[1].position.y, 2.0f, 1e-5f));
+    // Medio camino entre dos claves de giro: la mitad del angulo.
+    const Quatf half = Quatf::FromAxisAngle({0, 0, 1}, 0.5f);
+    CHECK(Near(pose[1].rotation.z, half.z, 2e-3f) && Near(pose[1].rotation.w, half.w, 2e-3f));
+    // Un hueso sin pista conserva su reposo.
+    CHECK(Near(pose[2].position.x, 1.0f, 0.0f));
+    // En bucle el tiempo da la vuelta; si no, se queda en el ultimo fotograma.
+    Pose looped = s.RestPose();
+    a.Sample(3.0f, looped);
+    CHECK(Near(looped[1].position.y, 2.0f, 1e-5f));
+    a.loop = false;
+    Pose clamped = s.RestPose();
+    a.Sample(9.0f, clamped);
+    CHECK(Near(clamped[1].position.y, 0.0f, 1e-5f));
+    a.loop = true;
+
+    // Mezcla de dos clips: la mitad y la mitad dan el giro intermedio.
+    AnimationClip b = a;
+    b.name = "b";
+    b.tracks[0].rotation = {{0.0f, Quatf::FromAxisAngle({0, 0, 1}, 1.0f)}, {2.0f, Quatf::FromAxisAngle({0, 0, 1}, 1.0f)}};
+    b.tracks[0].position.clear();
+    Animator mix;
+    const int la = mix.AddLayer(&a, 1.0f), lb = mix.AddLayer(&b, 1.0f);
+    mix.Update(0.0f);
+    Pose out;
+    mix.Evaluate(s, out);
+    const Quatf mixed = Quatf::FromAxisAngle({0, 0, 1}, 0.5f);  // a vale 0 en t = 0, b vale 1
+    CHECK(Near(out[1].rotation.z, mixed.z, 2e-3f));
+    // Con todo el peso en una, sale esa.
+    mix.SetLayerWeight(la, 0.0f);
+    mix.SetLayerWeight(lb, 1.0f);
+    mix.Evaluate(s, out);
+    CHECK(Near(out[1].rotation.z, Quatf::FromAxisAngle({0, 0, 1}, 1.0f).z, 1e-4f));
+    // Tres clips: la media ponderada de los tres.
+    Animator three;
+    three.AddLayer(&b, 1.0f);
+    three.AddLayer(&b, 1.0f);
+    three.AddLayer(&a, 2.0f);  // a (en t = 0, sin giro) pesa la mitad
+    three.Evaluate(s, out);
+    CHECK(out[1].rotation.z > Quatf::FromAxisAngle({0, 0, 1}, 0.4f).z && out[1].rotation.z < Quatf::FromAxisAngle({0, 0, 1}, 0.6f).z);
+
+    // Fundido: tras Play, el clip nuevo sube a 1 en 0,2 s y el viejo se retira.
+    Animator fade;
+    fade.Play(&a, 0.2f);
+    CHECK(fade.Layers().size() == 1 && Near(fade.Layers()[0].weight, 1.0f, 0.0f));  // el primero entra sin fundido
+    fade.Play(&a, 0.2f);                                                           // el mismo clip: nada
+    CHECK(fade.Layers().size() == 1);
+    fade.Play(&b, 0.2f);
+    CHECK(fade.Layers().size() == 2 && Near(fade.Layers()[1].weight, 0.0f, 0.0f));
+    fade.Update(0.1f);
+    CHECK(Near(fade.Layers()[1].weight, 0.5f, 1e-4f) && Near(fade.Layers()[0].weight, 0.5f, 1e-4f));
+    fade.Update(0.15f);
+    CHECK(fade.Layers().size() == 1 && fade.Layers()[0].clip == &b && Near(fade.Layers()[0].weight, 1.0f, 1e-5f));
+    // Sin capas, el reposo.
+    Animator empty;
+    empty.Evaluate(s, out);
+    CHECK(Near(out[2].position.x, 1.0f, 0.0f) && Near(out[1].rotation.w, 1.0f, 0.0f));
+}
+
+static void TestIK() {
+    const Skeleton s = MakeArmSkeleton();
+    IKChain chain{1, 2, 3};  // upperarm, lowerarm, hand: dos tramos de 1 m desde (1, 0, 0)
+    const Vec3f shoulder = BoneWorldPosition(s, s.RestPose(), 1);
+    CHECK(Near(shoulder.x, 1.0f, 1e-5f));
+
+    // Un objetivo a su alcance: la mano llega, y el codo se dobla hacia el polo.
+    for (const float side : {1.0f, -1.0f}) {
+        Pose pose = s.RestPose();
+        const Vec3f target{1.0f + 0.8f, 0.9f, 0.4f};
+        const bool reached = SolveTwoBoneIK(s, pose, chain, target, {1.5f, side * 3.0f, 0.0f});
+        CHECK(reached);
+        const Vec3f hand = BoneWorldPosition(s, pose, 3);
+        CHECK(Length(hand - target) < 1e-3f);
+        const Vec3f elbow = BoneWorldPosition(s, pose, 2);
+        CHECK(Near(Length(elbow - shoulder), 1.0f, 1e-3f) && Near(Length(hand - elbow), 1.0f, 1e-3f));  // los huesos no se estiran
+        const Vec3f axis = Normalize(target - shoulder);
+        const Vec3f bend = (elbow - shoulder) - axis * Dot(elbow - shoulder, axis);
+        CHECK(bend.y * side > 0.2f);  // el codo se aparta de la recta hombro-mano hacia el polo
+    }
+    // Fuera de alcance: devuelve false y la cadena se estira hacia el objetivo sin pasarse.
+    Pose far = s.RestPose();
+    const Vec3f beyond{1.0f, 5.0f, 0.0f};
+    CHECK(!SolveTwoBoneIK(s, far, chain, beyond, {2, 0, 5}));
+    const Vec3f handFar = BoneWorldPosition(s, far, 3);
+    CHECK(Length(handFar - shoulder) > 1.99f && Length(handFar - shoulder) < 2.0f + 1e-3f && handFar.y > 1.9f);
+    // Con peso 0 no toca nada; con 0,5 queda entre la pose de partida y la resuelta.
+    Pose zero = s.RestPose();
+    CHECK(!SolveTwoBoneIK(s, zero, chain, {2, 1, 0}, {1.5f, 3, 0}, 0.0f));
+    CHECK(Near(zero[1].rotation.w, 1.0f, 0.0f));
+    Pose halfWay = s.RestPose();
+    SolveTwoBoneIK(s, halfWay, chain, {1.0f, 1.0f, 1.0f}, {1.5f, 3, 0}, 0.5f);
+    const float dFull = [&] { Pose p = s.RestPose(); SolveTwoBoneIK(s, p, chain, {1.0f, 1.0f, 1.0f}, {1.5f, 3, 0}); return Length(BoneWorldPosition(s, p, 3) - BoneWorldPosition(s, s.RestPose(), 3)); }();
+    const float dHalf = Length(BoneWorldPosition(s, halfWay, 3) - BoneWorldPosition(s, s.RestPose(), 3));
+    CHECK(dHalf > 0.1f && dHalf < dFull);
+    // Cadena rota o inexistente: no hace nada.
+    Pose p = s.RestPose();
+    CHECK(!SolveTwoBoneIK(s, p, IKChain{}, {0, 0, 0}, {0, 0, 0}));
+    // Las cuatro cadenas del cuerpo se buscan por los nombres comunes.
+    const BodyIK body = FindBodyIK(s);
+    CHECK(body.armL.valid() && !body.armR.valid() && !body.legL.valid());
+}
+
+static void TestBoneMap() {
+    const std::string table =
+        "# presets\n"
+        "[Mixamo]\n"
+        "prefijo = mixamorig:\n"
+        "Hips = pelvis\n"
+        "Spine = spine_01\n"
+        "LeftArm = upperarm_l  # el hombro\n"
+        "[UE5]\n"
+        "pelvis = pelvis\n"
+        "UpperArm_L = upperarm_l\n";
+    CHECK(BoneMap::Sections(table).size() == 2 && BoneMap::Sections(table)[1] == "UE5");
+    BoneMap mixamo;
+    CHECK(mixamo.Parse(table, "mixamo") == 3);  // la seccion no distingue mayusculas
+    CHECK(mixamo.ToCommon("mixamorig:Hips") == "pelvis");
+    CHECK(mixamo.ToCommon("mixamorig:LEFTARM") == "upperarm_l");
+    CHECK(mixamo.ToCommon("Hips") == "pelvis");  // sin el prefijo tambien
+    CHECK(mixamo.ToCommon("mixamorig:Tail") == "mixamorig:Tail");  // lo que no esta se queda como esta
+    CHECK(mixamo.Has("mixamorig:Spine") && !mixamo.Has("pelvis"));
+    BoneMap ue;
+    CHECK(ue.Parse(table, "UE5") == 2 && ue.ToCommon("upperarm_l") == "upperarm_l" && ue.ToCommon("UpperArm_L") == "upperarm_l");
+
+    // Renombrar un esqueleto entero.
+    Skeleton s;
+    const char* names[] = {"mixamorig:Hips", "mixamorig:Spine", "mixamorig:LeftArm", "mixamorig:Extra"};
+    for (int i = 0; i < 4; ++i) {
+        Bone b;
+        b.name = names[i];
+        b.parent = i - 1;
+        s.bones.push_back(b);
+    }
+    CHECK(s.Finalize());
+    CHECK(mixamo.Rename(s) == 3);
+    CHECK(s.Find("pelvis") == 0 && s.Find("upperarm_l") == 2 && s.Find("mixamorig:Extra") == 3 && s.Find("mixamorig:Hips") == -1);
+    // Dos huesos que acaban con el mismo nombre comun: Finalize lo rechaza.
+    BoneMap clash;
+    clash.Add("a", "x");
+    clash.Add("b", "x");
+    Skeleton two;
+    two.bones = {{"a", -1, {}}, {"b", 0, {}}};
+    CHECK(clash.Rename(two) == -1);
+}
+
+static RigFile MakeRigForFile() {
+    RigFile rig;
+    rig.skeleton = MakeArmSkeleton();
+    SkinPart part;
+    part.name = "malla";
+    part.vertices = {MakeVertexSkin({{1, 1.0f}}), MakeVertexSkin({{1, 0.6f}, {2, 0.4f}}), VertexSkin{}};
+    rig.skins.push_back(part);
+    AnimationClip clip;
+    clip.name = "gesto";
+    clip.duration = 1.5f;
+    clip.loop = false;
+    BoneTrack t;
+    t.bone = 2;
+    t.rotation = {{0.0f, Quatf{}}, {1.5f, Quatf::FromAxisAngle({0, 1, 0}, 0.7f)}};
+    t.position = {{0.0f, {1, 0, 0}}, {1.5f, {1, 0.3f, 0}}};
+    t.scale = {{0.0f, {1, 1, 1}}};
+    clip.tracks = {t};
+    rig.clips.push_back(clip);
+    return rig;
+}
+
+static void TestRigFile() {
+    const RigFile rig = MakeRigForFile();
+    const std::string bytes = WriteRigFile(rig);
+    CHECK(bytes.substr(0, 4) == "EPRG");
+    RigFile back;
+    std::string error;
+    CHECK(ParseRigFile(bytes, back, &error));
+    CHECK(back.skeleton.Size() == 4 && back.skeleton.bones[2].name == "lowerarm_l" && back.skeleton.bones[2].parent == 1);
+    CHECK(Near(back.skeleton.RestWorld()[3].Translation().x, 3.0f, 1e-5f));  // Finalize al leer
+    CHECK(back.skins.size() == 1 && back.skins[0].vertices.size() == 3);
+    const VertexSkin& v = back.skins[0].vertices[1];
+    CHECK(v.bone[0] == 1 && v.bone[1] == 2 && v.weight[0] + v.weight[1] == 255);
+    CHECK(back.FindSkin("malla") && !back.FindSkin("otra"));
+    const AnimationClip* clip = back.FindClip("gesto");
+    CHECK(clip && !clip->loop && Near(clip->duration, 1.5f, 0.0f) && clip->tracks.size() == 1);
+    CHECK(clip && clip->tracks[0].rotation.size() == 2 && clip->tracks[0].position.size() == 2 && clip->tracks[0].scale.size() == 1);
+    CHECK(clip && Near(clip->tracks[0].rotation[1].value.y, std::sin(0.35f), 1e-5f));
+    CHECK(WriteRigFile(back) == bytes);  // escribir lo leido da lo mismo
+
+    // Archivos rotos: se rechazan con un mensaje, sin leer fuera de sitio.
+    CHECK(!ParseRigFile("", back, &error));
+    CHECK(!ParseRigFile("XXXX1234", back, &error));
+    std::string wrongVersion = bytes;
+    wrongVersion[4] = 9;
+    CHECK(!ParseRigFile(wrongVersion, back, &error) && error.find("version") != std::string::npos);
+    for (std::size_t cut = 8; cut < bytes.size(); cut += 7) CHECK(!ParseRigFile(bytes.substr(0, cut), back, &error));
+    // Un peso que no suma 255, y un indice de hueso fuera de rango.
+    RigFile broken = rig;
+    broken.skins[0].vertices[0].weight[0] = 200;
+    CHECK(!ParseRigFile(WriteRigFile(broken), back, &error));
+    broken = rig;
+    broken.skins[0].vertices[0].bone[0] = 40;
+    CHECK(!ParseRigFile(WriteRigFile(broken), back, &error));
+    broken = rig;
+    broken.clips[0].tracks[0].bone = 40;
+    CHECK(!ParseRigFile(WriteRigFile(broken), back, &error));
+    // Y un archivo de disco.
+    const std::string path = (std::filesystem::temp_directory_path() / "epsilon_rig_prueba.bin").string();
+    { std::ofstream f(path, std::ios::binary); f << bytes; }
+    RigFile disk;
+    CHECK(LoadRigFile(path, disk, &error) && disk.skeleton.Size() == 4);
+    std::filesystem::remove(path);
+    CHECK(!LoadRigFile(path, disk, &error));
+}
+
         {"Legado: CalcularProyeccion", TestLegacyProjectionGolden},
         {"Legado: espacio de recorte", TestClipSpaceMatchesLegacy},
         {"Legado: tamano de sprites", TestLegacySpriteSize},
@@ -3149,6 +3452,11 @@ int main() {
 
     for (const auto& t : tests) {
         std::printf("[ %s ]\n", t.name);
+        {"Piel por huesos", TestSkeleton},
+        {"Animacion y mezcla de clips", TestAnimation},
+        {"Cinematica inversa", TestIK},
+        {"Tabla de nombres de huesos", TestBoneMap},
+        {"Archivo rig.bin", TestRigFile},
         std::fflush(stdout);
         t.fn();
     }

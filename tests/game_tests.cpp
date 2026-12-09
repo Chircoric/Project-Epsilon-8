@@ -28,6 +28,8 @@
 #include "game/Net.h"
 #include "game/PuenteChoques.h"
 #include "game/SaveGame.h"
+#include "game/Recorrido.h"
+#include "game/RigTest.h"
 #include "game/Session.h"
 #include "game/Settings.h"
 #include "game/Units.h"
@@ -8733,3 +8735,137 @@ int main(int argc, char** argv) {
     std::printf("\n%d comprobaciones, %d fallos\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;
 }
+// El editor de tarjetas de pelo (FurCards.h): simetria, edicion, borrado y guardado.
+static void TestFurCards() {
+    using namespace game;
+    ClearFurCards();
+    const std::uint64_t rev0 = FurCardsRevision();
+    FurCard c;
+    c.position = {0.07f, -1.60f, 0.10f};
+    c.yaw = 20.0f;
+    c.length = 0.08f;
+    const int a = AddFurCard(c, true);
+    CHECK(FurCards().size() == 2 && a > 0);
+    const FurCard* first = FindFurCard(a);
+    CHECK(first && first->twin > 0);
+    const FurCard* twin = first ? FindFurCard(first->twin) : nullptr;
+    CHECK(twin && std::abs(twin->position.x + 0.07f) < 1e-6f && std::abs(twin->yaw + 20.0f) < 1e-6f && twin->twin == a);
+    CHECK(FurCardsRevision() != rev0);
+    // En el plano central no hay gemela.
+    FurCard mid = c;
+    mid.position.x = 0.0f;
+    const int m = AddFurCard(mid, true);
+    CHECK(FurCards().size() == 3 && FindFurCard(m)->twin == 0);
+    // Editar con simetria lleva la gemela; sin ella, no.
+    FurCard edit = *FindFurCard(a);
+    edit.length = 0.12f;
+    edit.opacity = 0.4f;
+    CHECK(EditFurCard(a, edit, true));
+    CHECK(std::abs(FindFurCard(FindFurCard(a)->twin)->length - 0.12f) < 1e-6f);
+    edit.length = 0.03f;
+    CHECK(EditFurCard(a, edit, false));
+    CHECK(std::abs(FindFurCard(a)->length - 0.03f) < 1e-6f && std::abs(FindFurCard(FindFurCard(a)->twin)->length - 0.12f) < 1e-6f);
+    // Limites: no se pasa de los extremos.
+    edit.length = 5.0f;
+    edit.opacity = -1.0f;
+    EditFurCard(a, edit, false);
+    CHECK(FindFurCard(a)->length <= kFurCardMaxLength && FindFurCard(a)->opacity >= 0.1f);
+    // Guardar y cargar devuelve lo mismo.
+    const std::string path = (std::filesystem::temp_directory_path() / "eps_tarjetas_prueba.txt").string();
+    CHECK(SaveFurCards(path));
+    const std::vector<FurCard> before = FurCards();
+    ClearFurCards();
+    CHECK(FurCards().empty());
+    CHECK(LoadFurCards(path));
+    CHECK(FurCards().size() == before.size());
+    for (std::size_t i = 0; i < before.size() && i < FurCards().size(); ++i)
+        CHECK(FurCards()[i].id == before[i].id && FurCards()[i].twin == before[i].twin && std::abs(FurCards()[i].position.x - before[i].position.x) < 1e-3f &&
+              std::abs(FurCards()[i].length - before[i].length) < 1e-3f);
+    std::filesystem::remove(path);
+    // Quitar con simetria quita las dos; sin ella, la otra queda suelta.
+    CHECK(RemoveFurCard(a, true));
+    CHECK(FurCards().size() == 1);
+    ClearFurCards();
+    const int b = AddFurCard(c, true);
+    const int bt = FindFurCard(b)->twin;
+    CHECK(RemoveFurCard(b, false) && FurCards().size() == 1 && FindFurCard(bt)->twin == 0);
+    ClearFurCards();
+    // Apuntar: un cuadrado a 1 m, de cara; el rayo central lo toca en el centro.
+    SetFurPickMesh({{-0.5f, -0.5f, 1.0f}, {0.5f, -0.5f, 1.0f}, {0.5f, 0.5f, 1.0f}, {-0.5f, 0.5f, 1.0f}}, {0, 1, 2, 0, 2, 3}, 2.0f);
+    eps::Vec3f at, normal;
+    CHECK(PickFurSkin({0, 0, 0}, {0, 0, 1}, at, normal));
+    CHECK(std::abs(at.z - 0.5f) < 1e-5f && normal.z < 0.0f);  // la figura de 1,80 m: a escala 2, la mitad
+    CHECK(!PickFurSkin({0, 0, 0}, {0, 0, -1}, at, normal) && !PickFurSkin({0, 0, 0}, {1, 0, 0.2f}, at, normal));
+    SetFurPickMesh({}, {}, 1.0f);
+}
+
+// El maniqui de prueba de la piel por huesos (RigTest.h): esqueleto comun, pesos del tamano de la malla, clips y IK.
+static void TestRigManiqui() {
+    using namespace eps;
+    const RigFile rig = BuildRigTestFile();
+    CHECK(rig.skeleton.Size() == 21 && rig.clips.size() == 3 && rig.skins.size() == 1);
+    const MeshData mesh = BuildRigTestMesh(rig);
+    CHECK(!mesh.vertices.empty() && mesh.indices.size() % 3 == 0);
+    CHECK(rig.skins[0].vertices.size() == mesh.vertices.size());  // un peso por vertice, en el mismo orden
+    bool allSkinned = true;
+    for (const MeshVertex& v : mesh.vertices) allSkinned = allSkinned && v.boneWeights != 0;
+    CHECK(allSkinned);
+    for (std::uint32_t i : mesh.indices) CHECK(i < mesh.vertices.size());
+
+    // En reposo la piel no mueve nada.
+    std::vector<BoneMatrix> palette;
+    SkinPalette(rig.skeleton, rig.skeleton.RestPose(), palette);
+    float worst = 0.0f;
+    for (const MeshVertex& v : mesh.vertices) worst = std::max(worst, Length(SkinPoint(palette, v.boneIndices, v.boneWeights, v.position) - v.position));
+    CHECK(worst < 1e-4f);
+
+    // Caminar mueve las piernas (la punta del pie derecho avanza y retrocede) y cierra el bucle.
+    const AnimationClip* walk = rig.FindClip("caminar");
+    CHECK(walk != nullptr);
+    const int foot = rig.skeleton.Find(kCommonFootR);
+    float lo = 1e9f, hi = -1e9f;
+    for (int i = 0; i < 20; ++i) {
+        Pose pose = rig.skeleton.RestPose();
+        walk->Sample(walk->duration * static_cast<float>(i) / 20.0f, pose);
+        const float z = BoneWorldPosition(rig.skeleton, pose, foot).z;
+        lo = std::min(lo, z);
+        hi = std::max(hi, z);
+    }
+    CHECK(hi - lo > 0.3f);
+    Pose a = rig.skeleton.RestPose(), b = rig.skeleton.RestPose();
+    walk->Sample(0.0f, a);
+    walk->Sample(walk->duration, b);
+    CHECK(Length(BoneWorldPosition(rig.skeleton, a, foot) - BoneWorldPosition(rig.skeleton, b, foot)) < 1e-4f);
+
+    // La IK lleva la mano izquierda y el pie derecho al objetivo, con cualquier clip debajo.
+    const BodyIK ik = FindBodyIK(rig.skeleton);
+    CHECK(ik.armL.valid() && ik.armR.valid() && ik.legL.valid() && ik.legR.valid());
+    RigTestFigure figure;
+    Pose pose = rig.skeleton.RestPose();
+    walk->Sample(0.3f, pose);
+    const Vec3f hand = figure.HandTarget(1.0), footTarget = figure.FootTarget(1.0);
+    CHECK(SolveTwoBoneIK(rig.skeleton, pose, ik.armL, hand, {0.55f, -1.05f, -0.30f}));
+    CHECK(SolveTwoBoneIK(rig.skeleton, pose, ik.legR, footTarget, {-0.10f, -0.50f, 0.60f}));
+    CHECK(Length(BoneWorldPosition(rig.skeleton, pose, ik.armL.tip) - hand) < 2e-3f);
+    CHECK(Length(BoneWorldPosition(rig.skeleton, pose, ik.legR.tip) - footTarget) < 2e-3f);
+
+    // El archivo del maniqui da lo mismo al leerlo.
+    RigFile back;
+    std::string error;
+    CHECK(ParseRigFile(WriteRigFile(rig), back, &error) && back.skeleton.Size() == 21 && back.skins[0].vertices.size() == mesh.vertices.size() && back.clips.size() == 3);
+
+    // La tabla de Mixamo que va con el juego traduce a los huesos comunes (game/assets/rig/mapa_huesos.txt).
+    std::ifstream file(std::string(EPSILON_TEST_DATA) + "/../../game/assets/rig/mapa_huesos.txt", std::ios::binary);
+    std::ostringstream text;
+    text << file.rdbuf();
+    CHECK(!text.str().empty());
+    for (const std::string& preset : BoneMap::Sections(text.str())) {
+        BoneMap map;
+        CHECK(map.Parse(text.str(), preset) >= 20);
+    }
+    BoneMap mixamo;
+    mixamo.Parse(text.str(), "Mixamo");
+    CHECK(mixamo.ToCommon("mixamorig:LeftForeArm") == kCommonLowerArmL && mixamo.ToCommon("mixamorig:RightUpLeg") == kCommonThighR);
+}
+
+        {"Maniqui de piel por huesos", TestRigManiqui},

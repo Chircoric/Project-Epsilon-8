@@ -2139,6 +2139,7 @@ void GameLayer::Collect(const FrameContext& c, FramePacket& out) {
             auto found = interiors_.find(&plan);
             if (found == interiors_.end() && upload_) {
                 // Los modulos glTF si estan; si no, las mismas cajas que chocan.
+    if (!cameraPass_) rigTest_.Collect(c, out, upload_);
                 ModelRef model = assets_.interior ? BuildInteriorModel(upload_, *assets_.interior, plan, plan.name, &assets_.surfaces, &assets_.interiorBakes, assets_.bridge.get()) : nullptr;
                 if (!model) model = BuildDeckModel(upload_, plan, plan.name);
                 found = interiors_.emplace(&plan, model).first;

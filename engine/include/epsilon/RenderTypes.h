@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "epsilon/Math3D.h"
+#include "epsilon/Mesh.h"
 
 namespace eps {
 
@@ -203,6 +204,10 @@ struct MeshInstance {
     // Crateres: FramePacket::craters[craterFirst .. craterFirst + craterCount), hasta kMaxMeshCraters.
     std::uint32_t craterFirst = 0;
     std::uint32_t craterCount = 0;
+    // Piel por huesos: FramePacket::bones[boneFirst .. boneFirst + boneCount), hasta kMaxSkinBones. Sin huesos (0), la malla se
+    // dibuja como siempre. Una instancia con piel no lleva crateres (comparten hueco en la instancia de la GPU).
+    std::uint32_t boneFirst = 0;
+    std::uint32_t boneCount = 0;
     bool doubleSided = false;    // se ve por dentro: hace falta cuando un agujero deja ver el interior
     bool glow = false;           // holograma: suma su luz a lo de detras sin taparlo (lo negro no se ve)
     bool soft = false;           // borde suave (cejas, pestanas): se funde por su alfa, tras lo opaco y sin escribir profundidad
@@ -355,6 +360,7 @@ struct FramePacket {
     std::vector<PointLight> pointLights;    // lamparas; de mas de kMaxPointLights, cuentan las mas cercanas
     std::vector<NebulaInstance> nebulae;    // de atras hacia adelante
     std::vector<BlackHoleInstance> blackHoles;  // de atras hacia adelante
+    std::vector<BoneMatrix> bones;          // paletas de piel: MeshInstance::boneFirst
     PostSettings post;
     FrameStats stats;
 
