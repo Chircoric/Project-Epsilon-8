@@ -1,0 +1,12 @@
+Puente oscuro con oficina de mando (Nebulosa, Epsilon Infinite)
+===============================================================
+
+Archivos .blend y renders de esta carpeta: obra original de Chircoric, bajo CC BY-SA 4.0.
+Las texturas que usa son las de ../puente/texturas, generadas alli con texturas_puente.py:
+no hay nada de terceros.
+
+    SPDX-License-Identifier: CC-BY-SA-4.0
+    Copyright (C) 2026 Chircoric
+    Texto legal: LICENSES/CC-BY-SA-4.0.txt del repositorio.
+
+Scripts (.py): son codigo, bajo AGPL-3.0-only, con su cabecera SPDX.
