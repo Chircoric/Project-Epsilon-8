@@ -80,6 +80,8 @@ glTF de los trajes aún no existe y entrará con ese trabajo.
 
 ## Archivo `rig.bin`
 
+**Dónde va:** `rig.bin` se deja junto a `avatar.bin` (`game/assets/modelos/`, que CMake copia al lado del ejecutable). `LoadAvatarRig` lo lee solo si existe: guarda el esqueleto, los pesos y los clips en `AvatarRig::motion` (`hasMotion`) y pone en cada `AvatarRigPart::skin` los pesos de la pieza del mismo nombre (`AttachAvatarMotion`). `BlendAvatarPart` escribe después índices y pesos en los vértices ya mezclados, y `ShowBothSides` los conserva. Sin `rig.bin` no pasa nada; si está roto o una pieza no tiene tantos vértices como pesos, el cuerpo sigue sin piel y el motivo va al registro de carga (`GameModels.cpp`).
+
 Aparte de `avatar.bin`: ese lo escribe `assets/modelos/avatar/exportar_avatar.py` (otra sesión) y no se ha tocado. La
 piel de una pieza es un `VertexSkin` por vértice **en el orden de la pieza en `avatar.bin`**, así que el exportador de
 Blender puede escribir `rig.bin` en la misma pasada sin cambiar el otro formato. Little-endian, versión 1:
@@ -161,11 +163,19 @@ reposo sin movimiento, bucle de `caminar`, IK) y que la tabla `mapa_huesos.txt` 
 ## Lo que falta
 
 1. Que el exportador de Blender escriba `rig.bin` (esqueleto común, pesos por pieza, clips horneados desde el rig de control).
-2. Cargar `rig.bin` junto a `avatar.bin` en `LoadAvatarRig` y aplicar `ApplySkin` en `BlendAvatarPart`; animar a los
-   tripulantes (`GameModels.cpp`) con un `Animator` por persona y la paleta en `FramePacket::bones`.
+2. (Hecho: la carga de `rig.bin` y la piel en `BlendAvatarPart`.) Animar a los tripulantes (`GameModels.cpp`) con un `Animator` por persona y la paleta en `FramePacket::bones`.
 3. Reposo adaptado a las formas del cuerpo (arriba).
 4. Máscaras por hueso, rig de control completo (dedos, cara) y agarre con orientación.
 5. Cargador de glTF con piel (`JOINTS_0`/`WEIGHTS_0`) para los trajes de Tripo3D, con la `BoneMap` y la transferencia de
    pesos al esqueleto común.
 6. Piel y pelaje por capas: las capas de pelaje comparten la malla del cuerpo; cuando el cuerpo lleve piel, hay que darles
    los mismos pesos (`ApplySkin` sobre cada copia hinchada).
+
+## Huesos accionados (rótula)
+
+`Bone::drivenBy` / `drivenFactor`: un hueso que no se anima, sino que gira una fracción de lo que gira otro respecto a su
+reposo (en el marco del padre común). `Skeleton::Finalize` los asigna por nombre (`kDrivenBones` en `Skeleton.cpp`):
+`patella_l` y `patella_r` giran la mitad que `calf_l` y `calf_r`. `PoseToWorld` lo aplica, así que lo ven la paleta de piel,
+las pruebas y cualquier sitio que use la pose. Los pesos de la rodilla (`assets/modelos/avatar/pulir_pesos.py`, `ROTULA`)
+dan el máximo a la rótula en mitad de la rampa de la rodilla: el doblez se reparte en tres pasos y la rótula no se rasga.
+Para verlo en Blender: `referencias/rig_tripo/pruebas_pesos/rotula_pose.py`.

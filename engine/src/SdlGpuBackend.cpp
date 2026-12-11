@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <future>
 #include <cstdlib>
 #include <cstring>
 
@@ -45,6 +46,7 @@
 #include "ps_bloom_up.h"
 #include "ps_composite.h"
 #include "ps_copy.h"
+#include "ps_unpremultiply.h"
 #include "ps_hologram.h"
 #include "ps_nebula_upsample.h"
 #include "ps_shadow.h"
@@ -194,7 +196,7 @@ Color FogTint(const FramePacket& f) {
     return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, 1.0f};
 }
 
-// 0 alfa, 1 suma, 2 opaco, 3 uno mas uno, 4 nebulosa.
+// 0 alfa, 1 suma, 2 opaco, 3 uno mas uno, 4 nebulosa, 5 alfa que acumula cobertura.
 SDL_GPUColorTargetBlendState MakeBlendState(int mode) {
     SDL_GPUColorTargetBlendState b{};
     if (mode == 2) return b;
@@ -214,6 +216,12 @@ SDL_GPUColorTargetBlendState MakeBlendState(int mode) {
     b.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
     b.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
     b.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+    // Salvo en el 5: sobre un fondo transparente (el editor) lo semitransparente tambien cuenta, o el
+    // pelo que sobresale del cuerpo se borraria al pegar la imagen. Sobre alfa 1 se queda en 1.
+    if (mode == 5) {
+        b.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        b.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    }
     return b;
 }
 
@@ -414,6 +422,7 @@ void SdlGpuBackend::Shutdown() {
     textures_.clear();
     for (View& v : views_) {
         if (v.depth) SDL_ReleaseGPUTexture(device_, v.depth);
+        if (v.premultiplied) SDL_ReleaseGPUTexture(device_, v.premultiplied);
         ReleaseCensorTargets(v.censor);
         v = View{};
     }
@@ -426,6 +435,8 @@ void SdlGpuBackend::Shutdown() {
     meshGlowPipeline_ = nullptr;
     if (meshSoftPipeline_) SDL_ReleaseGPUGraphicsPipeline(device_, meshSoftPipeline_);
     meshSoftPipeline_ = nullptr;
+    if (meshFurPipeline_) SDL_ReleaseGPUGraphicsPipeline(device_, meshFurPipeline_);
+    meshFurPipeline_ = nullptr;
     ReleaseTargets();
     if (noiseVolume_) SDL_ReleaseGPUTexture(device_, noiseVolume_);
     noiseVolume_ = nullptr;
@@ -452,6 +463,8 @@ void SdlGpuBackend::Shutdown() {
     taaPipeline_ = nullptr;
     if (aoPipeline_) SDL_ReleaseGPUGraphicsPipeline(device_, aoPipeline_);
     aoPipeline_ = nullptr;
+    if (unpremultiplyPipeline_) SDL_ReleaseGPUGraphicsPipeline(device_, unpremultiplyPipeline_);
+    unpremultiplyPipeline_ = nullptr;
     for (SDL_GPUTexture* t : {bakeColor_, bakeSlope_, bakeDummy_})
         if (t) SDL_ReleaseGPUTexture(device_, t);
     bakeColor_ = bakeSlope_ = bakeDummy_ = nullptr;
@@ -489,6 +502,7 @@ void SdlGpuBackend::Shutdown() {
         SDL_ReleaseGPUFence(device_, groundFence_);
         groundFence_ = nullptr;
     }
+    if (groundJob_.valid()) groundJob_.wait();
     if (groundDownload_) SDL_ReleaseGPUTransferBuffer(device_, groundDownload_);
     groundDownload_ = nullptr;
     groundWanted_ = false;
@@ -586,6 +600,8 @@ SDL_GPUGraphicsPipeline* SdlGpuBackend::CreatePipeline(const PipelineDesc& d) {
             attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, static_cast<Uint32>(offsetof(MeshVertex, normal))};
             attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, static_cast<Uint32>(offsetof(MeshVertex, u))};
             attributes[3] = {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, static_cast<Uint32>(offsetof(MeshVertex, u2))};
+            attributes[4] = {4, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4, static_cast<Uint32>(offsetof(MeshVertex, boneIndices))};  // piel: mesh.hlsl
+            attributes[5] = {5, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, static_cast<Uint32>(offsetof(MeshVertex, boneWeights))};
             p.vertex_input_state.vertex_buffer_descriptions = &buffer;
             p.vertex_input_state.num_vertex_buffers = 1;
             p.vertex_input_state.vertex_attributes = attributes;
@@ -598,8 +614,6 @@ SDL_GPUGraphicsPipeline* SdlGpuBackend::CreatePipeline(const PipelineDesc& d) {
     if (!pipeline) lastError_ = std::string("Pipeline: ") + SDL_GetError();
 
     if (vertex) SDL_ReleaseGPUShader(device_, vertex);
-            attributes[4] = {4, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4, static_cast<Uint32>(offsetof(MeshVertex, boneIndices))};  // piel: mesh.hlsl
-            attributes[5] = {5, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, static_cast<Uint32>(offsetof(MeshVertex, boneWeights))};
     if (fragment) SDL_ReleaseGPUShader(device_, fragment);
     return pipeline;
 }
@@ -727,6 +741,8 @@ SDL_GPUGraphicsPipeline* SdlGpuBackend::CreateShadowPipeline() {
         attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, static_cast<Uint32>(offsetof(MeshVertex, normal))};
         attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, static_cast<Uint32>(offsetof(MeshVertex, u))};
         attributes[3] = {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, static_cast<Uint32>(offsetof(MeshVertex, u2))};
+        attributes[4] = {4, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4, static_cast<Uint32>(offsetof(MeshVertex, boneIndices))};  // piel: mesh.hlsl
+        attributes[5] = {5, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, static_cast<Uint32>(offsetof(MeshVertex, boneWeights))};
         p.vertex_input_state.vertex_buffer_descriptions = &buffer;
         p.vertex_input_state.num_vertex_buffers = 1;
         p.vertex_input_state.vertex_attributes = attributes;
@@ -739,8 +755,6 @@ SDL_GPUGraphicsPipeline* SdlGpuBackend::CreateShadowPipeline() {
     return pipeline;
 }
 
-        attributes[4] = {4, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4, static_cast<Uint32>(offsetof(MeshVertex, boneIndices))};  // piel: mesh.hlsl
-        attributes[5] = {5, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, static_cast<Uint32>(offsetof(MeshVertex, boneWeights))};
 bool SdlGpuBackend::DrawShadowMap(SDL_GPUCommandBuffer* cmd, const FramePacket& f, float* out) {
     constexpr Uint32 kShadowSize = 2048;
     if (!shadows_) return false;
@@ -936,11 +950,12 @@ bool SdlGpuBackend::CreatePipelines() {
     meshTwoSidedPipeline_ = make(EPS_CODE(gVsMesh), 1, 1, EPS_CODE(gPsMesh), 6, 1, 0, Blend::Opaque, DepthMode::TestAndWrite, scene, true, true);
     meshGlowPipeline_ = make(EPS_CODE(gVsMesh), 1, 1, EPS_CODE(gPsMesh), 6, 1, 0, Blend::One, DepthMode::Test, scene, true, true);
     // Cejas y pestanas: su alfa difumina el borde sobre la piel ya pintada; prueban la profundidad sin escribirla.
-    meshSoftPipeline_ = make(EPS_CODE(gVsMesh), 1, 1, EPS_CODE(gPsMeshSoft), 6, 1, 0, Blend::Alpha, DepthMode::Test, scene, true, true);
+    meshSoftPipeline_ = make(EPS_CODE(gVsMesh), 1, 1, EPS_CODE(gPsMeshSoft), 6, 1, 0, Blend::Cover, DepthMode::Test, scene, true, true);
     shadowPipeline_ = CreateShadowPipeline();
+    meshFurPipeline_ = make(EPS_CODE(gVsMesh), 1, 1, EPS_CODE(gPsMeshSoft), 6, 1, 0, Blend::Cover, DepthMode::TestAndWrite, scene, true, true);
     censorMaskPipeline_ = CreateCensorMaskPipeline();
     censorSourcePipeline_ = make(EPS_CODE(gVsPost), 0, 0, EPS_CODE(gPsCensorSource), 2, 0, 0, Blend::Opaque, DepthMode::None, scene);
-    censorBlurPipeline_ = make(EPS_CODE(gVsPost), 0, 0, EPS_CODE(gPsCensorBlur), 2, 0, 0, Blend::Alpha, DepthMode::None, scene);
+    censorBlurPipeline_ = make(EPS_CODE(gVsPost), 0, 0, EPS_CODE(gPsCensorBlur), 2, 0, 0, Blend::Cover, DepthMode::None, scene);
     bakePipeline_ = CreateBakePipeline();
     rootPipeline_ = CreateRootPipeline();   // si falta, las raices se siguen recorriendo enteras
     localPipeline_ = CreateLocalBakePipeline();   // si falta, de cerca se calcula en vivo
@@ -958,9 +973,11 @@ bool SdlGpuBackend::CreatePipelines() {
     taaPipeline_ = make(EPS_CODE(gVsPost), 0, 0, EPS_CODE(gPsTaa), 3, 1, 0, Blend::Opaque, DepthMode::None, scene);
     // Si falla, sin oclusion de ambiente.
     aoPipeline_ = make(EPS_CODE(gVsPost), 0, 0, EPS_CODE(gPsAmbientOcclusion), 2, 1, 0, Blend::Opaque, DepthMode::None, scene);
+    // Si falla, el tripulante del editor sale con el pelo suave del borde algo oscuro.
+    unpremultiplyPipeline_ = make(EPS_CODE(gVsPost), 0, 0, EPS_CODE(gPsUnpremultiply), 1, 0, 0, Blend::Opaque, DepthMode::None, scene);
 #undef EPS_CODE
     // Sin la censura no se arranca: nunca se dibuja piel a la vista sin ella.
-    return censorMaskPipeline_ && censorSourcePipeline_ && censorBlurPipeline_ && bakePipeline_ && shadowPipeline_ && alphaPipeline_ && additivePipeline_ && softAlphaPipeline_ && softAdditivePipeline_ && linePipeline_ && skyPipeline_ && spherePipeline_ && starHaloPipeline_ && flarePipeline_ && miniaturePipeline_ && starCoronaPipeline_ && meshPipeline_ && meshTwoSidedPipeline_ && meshGlowPipeline_ && meshSoftPipeline_ && nebulaPipeline_ &&
+    return censorMaskPipeline_ && censorSourcePipeline_ && censorBlurPipeline_ && bakePipeline_ && shadowPipeline_ && alphaPipeline_ && additivePipeline_ && softAlphaPipeline_ && softAdditivePipeline_ && linePipeline_ && skyPipeline_ && spherePipeline_ && starHaloPipeline_ && flarePipeline_ && miniaturePipeline_ && starCoronaPipeline_ && meshPipeline_ && meshTwoSidedPipeline_ && meshGlowPipeline_ && meshSoftPipeline_ && meshFurPipeline_ && nebulaPipeline_ &&
            nebulaBlendPipeline_ && blackHolePipeline_ && bloomDownPipeline_ && bloomUpPipeline_ && compositePipeline_ && hologramPipeline_;
 }
 
@@ -1299,6 +1316,19 @@ void SdlGpuBackend::BuildGpuData(const FramePacket& f) {
     const std::size_t instances = gpuMeshes_.size();
     for (std::size_t i = 0; i < instances; ++i) {
         const MeshInstance& m = f.meshes[i];
+        const std::uint32_t bones = std::min<std::uint32_t>(m.boneCount, static_cast<std::uint32_t>(kMaxSkinBones));
+        if (bones > 0 && m.boneFirst + bones <= f.bones.size()) {
+            // Piel: la paleta va en bloques de cuatro huesos (48 bytes cada uno) y la instancia dice donde empieza (alfa de
+            // lightColor) y cuantos son, en negativo (alfa de light2Color: > 0 son crateres, < 0 huesos; mesh.hlsl).
+            gpuMeshes_[i].lightColor.a = static_cast<float>(gpuMeshes_.size());
+            gpuMeshes_[i].light2Color.a = -static_cast<float>(bones);
+            for (std::uint32_t k = 0; k < bones; k += 4) {
+                GpuMeshInstance block{};
+                std::memcpy(&block, &f.bones[m.boneFirst + k], sizeof(BoneMatrix) * std::min<std::uint32_t>(4, bones - k));
+                gpuMeshes_.push_back(block);
+            }
+            continue;
+        }
         const std::uint32_t count = std::min<std::uint32_t>(m.craterCount, kMaxMeshCraters);
         if (count == 0 || m.craterFirst + count > f.craters.size()) continue;
         GpuMeshInstance block{};
@@ -1313,19 +1343,6 @@ void SdlGpuBackend::BuildGpuData(const FramePacket& f) {
             at[4] = c.depth;
             at[5] = c.heat;
             at[6] = c.seed;
-        const std::uint32_t bones = std::min<std::uint32_t>(m.boneCount, static_cast<std::uint32_t>(kMaxSkinBones));
-        if (bones > 0 && m.boneFirst + bones <= f.bones.size()) {
-            // Piel: la paleta va en bloques de cuatro huesos (48 bytes cada uno) y la instancia dice donde empieza (alfa de
-            // lightColor) y cuantos son, en negativo (alfa de light2Color: > 0 son crateres, < 0 huesos; mesh.hlsl).
-            gpuMeshes_[i].lightColor.a = static_cast<float>(gpuMeshes_.size());
-            gpuMeshes_[i].light2Color.a = -static_cast<float>(bones);
-            for (std::uint32_t k = 0; k < bones; k += 4) {
-                GpuMeshInstance block{};
-                std::memcpy(&block, &f.bones[m.boneFirst + k], sizeof(BoneMatrix) * std::min<std::uint32_t>(4, bones - k));
-                gpuMeshes_.push_back(block);
-            }
-            continue;
-        }
             at[7] = 0.0f;
         }
         gpuMeshes_[i].lightColor.a = static_cast<float>(gpuMeshes_.size());
@@ -1931,6 +1948,8 @@ SDL_GPUGraphicsPipeline* SdlGpuBackend::CreateCensorMaskPipeline() {
         attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, static_cast<Uint32>(offsetof(MeshVertex, normal))};
         attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, static_cast<Uint32>(offsetof(MeshVertex, u))};
         attributes[3] = {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, static_cast<Uint32>(offsetof(MeshVertex, u2))};
+        attributes[4] = {4, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4, static_cast<Uint32>(offsetof(MeshVertex, boneIndices))};  // piel: mesh.hlsl
+        attributes[5] = {5, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, static_cast<Uint32>(offsetof(MeshVertex, boneWeights))};
         p.vertex_input_state.vertex_buffer_descriptions = &buffer;
         p.vertex_input_state.num_vertex_buffers = 1;
         p.vertex_input_state.vertex_attributes = attributes;
@@ -1945,8 +1964,6 @@ SDL_GPUGraphicsPipeline* SdlGpuBackend::CreateCensorMaskPipeline() {
 
 bool SdlGpuBackend::EnsureCensorTargets(CensorTargets& t, int width, int height) {
     if (t.mask && t.source && t.width == width && t.height == height) return true;
-        attributes[4] = {4, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4, static_cast<Uint32>(offsetof(MeshVertex, boneIndices))};  // piel: mesh.hlsl
-        attributes[5] = {5, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, static_cast<Uint32>(offsetof(MeshVertex, boneWeights))};
     ReleaseCensorTargets(t);
     SDL_GPUTextureCreateInfo info{};
     info.type = SDL_GPU_TEXTURETYPE_2D;
@@ -1979,7 +1996,7 @@ void SdlGpuBackend::ReleaseCensorTargets(CensorTargets& t) {
 
 bool SdlGpuBackend::HasCensored(const FramePacket& f, bool foreground) const {
     for (const MeshBatch& b : f.meshBatches)
-        if (b.foreground == foreground && b.mesh < meshes_.size() && meshes_[b.mesh].vertices && meshes_[b.mesh].censorBlur > 0.0f) return true;
+        if (b.foreground == foreground && !b.furCovered && b.mesh < meshes_.size() && meshes_[b.mesh].vertices && meshes_[b.mesh].censorBlur > 0.0f) return true;
     return false;
 }
 
@@ -2018,7 +2035,7 @@ SDL_GPUCommandBuffer* SdlGpuBackend::DrawCensor(SDL_GPUCommandBuffer* cmd, const
     SDL_BindGPUGraphicsPipeline(pass, censorMaskPipeline_);
     SDL_BindGPUVertexStorageBuffers(pass, 0, &meshBuffer_, 1);
     for (const MeshBatch& b : f.meshBatches) {
-        if ((which >= 0 && b.foreground != (which == 1)) || b.mesh >= meshes_.size() || !meshes_[b.mesh].vertices || meshes_[b.mesh].censorBlur <= 0.0f) continue;
+        if (b.furCovered || (which >= 0 && b.foreground != (which == 1)) || b.mesh >= meshes_.size() || !meshes_[b.mesh].vertices || meshes_[b.mesh].censorBlur <= 0.0f) continue;
         const GpuMesh& mesh = meshes_[b.mesh];
         FrameUniforms batch = *static_cast<const FrameUniforms*>(frameUniforms);
         batch.firstInstance = b.first;
@@ -2046,7 +2063,8 @@ SDL_GPUCommandBuffer* SdlGpuBackend::DrawCensor(SDL_GPUCommandBuffer* cmd, const
     SDL_EndGPURenderPass(pass);
     SDL_GenerateMipmapsForGPUTexture(cmd, t.source);
 
-    // 3. El desenfoque, encima de la imagen. El alfa de la imagen no cambia (fondo transparente del editor).
+    // 3. El desenfoque, encima de la imagen. Suma su cobertura al alfa (Blend::Cover): con fondo transparente (el editor),
+    // sin ella el borde del desenfoque quedaba sin alfa y, al dividir la vista por el (PSUnpremultiply), salia un halo verdoso.
     SDL_GPUColorTargetInfo over{};
     over.texture = color;
     over.load_op = SDL_GPU_LOADOP_LOAD;
@@ -2946,7 +2964,7 @@ void SdlGpuBackend::Render(const FramePacket& f) {
         SDL_GPUTexture* shadowTexture = shadowMap_ ? shadowMap_ : textures_[kWhiteTexture];
         for (const MeshBatch& b : f.meshBatches) {
             if (b.glow != glow || (b.soft && !b.glow) != soft || b.foreground != foreground || b.mesh >= meshes_.size() || !meshes_[b.mesh].vertices) continue;
-            SDL_GPUGraphicsPipeline* wanted = glow ? meshGlowPipeline_ : soft ? meshSoftPipeline_ : b.doubleSided ? meshTwoSidedPipeline_ : meshPipeline_;
+            SDL_GPUGraphicsPipeline* wanted = glow ? meshGlowPipeline_ : soft ? (b.furDepth ? meshFurPipeline_ : meshSoftPipeline_) : b.doubleSided ? meshTwoSidedPipeline_ : meshPipeline_;
             if (!SpendSamplers(6)) {
                 // El monton de muestreadores no da para mas: se sigue en otro command buffer, cargando
                 // lo ya pintado. Los uniformes son de cada command buffer y hay que volver a darlos.
@@ -3371,10 +3389,26 @@ void SdlGpuBackend::RenderView(const FramePacket& f, int slot) {
     float uniforms[20 + 4 + 12 * kMaxPointLights] = {};  // sin sombras: [16] = 0
     PackLamps(f, uniforms);
 
-    SDL_GPUColorTargetInfo color{};
-    color.texture = v.color;
     // Sin las nubes, el fondo seria casi negro dentro de una nebulosa: se pinta del color de su niebla.
     const Color back = f.fogDistance > 0.0f ? f.fogColor : f.clearColor;
+    // Con fondo transparente, lo semitransparente deja su color multiplicado por la cobertura: se pinta
+    // aparte y al final se divide en la textura que se ve (PSUnpremultiply).
+    const bool transparent = f.fogDistance <= 0.0f && back.a < 1.0f && unpremultiplyPipeline_;
+    if (transparent && !v.premultiplied) {
+        SDL_GPUTextureCreateInfo info{};
+        info.type = SDL_GPU_TEXTURETYPE_2D;
+        info.format = kSceneFormat;
+        info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        info.width = static_cast<Uint32>(std::max(v.width, 1));
+        info.height = static_cast<Uint32>(std::max(v.height, 1));
+        info.layer_count_or_depth = 1;
+        info.num_levels = 1;
+        views_[slot].premultiplied = SDL_CreateGPUTexture(device_, &info);
+        if (views_[slot].premultiplied) textureBytes_ += static_cast<std::uint64_t>(v.width) * static_cast<std::uint64_t>(v.height) * 8;
+    }
+    SDL_GPUTexture* const target = transparent && v.premultiplied ? v.premultiplied : v.color;
+    SDL_GPUColorTargetInfo color{};
+    color.texture = target;
     color.clear_color = {back.r, back.g, back.b, f.fogDistance > 0.0f ? 1.0f : back.a};  // alfa 0: fondo transparente (el tripulante del editor)
     color.load_op = SDL_GPU_LOADOP_CLEAR;
     color.store_op = SDL_GPU_STOREOP_STORE;
@@ -3444,7 +3478,7 @@ void SdlGpuBackend::RenderView(const FramePacket& f, int slot) {
         SDL_GPUGraphicsPipeline* bound = nullptr;
         for (const MeshBatch& b : f.meshBatches) {
             if (b.glow != glowPass || (b.soft && !b.glow) != softPass || b.mesh >= meshes_.size() || !meshes_[b.mesh].vertices) continue;
-            SDL_GPUGraphicsPipeline* wanted = glowPass ? meshGlowPipeline_ : softPass ? meshSoftPipeline_ : b.doubleSided ? meshTwoSidedPipeline_ : meshPipeline_;
+            SDL_GPUGraphicsPipeline* wanted = glowPass ? meshGlowPipeline_ : softPass ? (b.furDepth ? meshFurPipeline_ : meshSoftPipeline_) : b.doubleSided ? meshTwoSidedPipeline_ : meshPipeline_;
             if (!SpendSamplers(6)) {  // como en Render: otro command buffer, cargando lo pintado
                 SDL_EndGPURenderPass(pass);
                 cmd = NextCommandBuffer(cmd);
@@ -3483,7 +3517,20 @@ void SdlGpuBackend::RenderView(const FramePacket& f, int slot) {
         }
     }
     SDL_EndGPURenderPass(pass);
-    if (censored) cmd = DrawCensor(cmd, f, &frame, -1, v.color, v.depth, views_[slot].censor, v.width, v.height);
+    if (censored) cmd = DrawCensor(cmd, f, &frame, -1, target, v.depth, views_[slot].censor, v.width, v.height);
+    if (target != v.color) {
+        SDL_GPUColorTargetInfo straight{};
+        straight.texture = v.color;
+        straight.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        straight.store_op = SDL_GPU_STOREOP_STORE;
+        straight.cycle = false;
+        SDL_GPURenderPass* divide = SDL_BeginGPURenderPass(cmd, &straight, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(divide, unpremultiplyPipeline_);
+        const SDL_GPUTextureSamplerBinding source{target, pointSampler_};
+        SDL_BindGPUFragmentSamplers(divide, 0, &source, 1);
+        SDL_DrawGPUPrimitives(divide, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(divide);
+    }
     SDL_SubmitGPUCommandBuffer(cmd);
 }
 
@@ -3543,7 +3590,6 @@ void SdlGpuBackend::SaveScreenshot(SDL_GPUCommandBuffer* cmd) {
     SDL_ReleaseGPUTransferBuffer(device_, download);
 }
 
-}  // namespace eps
 
 // --- Alturas del suelo (GroundHeight.h) --------------------------------------------------------------
 std::string SdlGpuBackend::GroundStatus() const {
@@ -3555,6 +3601,12 @@ std::string SdlGpuBackend::GroundStatus() const {
         std::snprintf(text, sizeof(text), " (%.1f ms), suelo bajo la camara a %.0f m del radio medio", groundMs_, km * 1000.0f);
     else
         std::snprintf(text, sizeof(text), " (%.1f ms), la camara fuera de la rejilla", groundMs_);
+    float ref = 0.0f;
+    if (GroundHeightKm(cameraKey_, groundRefDir_, ref)) {
+        char more[80];
+        std::snprintf(more, sizeof(more), "; en el punto de referencia, %.0f m", ref * 1000.0f);
+        return out + text + more;
+    }
     return out + text;
 }
 
@@ -3569,14 +3621,27 @@ bool SdlGpuBackend::GroundHeightKm(std::uint64_t planetKey, const float dir[3], 
 void SdlGpuBackend::UpdateGround() {
     const Uint32 side = kGroundSize;
     const Uint32 bytes = side * side * 4;   // RG16F
-    // 1. Lo descargado, si la tarjeta ya acabo: a float, a pendiente en la base del plano y a altura.
+    // 0. La integracion terminada: se ajusta a la rejilla anterior (si es del mismo planeta) y pasa a usarse.
+    if (groundJob_.valid()) {
+        if (groundJob_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        eps::GroundGrid grid = groundJob_.get();
+        if (groundPending_.key == groundKey_) eps::AlignGroundGrid(grid, ground_);
+        else
+            for (int k = 0; k < 3; ++k) groundRefDir_[k] = grid.center[k];
+        ground_ = std::move(grid);
+        groundRadius_ = groundPending_.radius;
+        groundKey_ = groundPending_.key;
+        ++groundGrids_;
+        groundMs_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - groundStart_).count();
+    }
+    // 1. Lo descargado, si la tarjeta ya acabo: a float y, en otro hilo, a pendiente en la base del plano y a altura.
     if (groundFence_) {
         if (!SDL_QueryGPUFence(device_, groundFence_)) return;
         SDL_ReleaseGPUFence(device_, groundFence_);
         groundFence_ = nullptr;
         const auto* mapped = static_cast<const std::uint16_t*>(SDL_MapGPUTransferBuffer(device_, groundDownload_, false));
         if (mapped) {
-            const auto start = std::chrono::steady_clock::now();
+            groundStart_ = std::chrono::steady_clock::now();
             std::vector<float> slope(static_cast<std::size_t>(side) * side * 2);
             for (std::size_t k = 0; k < slope.size(); ++k) slope[k] = HalfToFloat(mapped[k]);
             SDL_UnmapGPUTransferBuffer(device_, groundDownload_);
@@ -3587,12 +3652,11 @@ void SdlGpuBackend::UpdateGround() {
                 grid.axisY[k] = groundPending_.axisY[k];
             }
             grid.halfWidth = groundPending_.halfWidth;
-            eps::BuildGroundGrid(grid, slope.data(), static_cast<int>(side));
-            ground_ = std::move(grid);
-            groundRadius_ = groundPending_.radius;
-            groundKey_ = groundPending_.key;
-            ++groundGrids_;
-            groundMs_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            groundJob_ = std::async(std::launch::async, [grid, slope = std::move(slope), side]() mutable {
+                eps::BuildGroundGrid(grid, slope.data(), static_cast<int>(side));
+                return grid;
+            });
+            return;   // la siguiente se pide cuando esta acabe
         }
     }
     // 2. Pedir la de la ultima baldosa terminada. La cola respeta el orden: va detras de sus mipmaps.
@@ -3623,3 +3687,5 @@ void SdlGpuBackend::UpdateGround() {
     groundPending_ = groundTile_;
     groundWanted_ = false;
 }
+
+}  // namespace eps

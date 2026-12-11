@@ -1,0 +1,14 @@
+Cobertura (pelaje, plumaje, escamas) de los hibridos de Nebulosa (Epsilon Infinite)
+===============================================================================
+
+Archivos .blend y mapas .png de esta carpeta (pelaje_trabajo.blend, felino/*.png):
+obra original de Chircoric, bajo CC BY-SA 4.0. Los mapas se generan con los scripts de tools/cobertura/.
+
+    SPDX-License-Identifier: CC-BY-SA-4.0
+    Copyright (C) 2026 Chircoric
+    Texto legal: LICENSES/CC-BY-SA-4.0.txt del repositorio.
+
+La malla del felino parte de un modelo generado con Tripo3D (plan de pago del autor), ya recogido en
+assets/modelos/LICENCIA.txt.
+
+Los scripts de tools/cobertura/ son codigo, bajo AGPL-3.0-only, con su cabecera SPDX.

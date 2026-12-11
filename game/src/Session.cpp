@@ -4,10 +4,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <cstdio>
 
 #include "epsilon/AstroLayers.h"
 #include "game/Armament.h"
+#include "game/Recorrido.h"
 #include "game/Units.h"
 
 namespace game {
@@ -2182,6 +2184,11 @@ bool GameSession::CanBoard() const {
     return Length(to) <= rules_.foot.boardRange;
 }
 
+const DeckPlan& GameSession::RingDeck() {
+    static const DeckPlan ring = MakeRingDeck();
+    return ring;
+}
+
 bool GameSession::Board(bool anywhere) {
     if (!pilot_->onFoot) return false;
     // Comiendo o durmiendo, E lo deja; ir a los mandos (anywhere) tambien, y sigue.
@@ -2194,6 +2201,7 @@ bool GameSession::Board(bool anywhere) {
         // Dentro de la nave: una consola ocupa su puesto; la esclusa, atracada, baja a la estacion. Sentado en un puesto
         // del puente, E levanta; junto a una silla libre de consola, se releva a su tripulante.
         if (pilot_->station >= 0 && anywhere) pilot_->station = -1;  // a los mandos desde donde sea: se levanta sin mas
+        if (pilot_->inRing && anywhere) pilot_->inRing = false;      // y desde el anillo, igual
         if (pilot_->station >= 0) {
             const DeckStation& st = Deck().stations[static_cast<std::size_t>(pilot_->station)];
             pilot_->station = -1;
@@ -2205,6 +2213,23 @@ bool GameSession::Board(bool anywhere) {
         }
         const DeckConsole* console = NearConsole();
         if (!console && !anywhere) {
+            if (const DeckSpot* spot = NearSpot(); spot && spot->kind == SpotKind::Elevator) {
+                // El recorrido (Recorrido.h): del casco al vestibulo del anillo y de vuelta, ante el primer elevador.
+                pilot_->inRing = !pilot_->inRing;
+                pilot_->avatar.velocity = {};
+                pilot_->avatar.pitch = 0.0;
+                if (pilot_->inRing) {
+                    pilot_->avatar.position = RingDeck().spawn + Vec3d{0.0, 0.01, 0.0};
+                    pilot_->avatar.yaw = kRingArrivalYaw * std::numbers::pi / 180.0;
+                    Say("El elevador te lleva al anillo, al vestibulo de tu apartamento.", Audience::Player);
+                } else {
+                    const Vec3d call = RouteElevatorCalls().front();
+                    pilot_->avatar.position = call + Vec3d{0.0, 0.01, 0.0};
+                    pilot_->avatar.yaw = std::numbers::pi;  // de espaldas al elevador, hacia el pasillo y el puente
+                    Say("El elevador te devuelve al casco, junto al pasillo del puente.", Audience::Player);
+                }
+                return true;
+            }
             if (const DeckSpot* spot = NearSpot()) return StartActivity(spot->kind == SpotKind::Meal ? Activity::Eating : Activity::Sleeping, false).ok;
             if (const int k = NearStation(); k >= 0) {
                 for (const PlayerState& p : players_)
@@ -2288,6 +2313,7 @@ void GameSession::BoardAll() {
         any = any || !p.aboard;
         p.onFoot = false;
         p.aboard = false;
+        p.inRing = false;
     }
     if (any) bubble_->crew.clear();
 }
@@ -3880,7 +3906,7 @@ bool GameSession::InstallModule(int slot, ShipModuleKind kind, std::string* why)
             spinal += other && other->type == ArmType::RailSpinal ? 1 : 0;
         }
         std::string reason;
-        if (!MountAllowed(arm, *weapon, vessel_->rules.classId, vessel_->rules.variant, spinal, &reason)) return fail(reason);
+        if (!MountAllowed(arm, *weapon, vessel_->rules.classId, vessel_->rules.variant, spinal, &reason, s.heavyBase)) return fail(reason);
         if (!free && !HasBlueprint(vessel_->ship.loadout, BlueprintId(*weapon))) return fail(BlueprintName(BlueprintId(*weapon)) + ": se fabrica en la estación origami.");
         if (!free) {
             const std::string missing = MissingElements(vessel_->ship.elements, weapon->elements, 4);
@@ -5294,6 +5320,7 @@ SnapshotData GameSession::MakeSnapshot(int player) const {
         w.scanned = from.scanned;
         w.onFoot = from.onFoot;
         w.aboard = from.aboard;
+        w.inRing = from.inRing;
         w.avatar = from.avatar;
         w.look = from.look;
         w.sheet = from.sheet;
@@ -5384,6 +5411,7 @@ void GameSession::ApplySnapshot(const SnapshotData& d) {
         to.scanned = w.scanned;
         to.onFoot = w.onFoot;
         to.aboard = w.aboard;
+        to.inRing = w.inRing;
         to.avatar = w.avatar;
         to.look = Sanitized(w.look);
         to.sheet = w.sheet;

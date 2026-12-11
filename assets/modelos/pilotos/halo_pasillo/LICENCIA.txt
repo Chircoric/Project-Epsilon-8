@@ -1,0 +1,13 @@
+Piloto de pasillo "de consola" (Nebulosa, Epsilon Infinite)
+===========================================================
+
+Archivos .blend, .gltf/.bin, texturas (.png) y renders de esta carpeta:
+obra original de Chircoric, bajo CC BY-SA 4.0. Las texturas se hornean aqui mismo
+desde la malla alta, y los rotulos (LEVEL C-9, DANGER) se dibujan con una fuente de
+puntos propia dentro de pasillo_halo.py: no hay nada de terceros.
+
+    SPDX-License-Identifier: CC-BY-SA-4.0
+    Copyright (C) 2026 Chircoric
+    Texto legal: LICENSES/CC-BY-SA-4.0.txt del repositorio.
+
+Scripts (.py): son codigo, bajo AGPL-3.0-only, con su cabecera SPDX.

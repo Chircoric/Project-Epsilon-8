@@ -11,6 +11,7 @@
 #include "game/BridgeDeck.h"
 #include "game/InteriorModulos.h"
 #include "game/PuenteChoques.h"
+#include "game/Recorrido.h"
 
 namespace game {
 
@@ -79,6 +80,16 @@ DeckPlan MakeDeck(StationKind kind) {
     Add(d, {14.0, 0.6, -3.0}, {6.0, 1.2, 6.0}, kPlate, 0.1f);
     AddCrate(d, -6.0, -9.0, 1.6, kPlate);
     AddCrate(d, -3.8, -9.0, 1.6, kPlate);
+    return d;
+}
+
+DeckPlan MakeRingDeck() {
+    DeckPlan d;
+    for (const BridgeSolidBox& b : RingSolids()) d.area.solids.push_back({{b.x0, b.y0, b.z0}, {b.x1, b.y1, b.z1}});
+    for (const Vec3d& at : RingElevatorCalls()) d.spots.push_back({at, SpotKind::Elevator});
+    d.spawn = {kRingArrivalX, kRingFloor, kRingArrivalY};
+    d.chair = d.spawn;
+    d.airlock = {1e6, 0.0, 1e6};
     return d;
 }
 
@@ -160,6 +171,15 @@ DeckPlan MakeShipDeck(int shipClass, double lengthKm) {
     // El puente es el de BridgeDeck.h: la silla en su plataforma, los puestos en las terrazas, los hologramas y las
     // camaras en sus sitios. Pilotaje y armas son de aqui; ingenieria viene de su modulo.
     AddBridgeSolids(d);
+    // El recorrido al anillo (Recorrido.h) va sobre el primer tramo, con el suelo a 5 m: cabe si el techo de los tramos,
+    // estirado con la clase, queda por debajo. En las naves mas altas la puerta del piso de arriba queda cerrada.
+    d.route = up(4.4) <= kRouteFloor - 0.12;
+    if (d.route) {
+        for (const BridgeSolidBox& b : RouteSolids()) d.area.solids.push_back({{b.x0, b.y0, b.z0}, {b.x1, b.y1, b.z1}});
+        for (const Vec3d& at : RouteElevatorCalls()) d.spots.push_back({at, SpotKind::Elevator});
+    } else {
+        d.area.solids.push_back({{-1.1, kRouteFloor, kRouteDoorZ}, {1.1, kRouteFloor + 2.8, kRouteDoorZ + 0.3}});
+    }
     {
         const BridgeLayout& bridge = GetBridgeLayout();
         d.chair = bridge.chair;

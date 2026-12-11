@@ -129,7 +129,8 @@ $recursos = @(
     @{ De = 'game\assets\fonts';    A = 'fonts' },
     @{ De = 'game\assets\modelos';  A = 'modelos' },
     @{ De = 'game\assets\imagenes'; A = 'imagenes' },
-    @{ De = 'game\assets\audio\ui'; A = 'audio\ui' }
+    @{ De = 'game\assets\audio\ui'; A = 'audio\ui' },
+    @{ De = 'game\assets\audio\musica'; A = 'audio\musica' }
 )
 foreach ($r in $recursos) {
     $origen = Join-Path $raiz $r.De

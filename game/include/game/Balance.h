@@ -16,9 +16,11 @@ namespace game {
 // que el casco del jugador y el de los hostiles escalen siempre igual.
 inline constexpr double kCombatScale = 20.0;
 
-// La referencia de las clases de nave (ShipClass): la fragata ligera, que es la nave del jugador, vale 1.
+// La referencia de las clases de nave (ShipClass): la fragata ligera vale 1. Es una unidad de medida: la
+// nave del jugador es una fragata normal (1,4 veces la referencia, como en kShipClasses).
 inline constexpr double kReferenceHull = 1000.0 * kCombatScale;
 inline constexpr double kReferenceShield = 120.0 * kCombatScale;
+inline constexpr double kFrigateNormalHull = 1.4 * kReferenceHull;  // el casco del jugador
 
 // 1 kt de antimateria y 1 kt de materia corriente dan 2 kt de masa convertidos en energia: 1,8e23 J.
 inline constexpr double kAnnihilationEnergy = 1.8e5;  // EJ por kt de antimateria
@@ -68,13 +70,15 @@ enum class ShipClassId : int { Drone, Corvette, Frigate, Cruiser, Destroyer, Bat
 enum class ShipVariant : int { Light, Normal, Heavy, Count };
 
 struct ShipRules {
-    // La clase de la nave del jugador: una fragata ligera. Decide cuantos huecos tiene y que armas admite.
+    // La clase de la nave del jugador: una fragata normal (1,5 km; decidido el 2026-12-09, docs/naves/
+    // 00-familia-humana.md). Decide cuantos huecos tiene y que armas admite. La "fragata ligera = 1" sigue
+    // siendo la unidad de referencia (kReferenceHull), ya no la nave del jugador.
     ShipClassId classId = ShipClassId::Frigate;
-    ShipVariant variant = ShipVariant::Light;
+    ShipVariant variant = ShipVariant::Normal;
     double energy = 1000.0;
     double antimatterTank = 120.0;    // kt: unas veinte burbujas
     double startAntimatter = 30.0;    // kt: unas cinco
-    double hull = kReferenceHull;     // fragata ligera: casco de referencia (1 en la tabla ShipClass)
+    double hull = kFrigateNormalHull; // fragata normal: 1,4 veces el casco de referencia (tabla ShipClass)
     double radius = 0.6;             // km: lo que cuenta para un impacto
     int weaponTier = 1;               // nivel de las cuatro armas de salida
     int computerTier = 1;             // nivel del computador de punteria
@@ -326,7 +330,7 @@ inline constexpr ShipClass kShipClasses[kShipClassCount][kShipVariantCount] = {
     /* Corveta */        {{0.25, 0.105, 0.105, 450.0, 2, false},    {0.30, 0.15, 0.15, 400.0, 2, false},     {0.40, 0.225, 0.25, 340.0, 3, false}},
     /* Fragata */        {{1.2, 1.0, 1.0, 300.0, 6, false},         {1.5, 1.4, 1.4, 260.0, 7, false},        {1.9, 2.1, 2.2, 220.0, 9, true}},
     /* Crucero */        {{2.2, 3.0, 3.0, 240.0, 10, false},        {2.8, 4.3, 4.5, 210.0, 12, false},       {3.6, 6.5, 7.0, 180.0, 16, true}},
-    /* Destructor */     {{3.0, 5.0, 5.0, 230.0, 14, false},        {3.8, 7.0, 7.5, 200.0, 18, false},       {5.0, 10.5, 11.0, 170.0, 24, true}},
+    /* Destructor */     {{3.0, 5.0, 5.0, 230.0, 14, false},        {3.8, 7.0, 7.5, 200.0, 18, false},       {4.6, 10.5, 11.0, 170.0, 24, true}},
     /* Acorazado */      {{5.0, 14.0, 15.0, 180.0, 25, false},      {6.5, 20.0, 22.0, 150.0, 32, true},      {8.5, 30.0, 34.0, 120.0, 42, true}},
     /* Carguero */       {{6.0, 20.0, 10.0, 150.0, 20, false},      {8.0, 30.0, 15.0, 120.0, 26, true},      {11.0, 45.0, 24.0, 100.0, 34, true}},
     /* Supercarguero */  {{15.0, 70.0, 60.0, 100.0, 70, false},     {20.0, 100.0, 90.0, 80.0, 100, true},    {28.0, 150.0, 140.0, 65.0, 130, true}},
@@ -584,9 +588,12 @@ inline constexpr double kTaxMax = 0.15;
 inline constexpr int kTaxFameStepGood = 200;
 inline constexpr int kTaxFameStepBad = 100;
 
-// Flotilla de la faccion por nivel (1 a 4): clase de nave y cantidad base; la cantidad varia ±25 %.
-inline constexpr ShipClassId kFleetClass[4] = {ShipClassId::Corvette, ShipClassId::Frigate, ShipClassId::Cruiser, ShipClassId::Destroyer};
-inline constexpr int kFleetCount[4] = {3, 3, 4, 4};
+// Flotilla de la faccion por nivel (1 a 6): clase de nave y cantidad base; la cantidad varia ±25 %.
+// Los niveles 5 (acorazados) y 6 (una capital, buque insignia) son de docs/naves/04-acorazado.md y 07-capital.md;
+// sus cifras son propuestas para probar.
+inline constexpr int kFleetLevels = 6;
+inline constexpr ShipClassId kFleetClass[kFleetLevels] = {ShipClassId::Corvette, ShipClassId::Frigate, ShipClassId::Cruiser, ShipClassId::Destroyer, ShipClassId::Battleship, ShipClassId::Capital};
+inline constexpr int kFleetCount[kFleetLevels] = {3, 3, 4, 4, 2, 1};
 inline constexpr double kFleetCountSpread = 0.25;
 
 // Control del espacio. Anillo 0 y 1: siempre 100 %. Balizas desde el anillo 2 hasta el 6.

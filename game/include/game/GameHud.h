@@ -58,6 +58,7 @@ enum class HudActionType : int {
     ToggleFullscreen,
     ToggleVsync,
     UiVolume,       // value: nivel 0..4 = 0, 25, 50, 75 o 100 % del volumen de la interfaz
+    MusicVolume,    // value: nivel 0..4 = 0, 25, 50, 75 o 100 % del volumen de la musica
     SetUiStyle,     // value: UiStyle (0 minimalista, 1 experto)
     UiScale,        // value: indice en kUiScales
     TogglePanel,    // value: HudPanel; pliega o despliega esa ventana
@@ -72,6 +73,29 @@ enum class HudActionType : int {
     WalkAboard,     // se levanta de los mandos y anda por dentro de la nave
     GiveCommand,    // value: CommandHolder; index: cual de los de a bordo, si se cede a un jugador
     AnswerCommand,  // value: 1 acepta el mando ofrecido, 0 lo rechaza
+    FurCard,        // editor de tarjetas de pelo: value: FurCardField; index: su valor; system 1: arrastrando una barra
+};
+
+// Lo que cambia cada boton del editor de tarjetas de pelo (HudActionType::FurCard; FurCards.h).
+enum class FurCardField : int {
+    Symmetry,   // index 0/1
+    Markers,    // index 0/1
+    Remove,     // quita la elegida
+    Clear,      // quita todas
+    Click,      // un clic en la imagen: index = u * 1001 + v (cada una de 0 a 1000 sobre la vista cuadrada)
+    View,       // index: 0 y 1 giran, 2 y 3 acercan, 4 y 5 suben y bajan, 6 restablece
+    Length, Width, Opacity, Yaw, Lift, Sag, Bulge,  // las barras; index: su valor (mm, mm, %, grados, %, %, %)
+    Variant,    // index: 0 al azar, 1 a kFurCardVariants
+    Deselect,   // ninguna elegida
+    Panel,      // index: que barras se ven (0 medidas, 1 curvas)
+    Curl, Wave, Twist,   // index: -100 a 100
+    Flick, Taper,        // index: 0 a 100
+    Style,      // index: 0 imagen de mechones, 1 mechon detallado
+    Preset,     // index: forma de partida (FurCardPresetName)
+    Copy,       // guarda los valores de la elegida en la plantilla (sin su sitio)
+    Paste,      // pone en la elegida los valores de la plantilla
+    Drag,       // arrastrando la tarjeta elegida: index = u * 1001 + v, como Click
+    Count
 };
 
 // Lo que cambia cada boton del editor de aspecto (HudActionType::Look).
@@ -85,6 +109,8 @@ enum class AvatarField : int {
     HairPage,         // tampoco cambia el aspecto: estilo o mechones en la pestaña del pelo (AvatarHairPage)
     HairLockPick,     // ni esta: que mechon se esta moviendo
     HairLockReset,    // un mechon vuelve a su sitio; index: cual
+    FurLength, FurClump, FurThick, FurGrizzle, FurDark, CoatBlend,  // el pelaje de los hibridos (AvatarLook)
+    MarkHue, MarkSaturation, MarkValue, MarkWidth, LightTone,      // el color libre de las marcas (tono, saturacion, brillo), su grosor y la zona clara
     BodyFirst = 100,  // a partir de aqui, las barras del cuerpo: BodyFirst + AvatarSlider
     LockFirst = 200,  // y despues los mechones del pelo: LockFirst + mechon * 8 + HairLockBar
 };
@@ -100,10 +126,24 @@ inline constexpr AvatarSlider kPartSliders[static_cast<int>(AvatarPart::Count)][
     {AvatarSlider::Muscle, AvatarSlider::Shoulders},
     {AvatarSlider::Shoulders, AvatarSlider::Hips},
     {AvatarSlider::Hips, AvatarSlider::Lumbar},
-    {AvatarSlider::Lumbar, AvatarSlider::Count},
+    {AvatarSlider::Lumbar, AvatarSlider::ForeheadHeight},
 };
-// La pestaña del pelo: el peinado y el color, o los mechones que se mueven a mano.
-enum class AvatarHairPage : int { Style, Locks, Count };
+// En la pestaña de la cara, los mismos apartados (AvatarPart) son otros: el primero, cara, ojos, cejas y
+// pestañas; los demas, las barras de los rasgos.
+inline constexpr AvatarSlider kFaceSliders[static_cast<int>(AvatarPart::Count)][2] = {
+    {AvatarSlider::ForeheadHeight, AvatarSlider::ForeheadHeight},
+    {AvatarSlider::ForeheadHeight, AvatarSlider::Cheekbones},
+    {AvatarSlider::Cheekbones, AvatarSlider::Jaw},
+    {AvatarSlider::Jaw, AvatarSlider::Count},
+};
+// La pestaña del pelo: el peinado y el color, los mechones que se mueven a mano, o el pelaje de los hibridos.
+enum class AvatarHairPage : int { Style, Locks, Coat, Cards, Count };
+// Una tarjeta de pelo vista desde la camara del editor (x, y de 0 a 1 sobre la vista cuadrada).
+struct AvatarMarker {
+    float x = 0, y = 0;
+    int id = 0;
+    bool selected = false;
+};
 // Las barras de cada mechon (las seis primeras son los dos juegos de tres de HairLock).
 enum class HairLockBar : int { AtSide, AtHeight, AtFront, PushSide, PushUp, PushFront, Radius, Mirror, Count };
 // El de la tormenta en un planeta espera a que el jugador pueda pisar planetas.
@@ -186,6 +226,7 @@ struct HudInput {
     AvatarHairPage avatarHairPage = AvatarHairPage::Style;
     int avatarLock = 0;   // el mechon que se esta moviendo
     int avatarDrag = -1;  // la barra que se esta arrastrando (AvatarField), o -1
+    std::vector<AvatarMarker> avatarMarkers;  // las tarjetas de pelo, si la pagina TARJETAS esta abierta
     void* avatarImage = nullptr;  // el tripulante en 3D (SDL_GPUTexture*), cuadrado; nulo = se dibuja en plano
 };
 

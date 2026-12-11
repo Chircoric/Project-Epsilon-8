@@ -446,7 +446,8 @@ def main_elevadores(var):
         animar(n)
 
 
-for _v in VARIANTES:
-    main_elevadores(_v)
+if not globals().get("SOLO_HERRAMIENTAS_ELEV"):     # recorrido_residencial.py lo carga solo por sus herramientas
+    for _v in VARIANTES:
+        main_elevadores(_v)
 for _a in [a for a in bpy.data.actions if a.name.startswith("elev") and "|" in a.name and a.users == 0]:
     bpy.data.actions.remove(_a)                       # acciones de una pasada anterior

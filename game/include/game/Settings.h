@@ -80,11 +80,18 @@ struct GraphicsOptions {
     // indice en kPlanetBakeWidths (0 = apagado) y bakeDistance el de kBakeDistances (a cuantos radios empieza).
     int planetBake = 3;
     int bakeDistance = 1;
+    // Pelaje de los hibridos (AvatarMesh.h, FurQuality): 0 texturizado (3 capas de volumen), 1 semirrealista (todas las capas).
+    int fur = 1;  // de serie, los de Alta (OptionsOf)
+    // Brillo del pelaje (kFurSheens): 0 mate, 1 satinado, 2 brillante. Es de gusto, no de rendimiento: no cuenta para
+    // la calidad (Custom) y ninguna calidad lo cambia.
+    int furSheen = 0;
     bool operator==(const GraphicsOptions&) const = default;
 };
 
 // Cada opcion de la pestaña, para HudActionType::Graphics.
-enum class GraphicsOption : int { RenderScale, Bloom, Film, Surfaces, Lighting, HullDamage, Shadows, Destruction, ShipCameras, PlanetBake, BakeDistance, Taa, AmbientOcclusion };
+enum class GraphicsOption : int { RenderScale, Bloom, Film, Surfaces, Lighting, HullDamage, Shadows, Destruction, ShipCameras, PlanetBake, BakeDistance, Taa, AmbientOcclusion, Fur, FurSheen, FurGroomed, FurStyle };
+// Cuanto brilla la hebra con cada opcion (0 mate .. 1 el brillo entero de HairShine); el agua lo sube igual.
+inline constexpr float kFurSheens[] = {0.15f, 0.45f, 1.0f};
 
 // Por encima de 100, supermuestreo: la escena se pinta mas grande y se reduce al componer.
 inline constexpr int kRenderScales[] = {50, 67, 75, 100, 150, 200};
@@ -122,10 +129,20 @@ struct GameSettings {
     GraphicsQuality quality = GraphicsQuality::High;
     GraphicsOptions graphics;  // de serie, las de Alta
     // true si alguna opcion ya no es la de la calidad elegida.
-    bool Custom() const { return !(graphics == OptionsOf(quality)); }
+    bool Custom() const {
+        GraphicsOptions preset = OptionsOf(quality);
+        preset.furSheen = graphics.furSheen;  // el brillo del pelaje es de gusto: no hace la calidad «personalizada»
+        return !(graphics == preset);
+    }
     bool fullscreen = false;
     bool vsync = true;
+    // Pelaje cuidado (AvatarMesh.h, SetAvatarFurGroomed): los mechones cortos peinados y parejos y menos pelos sueltos
+    // claros. Es de gusto, no de calidad: va aparte de las opciones de graficos y ninguna calidad lo cambia.
+    bool furGroomed = false;
+    // Estilo del pelaje, tambien de gusto: 0 mechones, 1 textura (solo capas, contorno suave), 2 textura con picos de dibujo.
+    int furStyle = 1;
     int uiVolume = 50;  // 0..100: volumen de los sonidos de la interfaz
+    int musicVolume = 50;  // 0..100: volumen de la musica
     UiStyle uiStyle = UiStyle::Unset;
     int uiScale = 115;  // uno de kUiScales: la letra de serie ya es algo mas grande que antes
     unsigned folded = kDefaultFolded;

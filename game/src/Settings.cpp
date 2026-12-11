@@ -53,6 +53,7 @@ GraphicsOptions OptionsOf(GraphicsQuality quality) {
     o.ambientOcclusion = quality >= GraphicsQuality::High;
     o.planetBake = std::clamp(shader + 1, 1, 3);  // siempre encendido: alivia mucho de cerca
     o.bakeDistance = quality == GraphicsQuality::Cinematic ? 2 : 1;
+    o.fur = quality >= GraphicsQuality::High ? 1 : 0;  // semirrealista de Alta arriba
     return o;
 }
 
@@ -84,9 +85,14 @@ std::string WriteSettings(const GameSettings& s) {
     out << "oclusion " << (s.graphics.ambientOcclusion ? 1 : 0) << '\n';
     out << "horneado " << s.graphics.planetBake << '\n';
     out << "horneado-distancia " << s.graphics.bakeDistance << '\n';
+    out << "pelaje " << s.graphics.fur << '\n';
+    out << "pelaje-brillo " << s.graphics.furSheen << '\n';
+    out << "pelaje-cuidado " << (s.furGroomed ? 1 : 0) << '\n';
+    out << "pelaje-estilo " << s.furStyle << '\n';
     out << "pantalla-completa " << (s.fullscreen ? 1 : 0) << '\n';
     out << "sincronizacion " << (s.vsync ? 1 : 0) << '\n';
     out << "volumen-interfaz " << s.uiVolume << '\n';
+    out << "volumen-musica " << s.musicVolume << '\n';
     out << "interfaz " << static_cast<int>(s.uiStyle) << '\n';
     out << "tamano-interfaz " << s.uiScale << '\n';
     out << "ventanas " << static_cast<int>(HudPanel::Count) << '\n';
@@ -139,7 +145,9 @@ GameSettings ReadSettings(const std::string& text) {
             if (key == "calidad") value = value >= 0 && value <= 3 ? value + 1 : -1;
             if (value < 0 || value >= static_cast<int>(GraphicsQuality::Count)) continue;
             s.quality = static_cast<GraphicsQuality>(value);
+            const int sheen = s.graphics.furSheen;
             s.graphics = OptionsOf(s.quality);  // un archivo antiguo solo trae esta linea
+            s.graphics.furSheen = sheen;
         }
         else if (key == "escena") s.graphics.renderScale = std::clamp(value, 25, kMaxRenderScale);
         else if (key == "bloom") s.graphics.bloom = value != 0;
@@ -154,9 +162,14 @@ GameSettings ReadSettings(const std::string& text) {
         else if (key == "horneado") s.graphics.planetBake = std::clamp(value, 0, 3);
         else if (key == "horneado-distancia") s.graphics.bakeDistance = std::clamp(value, 0, 3);
         else if (key == "destruccion") s.graphics.destruction = std::clamp(value, 0, kDestructionLevels - 1);
+        else if (key == "pelaje") s.graphics.fur = std::clamp(value, 0, 1);
+        else if (key == "pelaje-brillo") s.graphics.furSheen = std::clamp(value, 0, 2);
+        else if (key == "pelaje-cuidado") s.furGroomed = value != 0;
+        else if (key == "pelaje-estilo") s.furStyle = std::clamp(value, 0, 2);
         else if (key == "pantalla-completa") s.fullscreen = value != 0;
         else if (key == "sincronizacion") s.vsync = value != 0;
         else if (key == "volumen-interfaz") s.uiVolume = std::clamp(value, 0, 100);
+        else if (key == "volumen-musica") s.musicVolume = std::clamp(value, 0, 100);
         else if (key == "interfaz") s.uiStyle = value == 0 ? UiStyle::Minimal : value == 1 ? UiStyle::Expert : UiStyle::Unset;
         else if (key == "tamano-interfaz") s.uiScale = std::clamp(value, kUiScales[0], kUiScales[kUiScaleCount - 1]);
         else if (key == "plegados") s.folded = static_cast<unsigned>(value) & ((1u << static_cast<int>(HudPanel::Count)) - 1u);

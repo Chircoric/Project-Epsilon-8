@@ -19,7 +19,9 @@ Los modelos, texturas y sonidos son obra original, hecha para el juego, salvo lo
 - **Modelos**: hechos en Blender y exportados a glTF. Los fuentes `.blend` y los scripts que los construyen están en `assets/modelos/`.
 - **Texturas PBR** (`color`, `normal` y `orm`): generadas por código con numpy desde el texto `nave_texturas` del `.blend` de la nave, y las de `franja_aviso`, `compuerta_carga` y `montaje_torreta` con scripts propios. No hay texturas de bancos externos (ambientCG, Poly Haven y similares).
 - **Sonidos**: sintetizados con `tools/sfx_ui.py`, sin muestras de terceros. Ver `game/assets/audio/ui/LICENCIA-audio.txt`.
+- **Música**: compuesta por el autor. Los temas generados con `tools/musica_chiptune.py` (estilo arcade/chiptune) no llevan muestras ni melodías de terceros. Los temas hechos en Cakewalk Sonar con sus instrumentos incluidos siguen la excepción de la sección «Excepción: instrumentos de Cakewalk Sonar». Ver `game/assets/audio/musica/LICENCIA-musica.txt`.
 - **Sprites de planetas** de `assets/modelos/*.png`: generados con `tools/generar_modelos.py`.
+- **Cuerpos de las razas híbridas** (`assets/modelos/avatar/referencias/*.glb`, y de ellos `avatar.blend` y `avatar.bin`): generados por el autor con Tripo3D en un plan de pago; propios, CC BY-SA 4.0 (2026-12-08).
 - **Peinados de prueba** de `assets/modelos/avatar/referencias/peinados/`: generados a partir de descripciones propias con Tripo3D, en un plan de pago (2026-12-01).
 
 Para reutilizarlos hay que dar crédito, indicar los cambios y compartir lo derivado con la misma licencia. Crédito sugerido:
@@ -42,6 +44,22 @@ Cada recurso CC0 de terceros se anota en esta tabla **antes** de subirlo, con su
 La imagen `game/assets/modelos/piel/areola.png` (los pezones masculinos) no es de terceros: la dibuja `assets/modelos/avatar/generar_areola.py` desde cero y va bajo CC BY-SA 4.0, con su `LICENCIA-piel.txt` al lado.
 
 Lo CC0 sigue siendo CC0: tu parte derivada (caras, horneados, cortes) va bajo CC BY-SA 4.0, pero el material base no queda restringido.
+
+## Excepción: instrumentos de Cakewalk Sonar (solo música ya mezclada)
+
+Esta es la **única excepción** a «de terceros solo CC0», y solo para la música. Se anota el 2026-12-11 por decisión del autor.
+
+- **Qué es:** el contenido instrumental (muestras, sonidos y patrones) que se instala con Cakewalk Sonar. Es del fabricante y se licencia, no se vende.
+- **Qué permite su acuerdo de licencia** (cláusulas 3.2 y 3.3): modificar el contenido instrumental y usarlo con fines comerciales **dentro de composiciones musicales**. Prohíbe vender, alquilar, prestar, relicenciar o transferir los sonidos, tal cual o modificados, y usarlos en productos de la competencia.
+- **Cómo se aplica aquí:** solo se publican **temas completos y mezclados**. La CC BY-SA 4.0 cubre la **composición** (melodías, armonías, arreglos y la grabación mezclada que hace el autor); **no** relicencia los sonidos de Sonar, que siguen bajo la licencia del fabricante.
+- **Qué no se sube nunca al repositorio ni al juego:**
+  - pistas sueltas (*stems*) de un instrumento;
+  - notas, bucles o muestras extraídas del contenido de Sonar;
+  - bancos de sonido hechos con él;
+  - pasajes largos con un solo instrumento al descubierto.
+- **Cada tema hecho con Sonar** se anota en `game/assets/audio/musica/LICENCIA-musica.txt` y se publica junto a su **partitura/MIDI**, que es solo del autor, va bajo CC BY-SA 4.0 y no lleva sonidos de terceros.
+- **Se prefiere** lo propio o CC0 siempre que se pueda (por ejemplo, el sintetizador del propio juego o bibliotecas CC0 que declaren su licencia). Esta excepción no se extiende a nada más: otro programa o biblioteca de terceros con licencia propia necesita su propia anotación aquí antes de usarse.
+- **No es asesoría legal.** Si el acuerdo de Sonar cambia en una versión nueva, hay que releerlo antes de publicar música nueva.
 
 ## Librerías de terceros
 

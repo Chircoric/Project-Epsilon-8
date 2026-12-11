@@ -216,7 +216,7 @@ void Wire(A& a, Dialogue::State& s) {
 template <class A>
 void Wire(A& a, PlayerWire& p) {
     a(p.id); a(p.name); a(p.vesselId); a(p.seats); a(p.dialogue); a(p.analysisUsed); a(p.cursorUsed); a(p.collected); a(p.kills);
-    a(p.log); a(p.known); a(p.visited); a(p.scanned); a(p.onFoot); a(p.aboard); a(p.avatar); a(p.look); a(p.lastStrike); a(p.strikeAge); a(p.cinematic);
+    a(p.log); a(p.known); a(p.visited); a(p.scanned); a(p.onFoot); a(p.aboard); a(p.inRing); a(p.avatar); a(p.look); a(p.lastStrike); a(p.strikeAge); a(p.cinematic);
     a(p.sheet); a(p.connected); a(p.needs); a(p.activity); a(p.activityLeft);
     a(p.apartmentLight); a(p.apartmentBlindOpen);
 }
