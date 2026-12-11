@@ -26,6 +26,7 @@
 //   --seed N           otra partida
 //   --mode N           salta el menu: 0 pacifico, 1 facil, 2 normal, 3 dificil, 4 realista
 //   --no-tutorial      sin dialogos
+//   --musica           con --frames, deja sonar la musica (sin --frames siempre suena)
 //   --cursor           empieza con el cursor activo
 //   --click F X Y      clic simulado en el fotograma F, en esos pixeles; se puede repetir
 //   --wheel, --atlas, --atlas-astro  empieza con la rueda, el mapa o la vista de un astro abiertos
@@ -46,8 +47,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <numbers>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -68,8 +71,11 @@
 #include "game/GameLayer.h"
 #include "game/GameModels.h"
 #include "game/ApartmentView.h"
+#include "game/Recorrido.h"
 #include "game/AvatarMesh.h"
 #include "game/RigTest.h"
+#include "game/FurCards.h"
+#include "game/MusicPlayer.h"
 #include "game/UiSounds.h"
 #include "game/Session.h"
 #include "ps_reticle.h"
@@ -96,6 +102,7 @@ struct Options {
     std::string variants;         // --variantes: archivo de ajustes de las variantes; vacio = el del proyecto o el de junto al ejecutable
     std::vector<std::string> commands;
     bool vsync = true, debug = false, noTutorial = false, cursor = false, fixedStep = false, loopback = false;
+    bool music = false;  // --musica: con --frames, tambien suena la musica (sin eso, solo suena en el juego normal)
     bool diagnostic = false;     // --diagnostico: informe de la maquina y una prueba corta en calidad Baja
     bool direct = false;         // --direct: sin servidor ni cliente
     int hostPort = 0;            // > 0: la partida se abre a la red en ese puerto
@@ -175,6 +182,7 @@ Options ParseOptions(int argc, char** argv) {
         }
         else if (a == "--tamano" && i + 1 < argc) o.uiScale = std::atoi(argv[++i]);
         else if (a == "--no-tutorial") o.noTutorial = true;
+        else if (a == "--musica") o.music = true;
         else if (a == "--cursor") o.cursor = true;
         else if (a == "--click" && i + 3 < argc) {
             Options::Click c;
@@ -318,8 +326,11 @@ int Run(Options options) {
     std::string playerId = "local";
     AvatarLook playerLook;         // de ajustes.txt; con --frames, el de serie (o --look)
     std::string storedName;
+    std::string cardsFile;  // donde se guardan las tarjetas de pelo del editor (FurCards.h); vacio, no se guardan (pruebas con --frames)
     if (options.frames == 0) {
         if (char* folder = SDL_GetPrefPath("Epsilon", "Nebulosa")) {
+            cardsFile = std::string(folder) + "tarjetas_pelaje.txt";
+            LoadFurCards(cardsFile);
             if (savePath.empty() && !joining) {
                 savePath = std::string(folder) + "partida";
                 legacySave = std::string(folder) + "partida.sav";  // hasta la version 12, un solo archivo
@@ -339,7 +350,7 @@ int Run(Options options) {
         playerLook = stored.look;
         storedName = stored.playerName;
     }
-    if (!options.look.empty() && !DecodeLook(options.look, playerLook)) std::printf("Aviso: --look no es un aspecto (158 cifras hexadecimales)\n");
+    if (!options.look.empty() && !DecodeLook(options.look, playerLook)) std::printf("Aviso: --look no es un aspecto (200 cifras hexadecimales)\n");
     // Con --frames no hay identificador guardado: el nombre hace de el, para poder probar con varios.
     if (playerId == "local" && !options.playerName.empty()) playerId = SafePlayerId(options.playerName);
     const std::string playerName = !options.playerName.empty() ? options.playerName : !storedName.empty() ? storedName : "Piloto";
@@ -411,6 +422,7 @@ int Run(Options options) {
                 if (color == kNoTexture) continue;
                 backend.SetTextureMaps(color, backend.CreateTexture(images.normal.data(), images.size, images.size), backend.CreateTexture(images.orm.data(), images.size, images.size));
                 assets.surfaces[static_cast<std::size_t>(k)] = color;
+                if (static_cast<Surface>(k) == Surface::Leather) SetAvatarLeatherTexture(color);
             }
             {
                 // Las pieles del tripulante humano: modelos/piel/piel_color_<clara|oscura>_<0..2>.png
@@ -433,6 +445,74 @@ int Run(Options options) {
                 std::array<TextureId, kAvatarBrowStyles> brows{};
                 for (int i = 0; i < kAvatarBrowStyles; ++i) brows[static_cast<std::size_t>(i)] = load("ojos/cejas_" + std::to_string(i + 1) + ".png");
                 SetAvatarBrowTextures(brows);
+                {
+                    // El pelaje de los hibridos: una textura de hebras para todas las capas, generada aqui (AvatarMesh.h,
+                    // MakeFurStrandImage). Alfa 0,82 del ORM: lo que mesh.hlsl toma por pelaje (brillo de hebra, sin desgaste de chapa).
+                    const std::vector<std::uint8_t> strandImage = MakeFurStrandImage();
+                    const std::uint8_t furOrm[4] = {255, 205, 0, 209};
+                    const TextureId furMaterial = backend.CreateTexture(furOrm, 1, 1);
+                    const TextureId strands = backend.CreateTexture(strandImage.data(), kFurImageSize, kFurImageSize);
+                    if (strands != kNoTexture && furMaterial != kNoTexture) backend.SetTextureMaps(strands, kNoTexture, furMaterial);
+                    SetAvatarFur(AvatarFurQuality(), strands);
+                    // Los mapas de cobertura de cada raza (modelos/cobertura, tools/cobertura): el de color a la GPU y el de forma a
+                    // memoria, que se lee por vertice. metresPerUv sale de la densidad del atlas (uv_unico.py: ~301 px/m en 1024², con los
+                    // cuerpos de macho y hembra en el mismo atlas).
+                    struct CoatSource { AvatarRace race; const char* name; float metresPerUv; };
+                    for (const CoatSource& c : {CoatSource{AvatarRace::Feline, "felino", 1024.0f / 301.0f}}) {
+                        CoatMaps maps;
+                        maps.metresPerUv = c.metresPerUv;
+                        maps.color = load(std::string("cobertura/") + c.name + "_color_a.png");
+                        const std::string shapePath = dir + "cobertura/" + c.name + "_forma.png";
+                        if (SDL_Surface* loaded = std::filesystem::exists(shapePath, ignored) ? SDL_LoadPNG(shapePath.c_str()) : nullptr) {
+                            if (SDL_Surface* rgba = SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_RGBA32)) {
+                                maps.width = rgba->w;
+                                maps.height = rgba->h;
+                                maps.shape.resize(static_cast<std::size_t>(rgba->w) * static_cast<std::size_t>(rgba->h) * 4u);
+                                for (int y = 0; y < rgba->h; ++y)
+                                    std::memcpy(maps.shape.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(rgba->w) * 4u, static_cast<const std::uint8_t*>(rgba->pixels) + static_cast<std::size_t>(y) * static_cast<std::size_t>(rgba->pitch), static_cast<std::size_t>(rgba->w) * 4u);
+                                SDL_DestroySurface(rgba);
+                            }
+                            SDL_DestroySurface(loaded);
+                        }
+                        // Las zonas de color de cada marca, pintadas sobre la UV unica con las piezas del rig (AvatarMesh.h,
+                        // MakeCoatZoneImage). 1024² (unos 3,2 mm por texel): el borde nitido o difuminado lo hace el shader.
+                        std::shared_ptr<const AvatarRig> zoneRig = CurrentAvatarRig();
+                        if (!zoneRig) {
+                            auto loadedRig = std::make_shared<AvatarRig>();
+                            if (LoadAvatarRig(dir + "avatar.bin", *loadedRig)) zoneRig = loadedRig;
+                        }
+                        constexpr int kZoneSize = 1024;  // con dos cuerpos en el atlas, 512 dejaba el texel en unos 6,5 mm
+                        for (int m = 0; zoneRig && m < static_cast<int>(AvatarMarks::Count); ++m) {
+                            const std::vector<std::uint8_t> zone = MakeCoatZoneImage(*zoneRig, c.race, static_cast<AvatarMarks>(m), kZoneSize);
+                            if (zone.empty()) continue;
+                            const TextureId id = backend.CreateTexture(zone.data(), kZoneSize, kZoneSize);
+                            if (id != kNoTexture) maps.zones[static_cast<std::size_t>(m)] = id;
+                        }
+                        if (maps.width > 0 || maps.color != kNoTexture) SetAvatarCoatMaps(c.race, std::move(maps));
+                    }
+                    // Las tiras de pelo largo (gola, mejillas, cola): su atlas lleva en el ORM la alfa 0,92 (tira, no capa).
+                    const std::vector<std::uint8_t> cardImage = MakeFurCardImage();
+                    const std::uint8_t cardOrm[4] = {255, 205, 0, 235};
+                    const TextureId cards = backend.CreateTexture(cardImage.data(), kFurCardImageSize, kFurCardImageSize), cardMaterial = backend.CreateTexture(cardOrm, 1, 1);
+                    if (cards != kNoTexture && cardMaterial != kNoTexture) {
+                        backend.SetTextureMaps(cards, kNoTexture, cardMaterial);
+                        SetAvatarFurCards(cards);
+                    }
+                    // Los mechones detallados (pelo largo, mejillas): mismo material que las tiras.
+                    const std::vector<std::uint8_t> lockImage = MakeFurLockImage();
+                    const TextureId locks = backend.CreateTexture(lockImage.data(), kFurLockImageSize, kFurLockImageSize), lockMaterial = backend.CreateTexture(cardOrm, 1, 1);
+                    if (locks != kNoTexture && lockMaterial != kNoTexture) {
+                        backend.SetTextureMaps(locks, kNoTexture, lockMaterial);
+                        SetAvatarFurLocks(locks);
+                    }
+                    // Los mechones 3D macizos (prototipo): su textura de surcos, con el mismo material (brillo a lo largo de la V).
+                    const std::vector<std::uint8_t> grooveImage = MakeFurGrooveImage();
+                    const TextureId groove = backend.CreateTexture(grooveImage.data(), kFurGrooveImageSize, kFurGrooveImageSize), grooveMaterial = backend.CreateTexture(cardOrm, 1, 1);
+                    if (groove != kNoTexture && grooveMaterial != kNoTexture) {
+                        backend.SetTextureMaps(groove, kNoTexture, grooveMaterial);
+                        SetAvatarFurGroove(groove);
+                    }
+                }
             }
             {
                 // La nave de un .glb, si lo hay: --nave o modelos/nave.glb junto al ejecutable.
@@ -504,6 +584,7 @@ int Run(Options options) {
                 {
                     std::string log;
                     LoadCombatModels(assets, folder, upload, texture, &log);
+                    LoadHumanShipModels(assets, folder, upload, texture, &log);
                     if (!log.empty()) std::printf("%s", log.c_str());
                     RegisterAlienZones(assets);
                 }
@@ -561,8 +642,19 @@ int Run(Options options) {
             FramePacket avatarPacket;
             ModelRef avatarPreview;
             std::uint64_t avatarPreviewKey = 0;
+            // Pruebas («muestrapelo»): en vez del tripulante, un trozo de pelaje de largo creciente, girado e inclinado (rad).
+            bool furSwatch = false;
+            float swatchYaw = 0.0f, swatchPitch = 0.0f;
+            ModelRef swatchModel;
+            std::uint64_t swatchKey = 0;
             std::optional<float> avatarTurn;  // pruebas ("sinropa ... grados"): giro fijo de la figura del editor, rad
             float avatarZoom = 1.0f, avatarFocus = 0.0f;  // pruebas ("enfoque"): acercar la vista del editor
+            // El editor de tarjetas de pelo (FurCards.h): la camara de la vista del editor la ultima vez que se pinto, para apuntar.
+            Vec3f pickFeet{0, 0, 1};
+            Quatf pickTurn;
+            float pickFocal = 1000.0f, pickScale = 1.0f;
+            std::uint64_t cardsSavedRevision = 0;
+            int cardDragging = 0;  // la tarjeta que se arrastra con el raton, o 0
             int cameraTurn = 0;
             double lastCamera = -1.0;  // s: ultima vez que se refresco una camara de la nave
             // El apartamento A por dentro (orden "apartamento_ver"): su ventanal muestra la vista 4, una camara justo por
@@ -570,7 +662,7 @@ int Run(Options options) {
             constexpr int kWindowView = 4, kWindowW = 768, kWindowH = 356;
             constexpr double kWindowFps = 6.0;
             ApartmentView apartmentView(upload, [&](MeshId id) { backend.ReleaseMesh(id); }, SdlGpuBackend::kGlowTexture);
-            bool apartmentOn = false;
+            bool apartmentOn = false, wasInRing = false;
             double lastWindow = -1.0;
             FramePacket windowPacket;
             engine.AddLayer(&layer);
@@ -737,6 +829,9 @@ int Run(Options options) {
             // Sonidos de la interfaz. Sin dispositivo de audio, el juego sigue en silencio.
             UiSounds sounds;
             if (!sounds.Initialize(base + "audio/ui")) std::printf("Aviso: sin sonidos de interfaz.\n");
+            // La musica: una pista por situacion, en bucle. Las pruebas con --frames van sin ella (salvo --musica).
+            MusicPlayer music;
+            if ((options.frames == 0 || options.music) && !music.Initialize(base + "audio/musica")) std::printf("Aviso: sin musica.\n");
 
             const int warpEffect = backend.AddPostEffect("curvatura", gPsWarp, sizeof(gPsWarp), true);
             if (warpEffect < 0) std::printf("Aviso: %s\n", backend.LastError().c_str());
@@ -912,7 +1007,9 @@ int Run(Options options) {
             if (!settingsPath.empty()) ui.settings = LoadSettings(settingsPath);
             if (options.quality >= 0 && options.quality < static_cast<int>(GraphicsQuality::Count)) {
                 ui.settings.quality = static_cast<GraphicsQuality>(options.quality);
+                const int sheen = ui.settings.graphics.furSheen;  // es de gusto: ninguna calidad lo cambia
                 ui.settings.graphics = OptionsOf(ui.settings.quality);
+                ui.settings.graphics.furSheen = sheen;
             }
             if (options.destruction >= 0) ui.settings.graphics.destruction = std::clamp(options.destruction, 0, kDestructionLevels - 1);
             if (options.ui == 0) ui.settings.uiStyle = UiStyle::Minimal;
@@ -936,6 +1033,13 @@ int Run(Options options) {
                 backend.SetEnvironment(g.lighting >= 1 && !std::getenv("EPS_SIN_ENTORNO"));
                 backend.SetTaa(g.taa && !std::getenv("EPS_SIN_TAA"));
                 backend.SetAmbientOcclusion(g.ambientOcclusion && !std::getenv("EPS_SIN_AO"));
+                SetAvatarFurQuality(g.fur == 1 ? FurQuality::Detailed : FurQuality::Textured);
+                SetAvatarFurSheen(kFurSheens[std::clamp(g.furSheen, 0, 2)]);
+                SetAvatarFurGroomed(ui.settings.furGroomed);
+                // El pelaje de textura son capas: solo con el pelaje semirrealista.
+                SetAvatarFurTextured(g.fur == 1);  // los tres estilos llevan las capas de textura
+                SetAvatarFurLocks(ui.settings.furStyle == 0);
+                SetAvatarFurOutline(ui.settings.furStyle == 2 ? 1 : 0);
                 backend.SetPlanetBake(kPlanetBakeWidths[std::clamp(g.planetBake, 0, 3)], static_cast<float>(kBakeDistances[std::clamp(g.bakeDistance, 0, 3)]));
                 engine.Post().bloom = basePost.bloom && g.bloom;
                 engine.Post().grain = g.film ? basePost.grain : 0.0f;
@@ -953,6 +1057,7 @@ int Run(Options options) {
                 backend.SetVsync(options.vsync && ui.settings.vsync);
                 if (options.frames == 0) SDL_SetWindowFullscreen(window, ui.settings.fullscreen);
                 sounds.SetVolume(static_cast<float>(ui.settings.uiVolume) / 100.0f);
+                music.SetVolume(static_cast<float>(ui.settings.musicVolume) / 100.0f);
             };
             const auto storeSettings = [&] {
                 applySettings();
@@ -968,13 +1073,231 @@ int Run(Options options) {
                 if (client) client->SendLook(ui.settings.look);
                 else authority.SetLook(authority.FocusPlayer(), ui.settings.look);
             };
-            engine.Commands().Add("aspecto", "tu aspecto a pie: aspecto [azar | <158 cifras hex>]", [&](const CommandRegistry::Args& args) -> std::string {
+            // El editor de tarjetas de pelo (FurCards.h). El rayo de un pixel de la vista del editor, en el espacio del modelo.
+            const auto cardRay = [&](float px, float py, Vec3f& origin, Vec3f& direction) {
+                const auto back = pickTurn.Conjugate().ToMatrix();
+                const float half = 0.5f * static_cast<float>(kAvatarViewPx);
+                direction = back.TransformDirection(Normalize(Vec3f{(px - half) / pickFocal, (py - half) / pickFocal, 1.0f}));
+                origin = back.TransformDirection(pickFeet * -1.0f);
+            };
+            // Un clic en la vista (u, v de 0 a 1): elige la tarjeta que haya cerca o, en la piel, pone una.
+            const auto cardClick = [&](float u, float v) -> std::string {
+                FurCardEditor& ed = FurCardEdit();
+                int near = 0;
+                float nearDistance = 0.03f * 0.03f;
+                for (const AvatarMarker& m : ui.avatarMarkers) {
+                    const float d2 = (m.x - u) * (m.x - u) + (m.y - v) * (m.y - v);
+                    if (d2 < nearDistance) nearDistance = d2, near = m.id;
+                }
+                if (near) {
+                    ed.selected = near;
+                    cardDragging = near;  // si el boton sigue pulsado, la mueve (FurCardField::Drag)
+                    return ed.selected ? "Tarjeta " + std::to_string(near) + " elegida" : "Ninguna tarjeta elegida";
+                }
+                Vec3f origin, direction, at, normal;
+                cardRay(u * static_cast<float>(kAvatarViewPx), v * static_cast<float>(kAvatarViewPx), origin, direction);
+                if (!PickFurSkin(origin, direction, at, normal)) return "Ahí no hay piel";
+                FurCard card = ed.brush;
+                card.position = at;
+                ed.selected = AddFurCard(card, ed.symmetry);
+                return "Tarjeta " + std::to_string(ed.selected) + " puesta";
+            };
+            // Lo que hace cada boton o barra de la pagina TARJETAS (GameHud.h, FurCardField).
+            const auto cardAction = [&](FurCardField field, int value) -> std::string {
+                FurCardEditor& ed = FurCardEdit();
+                switch (field) {
+                    case FurCardField::Symmetry: ed.symmetry = value != 0; return ed.symmetry ? "Simetría activada" : "Sin simetría";
+                    case FurCardField::Markers: ed.markers = value != 0; return ed.markers ? "Puntos a la vista" : "Puntos ocultos";
+                    case FurCardField::Remove: return RemoveFurCard(ed.selected, ed.symmetry) ? "Tarjeta quitada" : "No hay ninguna elegida";
+                    case FurCardField::Clear: ClearFurCards(); return "Tarjetas quitadas";
+                    case FurCardField::Click: return cardClick(static_cast<float>(value / 1001) / 1000.0f, static_cast<float>(value % 1001) / 1000.0f);
+                    case FurCardField::Deselect: ed.selected = 0; return "Ninguna tarjeta elegida";
+                    case FurCardField::Panel: ed.panel = value != 0 ? 1 : 0; return ed.panel ? "Barras de curvas" : "Barras de medidas";
+                    case FurCardField::Copy:
+                    case FurCardField::Paste: {
+                        const FurCard* chosen = FindFurCard(ed.selected);
+                        if (!chosen) return "No hay ninguna elegida";
+                        if (field == FurCardField::Copy) {
+                            ed.brush = *chosen;
+                            ed.brush.id = ed.brush.twin = 0;
+                            return "Valores copiados";
+                        }
+                        FurCard c = ed.brush;  // los valores de la plantilla, en el sitio de la elegida
+                        c.position = chosen->position;
+                        EditFurCard(ed.selected, c, ed.symmetry);
+                        return "Valores pegados";
+                    }
+                    case FurCardField::Drag: {
+                        // Mueve la tarjeta elegida a la piel que haya bajo el raton (su gemela, si hay simetria, la sigue).
+                        const FurCard* moving = cardDragging ? FindFurCard(cardDragging) : nullptr;
+                        if (!moving) return "";
+                        const float u = static_cast<float>(value / 1001) / 1000.0f, v = static_cast<float>(value % 1001) / 1000.0f;
+                        Vec3f origin, direction, at, normal;
+                        cardRay(u * static_cast<float>(kAvatarViewPx), v * static_cast<float>(kAvatarViewPx), origin, direction);
+                        if (!PickFurSkin(origin, direction, at, normal)) return "";
+                        FurCard c = *moving;
+                        c.position = at;
+                        EditFurCard(cardDragging, c, ed.symmetry);
+                        return "Tarjeta movida";
+                    }
+                    case FurCardField::View:
+                        switch (value) {
+                            case 0: ed.viewYaw += 15.0f; break;
+                            case 1: ed.viewYaw -= 15.0f; break;
+                            case 2: ed.viewZoom = std::min(ed.viewZoom * 1.25f, 12.0f); break;
+                            case 3: ed.viewZoom = std::max(ed.viewZoom / 1.25f, 0.9f); break;
+                            case 4: ed.viewFocus = std::min(ed.viewFocus + 0.03f, 1.0f); break;
+                            case 5: ed.viewFocus = std::max(ed.viewFocus - 0.03f, 0.05f); break;
+                            default: ed.viewYaw = 25.0f, ed.viewZoom = 3.2f, ed.viewFocus = 0.90f; break;
+                        }
+                        return "Vista: giro " + std::to_string(static_cast<int>(std::lround(ed.viewYaw))) + "°, zoom " + std::to_string(ed.viewZoom).substr(0, 4);
+                    default: break;
+                }
+                // Las barras: cambian la elegida (y con ella, la plantilla de las siguientes).
+                const FurCard* chosen = FindFurCard(ed.selected);
+                FurCard c = chosen ? *chosen : ed.brush;
+                const float v = static_cast<float>(value);
+                switch (field) {
+                    case FurCardField::Length: c.length = v / 1000.0f; break;
+                    case FurCardField::Width: c.width = v / 1000.0f; break;
+                    case FurCardField::Opacity: c.opacity = v / 100.0f; break;
+                    case FurCardField::Yaw: c.yaw = v; break;
+                    case FurCardField::Lift: c.lift = v / 100.0f; break;
+                    case FurCardField::Sag: c.sag = v / 100.0f; break;
+                    case FurCardField::Bulge: c.bulge = v / 100.0f; break;
+                    case FurCardField::Variant: c.variant = value; break;
+                    case FurCardField::Curl: c.curl = v / 100.0f; break;
+                    case FurCardField::Wave: c.wave = v / 100.0f; break;
+                    case FurCardField::Twist: c.twist = v / 100.0f; break;
+                    case FurCardField::Flick: c.flick = v / 100.0f; break;
+                    case FurCardField::Taper: c.taper = v / 100.0f; break;
+                    case FurCardField::Style: c.style = value, c.variant = 0; break;
+                    case FurCardField::Preset:
+                        ed.preset = ((value % kFurCardPresets) + kFurCardPresets) % kFurCardPresets;
+                        ApplyFurCardPreset(c, ed.preset);
+                        c.style = 1;
+                        break;
+                    default: return "";
+                }
+                ed.brush = c;
+                ed.brush.id = ed.brush.twin = 0;
+                if (chosen) EditFurCard(ed.selected, c, ed.symmetry);
+                return "Tarjeta cambiada";
+            };
+            engine.Commands().Add("tarjeta",
+                                  "tarjetas de pelo (editor, pestaña PELO Y MARCAS > TARJETAS): tarjeta [poner x y z [giro largo_mm ancho_mm opac% sep% caida% abomb%] | tocar u v | elegir id | cambiar campo valor | quitar | limpiar | "
+                                  "simetria si/no | puntos si/no | vista giro zoom altura | guardar [ruta] | cargar [ruta] | lista]; campos: largo ancho opacidad giro separacion caida abombado variante",
+                                  [&](const CommandRegistry::Args& args) -> std::string {
+                FurCardEditor& ed = FurCardEdit();
+                const auto num = [&](std::size_t k, float fallback) { return args.size() > k ? static_cast<float>(std::atof(args[k].c_str())) : fallback; };
+                if (args.empty() || args[0] == "lista") {
+                    std::string text = std::to_string(FurCards().size()) + " tarjetas, simetría " + (ed.symmetry ? "sí" : "no") + ", elegida " + std::to_string(ed.selected);
+                    for (const FurCard& c : FurCards()) {
+                        char line[360];
+                        std::snprintf(line, sizeof(line),
+                                      "\n  %d (gemela %d) en %.3f %.3f %.3f: giro %.0f°, largo %.0f mm, ancho %.0f mm, opacidad %.0f %%, separación %.0f %%, caída %.0f %%, abombado %.0f %%, variante %d, "
+                                      "curva %+.0f, S %+.0f, torsión %+.0f, punta %.0f %%, afinado %.0f %%, imagen %s",
+                                      c.id, c.twin, c.position.x, c.position.y, c.position.z, c.yaw, c.length * 1000.0f, c.width * 1000.0f, c.opacity * 100.0f, c.lift * 100.0f, c.sag * 100.0f,
+                                      c.bulge * 100.0f, c.variant, c.curl * 100.0f, c.wave * 100.0f, c.twist * 100.0f, c.flick * 100.0f, c.taper * 100.0f, c.style ? "detallada" : "mechones");
+                        text += line;
+                    }
+                    for (const AvatarMarker& m : ui.avatarMarkers) text += "\n  punto " + std::to_string(m.id) + " en la vista: u " + std::to_string(m.x).substr(0, 5) + " v " + std::to_string(m.y).substr(0, 5);
+                    return text;
+                }
+                if (args[0] == "poner" && args.size() >= 4) {
+                    FurCard c = ed.brush;
+                    c.position = {num(1, 0.0f), num(2, 0.0f), num(3, 0.0f)};
+                    if (args.size() > 4) c.yaw = num(4, c.yaw);
+                    if (args.size() > 5) c.length = num(5, 60.0f) / 1000.0f;
+                    if (args.size() > 6) c.width = num(6, 30.0f) / 1000.0f;
+                    if (args.size() > 7) c.opacity = num(7, 100.0f) / 100.0f;
+                    if (args.size() > 8) c.lift = num(8, 45.0f) / 100.0f;
+                    if (args.size() > 9) c.sag = num(9, 35.0f) / 100.0f;
+                    if (args.size() > 10) c.bulge = num(10, 50.0f) / 100.0f;
+                    ed.selected = AddFurCard(c, ed.symmetry);
+                    return "Tarjeta " + std::to_string(ed.selected) + " puesta";
+                }
+                if (args[0] == "tocar" && args.size() >= 3) return cardClick(num(1, 0.5f), num(2, 0.5f));
+                if (args[0] == "mover" && args.size() >= 3) {  // pruebas: mover u v: arrastra la elegida a ese punto de la vista
+                    cardDragging = ed.selected;
+                    const std::string done = cardAction(FurCardField::Drag, static_cast<int>(std::lround(num(1, 0.5f) * 1000.0f)) * 1001 + static_cast<int>(std::lround(num(2, 0.5f) * 1000.0f)));
+                    cardDragging = 0;
+                    return done.empty() ? "No se pudo mover" : done;
+                }
+                if (args[0] == "elegir") {
+                    ed.selected = FindFurCard(static_cast<int>(num(1, 0.0f))) ? static_cast<int>(num(1, 0.0f)) : 0;
+                    return "Elegida: " + std::to_string(ed.selected);
+                }
+                if (args[0] == "cambiar" && args.size() >= 3) {
+                    static const std::pair<const char*, FurCardField> kFields[] = {{"largo", FurCardField::Length},   {"ancho", FurCardField::Width}, {"opacidad", FurCardField::Opacity},
+                                                                                    {"giro", FurCardField::Yaw},       {"separacion", FurCardField::Lift}, {"caida", FurCardField::Sag},
+                                                                                    {"abombado", FurCardField::Bulge}, {"variante", FurCardField::Variant},
+                                                                                    {"curva", FurCardField::Curl},     {"ese", FurCardField::Wave},        {"torsion", FurCardField::Twist},
+                                                                                    {"punta", FurCardField::Flick},    {"afinado", FurCardField::Taper},   {"imagen", FurCardField::Style}};
+                    for (const auto& [name, field] : kFields)
+                        if (args[1] == name) return cardAction(field, static_cast<int>(std::lround(num(2, 0.0f))));
+                    return "Campo desconocido";
+                }
+                if (args[0] == "forma" && args.size() >= 2) {  // forma <0-5 | nombre>: mejilla, pluma, flequillo, rizo, erizada, recto
+                    int preset = std::atoi(args[1].c_str());
+                    for (int k = 0; k < kFurCardPresets; ++k) {
+                        std::string name = FurCardPresetName(k);
+                        for (char& ch : name) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                        if (name.find(args[1]) != std::string::npos) preset = k;
+                    }
+                    cardAction(FurCardField::Preset, preset);
+                    return std::string("Forma: ") + FurCardPresetName(ed.preset);
+                }
+                if (args[0] == "copiar") return cardAction(FurCardField::Copy, 0);
+                if (args[0] == "pegar") return cardAction(FurCardField::Paste, 0);
+                if (args[0] == "quitar") return cardAction(FurCardField::Remove, 0);
+                if (args[0] == "limpiar") return cardAction(FurCardField::Clear, 0);
+                if (args[0] == "simetria") return cardAction(FurCardField::Symmetry, args.size() > 1 && args[1] == "no" ? 0 : 1);
+                if (args[0] == "puntos") return cardAction(FurCardField::Markers, args.size() > 1 && args[1] == "no" ? 0 : 1);
+                if (args[0] == "vista") {
+                    ed.viewYaw = num(1, ed.viewYaw), ed.viewZoom = std::clamp(num(2, ed.viewZoom), 0.9f, 12.0f), ed.viewFocus = std::clamp(num(3, ed.viewFocus), 0.05f, 1.0f);
+                    return "Vista cambiada";
+                }
+                if (args[0] == "guardar" || args[0] == "cargar") {
+                    const std::string where = args.size() > 1 ? args[1] : cardsFile;
+                    if (where.empty()) return "Sin ruta: dímela (tarjeta guardar archivo.txt)";
+                    const bool done = args[0] == "guardar" ? SaveFurCards(where) : LoadFurCards(where);
+                    return done ? (args[0] == "guardar" ? "Guardadas en " : "Cargadas de ") + where : "No se pudo con " + where;
+                }
+                return "Uso: tarjeta [poner | tocar | elegir | cambiar | quitar | limpiar | simetria | puntos | vista | guardar | cargar | lista]";
+            });
+            engine.Commands().Add("imagenmechon", "pruebas: imagenmechon <archivo.png> [tiras]: guarda la imagen de los mechones detallados (o la de mechones y tiras) para verla", [&](const CommandRegistry::Args& args) -> std::string {
+                if (args.empty()) return "Uso: imagenmechon archivo.png [tiras]";
+                const bool cards = args.size() > 1 && args[1] == "tiras";
+                std::vector<std::uint8_t> image = cards ? MakeFurCardImage() : MakeFurLockImage();
+                const int side = cards ? kFurCardImageSize : kFurLockImageSize;
+                // Sobre gris medio, con el color ya multiplicado: como se veria encima de un pelaje.
+                for (std::size_t i = 0; i < image.size(); i += 4) {
+                    const float a = image[i + 3] / 255.0f;
+                    for (int c = 0; c < 3; ++c)
+                        image[i + c] = static_cast<std::uint8_t>(std::clamp(image[i + c] * kFurCardImageScale * 0.75f * a + 40.0f * (1.0f - a), 0.0f, 255.0f));
+                    image[i + 3] = 255;
+                }
+                SDL_Surface* surface = SDL_CreateSurfaceFrom(side, side, SDL_PIXELFORMAT_RGBA32, image.data(), side * 4);
+                const bool done = surface && SDL_SavePNG(surface, args[0].c_str());
+                if (surface) SDL_DestroySurface(surface);
+                return done ? "Guardada en " + args[0] : std::string("No se pudo: ") + SDL_GetError();
+            });
+            engine.Commands().Add("aspecto", "tu aspecto a pie: aspecto [azar | <212 cifras hex>]", [&](const CommandRegistry::Args& args) -> std::string {
                 if (args.empty()) return "Aspecto: " + EncodeLook(ui.settings.look);
                 AvatarLook look;
                 if (args[0] == "azar") look = RandomLook(static_cast<std::uint32_t>(Clock::now().time_since_epoch().count()));
-                else if (!DecodeLook(args[0], look)) return "No es un aspecto: hacen falta 158 cifras hexadecimales.";
+                else if (!DecodeLook(args[0], look)) return "No es un aspecto: hacen falta 212 cifras hexadecimales (o las de antes).";
                 applyLook(look);
                 return "Aspecto: " + EncodeLook(ui.settings.look);
+            });
+            engine.Commands().Add("raza", "raza de tu aspecto: raza <0-12> [genero 0-100] [ropa 0-6] (0 humana; las demas, en el orden del editor)", [&](const CommandRegistry::Args& args) -> std::string {
+                AvatarLook look = ui.settings.look;
+                if (!args.empty()) look.race = static_cast<AvatarRace>(std::clamp(std::atoi(args[0].c_str()), 0, static_cast<int>(AvatarRace::Count) - 1));
+                if (args.size() > 1) look.gender = static_cast<std::uint8_t>(std::clamp(std::atoi(args[1].c_str()), 0, 100));
+                if (args.size() > 2) look.outfit = static_cast<AvatarOutfit>(std::clamp(std::atoi(args[2].c_str()), 0, static_cast<int>(AvatarOutfit::Count) - 1));
+                applyLook(look);
+                return std::string("Raza: ") + Name(look.race);
             });
 
             engine.Commands().Add("tripulante", "editor de aspecto: tripulante <pestaña 0-4> [0 holograma | 1 puente | 2 planeta] [apartado del cuerpo 0-3]", [&](const CommandRegistry::Args& args) -> std::string {
@@ -990,14 +1313,24 @@ int Run(Options options) {
                 if (args.size() > 3) ui.avatarLock = std::clamp(std::atoi(args[3].c_str()), 0, kHairLocks - 1);
                 return "Editor: pestaña " + std::to_string(static_cast<int>(ui.avatarTab)) + ", escenario " + std::to_string(static_cast<int>(ui.avatarScene));
             });
-            engine.Commands().Add("sinropa", "prueba de la censura: los tripulantes sin ropa, siempre con su desenfoque: sinropa [si|no] [giro fijo de la figura del editor en grados, 0 de frente]", [&](const CommandRegistry::Args& args) -> std::string {
+            engine.Commands().Add("sinropa", "prueba de la censura: los tripulantes sin ropa, siempre censurados (desenfoque o, con pelaje, pelo tupido): sinropa [si|no] [giro fijo de la figura del editor en grados, 0 de frente]", [&](const CommandRegistry::Args& args) -> std::string {
                 if (!args.empty() && args[0] != "si" && args[0] != "no") return engine.Commands().Fail("Uso: sinropa [si|no] [grados]");
                 SetAvatarBareTest(args.empty() ? !AvatarBareTest() : args[0] == "si");
                 if (args.size() > 1) avatarTurn = static_cast<float>(std::atof(args[1].c_str()) * kPi / 180.0);
                 else avatarTurn.reset();
                 return AvatarBareTest() ? "Tripulantes sin ropa" : "Tripulantes vestidos";
             });
-            engine.Commands().Add("enfoque", "pruebas: enfoque <aumento> <altura en m>: acerca la vista del editor de aspecto (enfoque 1 0: como siempre)", [&](const CommandRegistry::Args& args) -> std::string {
+            engine.Commands().Add("muestrapelo", "pruebas: muestrapelo [no | <giro> <inclinacion>]: en la vista del editor, un cuadrado plano de pelaje de tu aspecto con zonas largas y cortas (grados; 0 0, de frente)", [&](const CommandRegistry::Args& args) -> std::string {
+                if (!args.empty() && args[0] == "no") {
+                    furSwatch = false;
+                    return "Muestra de pelaje quitada";
+                }
+                furSwatch = true;
+                swatchYaw = args.size() > 0 ? static_cast<float>(std::atof(args[0].c_str()) * kPi / 180.0) : 0.0f;
+                swatchPitch = args.size() > 1 ? static_cast<float>(std::atof(args[1].c_str()) * kPi / 180.0) : 0.0f;
+                return "Muestra de pelaje: cuadrado plano con lomas de pelo largo (hasta 6 cm) sobre fondo corto";
+            });
+            engine.Commands().Add("enfoque","pruebas: enfoque <aumento> <altura en m>: acerca la vista del editor de aspecto (enfoque 1 0: como siempre)", [&](const CommandRegistry::Args& args) -> std::string {
                 if (args.size() > 1) avatarZoom = std::max(0.1f, static_cast<float>(std::atof(args[0].c_str()))), avatarFocus = static_cast<float>(std::atof(args[1].c_str()));
                 return "Enfoque";
             });
@@ -1005,6 +1338,49 @@ int Run(Options options) {
                 const bool fixed = !args.empty() && args[0] != "no";
                 ForceBlink(fixed ? std::clamp(static_cast<float>(std::atof(args[0].c_str())), 0.0f, 1.0f) : -1.0f);
                 return fixed ? "Parpados fijos" : "Parpadeo normal";
+            });
+            engine.Commands().Add("humedad", "pelaje de los hibridos: humedad <0-1> [ya] (0 seco, 1 empapado; llega poco a poco, o de golpe con ya)", [&](const CommandRegistry::Args& args) -> std::string {
+                if (!args.empty()) SetAvatarWetness(static_cast<float>(std::atof(args[0].c_str())), args.size() > 1 && args[1] == "ya");
+                return "Humedad del pelaje: " + std::to_string(static_cast<int>(std::lround(AvatarWetnessTarget() * 100.0f))) + " %";
+            });
+            engine.Commands().Add("brillopelo", "brillo del pelaje de los hibridos (opcion de graficos): brillopelo <0 mate | 1 satinado | 2 brillante>", [&](const CommandRegistry::Args& args) -> std::string {
+                if (!args.empty()) {
+                    ui.settings.graphics.furSheen = std::clamp(std::atoi(args[0].c_str()), 0, 2);
+                    storeSettings();
+                }
+                static const char* const kNames[3] = {"mate", "satinado", "brillante"};
+                return std::string("Brillo del pelaje: ") + kNames[std::clamp(ui.settings.graphics.furSheen, 0, 2)];
+            });
+            engine.Commands().Add("pelotextura", "prototipo: pelotextura <si | no> [capas 6-24] [aletas si | no]: pelaje de textura: solo capas (mas, y largas en mejillas y gola), sin mechones ni tiras", [&](const CommandRegistry::Args& args) -> std::string {
+                if (!args.empty()) {
+                    ui.settings.furStyle = args[0] == "si" || args[0] == "1" ? std::max(ui.settings.furStyle, 1) : 0;
+                    storeSettings();
+                }
+                if (args.size() > 1) SetAvatarFurTexturedLayers(std::atoi(args[1].c_str()));
+                if (args.size() > 2) SetAvatarFurFins(args[2] == "si" || args[2] == "1");
+                return std::string("Pelaje de textura: ") + (ui.settings.furStyle > 0 ? "sí" : "no") + ", " + std::to_string(AvatarFurTexturedLayers()) + " capas, aletas " +
+                       (AvatarFurFins() ? "sí" : "no");
+            });
+            engine.Commands().Add("contornopelo", "pelaje de textura: contornopelo <suave | picos>: el contorno con hebras suaves o con picos de dibujo", [&](const CommandRegistry::Args& args) -> std::string {
+                if (!args.empty()) {
+                    ui.settings.furStyle = args[0] == "picos" || args[0] == "1" ? 2 : 1;
+                    storeSettings();
+                }
+                return std::string("Contorno del pelaje: ") + (ui.settings.furStyle == 2 ? "picos" : "suave");
+            });
+            engine.Commands().Add("mechones3d", "prototipo: mechones3d <si | interp | no>: los mechones largos (mejillas, gola, melena) como tubos 3D macizos en vez de tarjetas; interp, con hijos interpolados entre guias", [&](const CommandRegistry::Args& args) -> std::string {
+                if (!args.empty()) {
+                    SetAvatarFurSolid(args[0] == "si" || args[0] == "1" || args[0] == "interp");
+                    SetAvatarFurInterpolated(args[0] == "interp");
+                }
+                return std::string("Mechones 3D: ") + (!AvatarFurSolid() ? "no" : AvatarFurInterpolated() ? "sí, con hijos interpolados" : "sí");
+            });
+            engine.Commands().Add("pelocuidado", "pelaje cuidado de los hibridos: pelocuidado <si | no>: mechones cortos peinados y parejos y menos pelos sueltos", [&](const CommandRegistry::Args& args) -> std::string {
+                if (!args.empty()) {
+                    ui.settings.furGroomed = args[0] == "si" || args[0] == "1";
+                    storeSettings();
+                }
+                return std::string("Pelaje cuidado: ") + (ui.settings.furGroomed ? "sí" : "no");
             });
             engine.Commands().Add("rig", "pruebas: rig <off | reposo | saludo | caminar | ciclo | mezcla <0-1> | ik | noik | giro <rad> | distancia <m> | parar [s] | seguir>: maniqui de prueba con piel por huesos delante de la camara", [&](const CommandRegistry::Args& args) -> std::string {
                 RigTestState& rig = RigTest();
@@ -1023,6 +1399,45 @@ int Run(Options options) {
                 if (a == "parar") { rig.frozen = true; rig.freezeAt = args.size() > 1 ? number(0.0f) : -1.0f; return "Rig: animacion parada"; }
                 if (a == "seguir") { rig.frozen = false; rig.freezeAt = -1.0f; return "Rig: animacion en marcha"; }
                 return "Rig: no conozco «" + a + "»";
+            });
+            engine.Commands().Add("capaspelo", "pruebas: capaspelo <0-12 | auto>: cuantas capas de pelaje se dibujan (auto, segun la distancia)", [&](const CommandRegistry::Args& args) -> std::string {
+                if (!args.empty()) ForceFurLayers(args[0] == "auto" ? -1 : std::clamp(std::atoi(args[0].c_str()), 0, kFurLayers));
+                return "Capas de pelaje: " + (args.empty() || args[0] == "auto" ? std::string("según la distancia") : args[0]);
+            });
+            engine.Commands().Add("pelaje", "pelaje de tu aspecto: pelaje <largo> <masificacion> <espesos> <canosos> <oscuros> [paso: nitido | difuminado | 0-100] (0-100; largo 50 es el de la raza)", [&](const CommandRegistry::Args& args) -> std::string {
+                AvatarLook look = ui.settings.look;
+                std::uint8_t* const values[5] = {&look.furLength, &look.furClump, &look.furThick, &look.furGrizzle, &look.furDark};
+                for (std::size_t k = 0; k < args.size() && k < 5; ++k) *values[k] = static_cast<std::uint8_t>(std::clamp(std::atoi(args[k].c_str()), 0, 100));
+                if (args.size() > 5) {
+                    // De 0 (nitido) a 100 (muy difuminado); «nitido» y «difuminado» son 0 y 60.
+                    look.coatBlend = static_cast<std::uint8_t>(args[5] == "nitido" ? 0 : args[5] == "difuminado" ? 60 : std::clamp(std::atoi(args[5].c_str()), 0, 100));
+                }
+                if (!args.empty()) applyLook(look);
+                const AvatarLook& l = ui.settings.look;
+                char text[200];
+                std::snprintf(text, sizeof(text), "Pelaje: largo %d (x%.2f), masificación %d, espesos %d, canosos %d, oscuros %d, paso %s", l.furLength, CoatLengthFactor(l), l.furClump, l.furThick, l.furGrizzle,
+                              l.furDark, l.coatBlend == 0 ? "nítido" : (std::to_string(l.coatBlend) + " de difuminado").c_str());
+                return text;
+            });
+            engine.Commands().Add("marcas", "marcas de tu aspecto: marcas <0-8> [color: 0-7 de la paleta | rrggbb] [grosor 0-100] [zona clara 0-100] (0 ninguna, 1 rayas, 2 manchas, 3 antifaz, 4 degradado, 5 tribales, 6 luminiscentes, 7 tigre, 8 atigrado; grosor 50 el del dibujo; zona clara 0 sin ella, 50 crema, 100 blanca)", [&](const CommandRegistry::Args& args) -> std::string {
+                AvatarLook look = ui.settings.look;
+                if (!args.empty()) look.marks = static_cast<AvatarMarks>(std::clamp(std::atoi(args[0].c_str()), 0, static_cast<int>(AvatarMarks::Count) - 1));
+                if (args.size() > 1) {
+                    if (args[1].size() == 6) {  // rrggbb
+                        const unsigned long rgb = std::strtoul(args[1].c_str(), nullptr, 16);
+                        look.markRgb = {static_cast<std::uint8_t>(rgb >> 16), static_cast<std::uint8_t>(rgb >> 8), static_cast<std::uint8_t>(rgb)};
+                    } else {
+                        look.markColor = static_cast<std::uint8_t>(std::clamp(std::atoi(args[1].c_str()), 0, kPaletteSize - 1));
+                        look.markRgb = PaletteColor(AvatarPaint::Marks, look.markColor);
+                    }
+                }
+                if (args.size() > 2) look.markWidth = static_cast<std::uint8_t>(std::clamp(std::atoi(args[2].c_str()), 0, 100));
+                if (args.size() > 3) look.lightTone = static_cast<std::uint8_t>(std::clamp(std::atoi(args[3].c_str()), 0, 100));
+                if (!args.empty()) applyLook(look);
+                const AvatarLook& l = ui.settings.look;
+                char text[160];
+                std::snprintf(text, sizeof(text), "Marcas: %s, color %02x%02x%02x, grosor %d, zona clara %d", Name(l.marks), l.markRgb[0], l.markRgb[1], l.markRgb[2], l.markWidth, l.lightTone);
+                return text;
             });
             engine.Commands().Add("armadura", "desbloquea armaduras del tripulante: armadura [todas | <0-5>]", [&](const CommandRegistry::Args& args) -> std::string {
                 if (!args.empty()) {
@@ -1281,6 +1696,10 @@ int Run(Options options) {
                         session.Apply(Order(C::WalkAboard));
                         syncMouse();
                         break;
+                    case T::FurCard:
+                        if (a.system == 1) ui.avatarDrag = 1000 + a.value;  // arrastrando una barra: se suelta como las del aspecto
+                        cardAction(static_cast<FurCardField>(a.value), a.index);
+                        break;
                     case T::Look: {
                         AvatarLook look = ui.settings.look;
                         const int v = a.index;
@@ -1328,6 +1747,11 @@ int Run(Options options) {
                         switch (static_cast<AvatarField>(a.value)) {
                             case AvatarField::Build: ApplyBuild(look, static_cast<AvatarBuild>(below(AvatarBuild::Count))); break;
                             case AvatarField::ResetPart: {
+                                if (v >= 10) {  // un apartado de la cara: sus rasgos, al medio
+                                    const int face = std::clamp(v - 10, 0, static_cast<int>(AvatarPart::Count) - 1);
+                                    for (int i = static_cast<int>(kFaceSliders[face][0]); i < static_cast<int>(kFaceSliders[face][1]); ++i) look.body[static_cast<std::size_t>(i)] = 50;
+                                    break;
+                                }
                                 AvatarLook plain = look;
                                 ApplyBuild(plain, look.build);
                                 const int part = below(AvatarPart::Count);
@@ -1355,7 +1779,24 @@ int Run(Options options) {
                             case AvatarField::Wrinkles: look.wrinkles = static_cast<AvatarWrinkles>(below(AvatarWrinkles::Count)); break;
                             case AvatarField::Brows: look.brows = static_cast<AvatarBrows>(below(AvatarBrows::Count)); break;
                             case AvatarField::Marks: look.marks = static_cast<AvatarMarks>(below(AvatarMarks::Count)); break;
-                            case AvatarField::MarkColor: look.markColor = static_cast<std::uint8_t>(below(kPaletteSize)); break;
+                            case AvatarField::MarkColor:
+                                look.markColor = static_cast<std::uint8_t>(below(kPaletteSize));
+                                look.markRgb = PaletteColor(AvatarPaint::Marks, look.markColor);
+                                break;
+                            case AvatarField::MarkHue:
+                            case AvatarField::MarkSaturation:
+                            case AvatarField::MarkValue: {
+                                // El color libre: se cambia una de las tres y las otras dos siguen como estaban.
+                                float hue = 0.0f, saturation = 0.0f, value = 0.0f;
+                                RgbToHsv(look.markRgb, hue, saturation, value);
+                                if (static_cast<AvatarField>(a.value) == AvatarField::MarkHue) hue = static_cast<float>(std::clamp(v, 0, 360));
+                                else if (static_cast<AvatarField>(a.value) == AvatarField::MarkSaturation) saturation = static_cast<float>(std::clamp(v, 0, 100)) / 100.0f;
+                                else value = static_cast<float>(std::clamp(v, 0, 100)) / 100.0f;
+                                look.markRgb = HsvToRgb(hue, saturation, value);
+                                break;
+                            }
+                            case AvatarField::MarkWidth: look.markWidth = static_cast<std::uint8_t>(std::clamp(v, 0, 100)); break;
+                            case AvatarField::LightTone: look.lightTone = static_cast<std::uint8_t>(std::clamp(v, 0, 100)); break;
                             case AvatarField::Hat: look.hat = static_cast<AvatarHat>(below(AvatarHat::Count)); break;
                             case AvatarField::Outfit: look.outfit = static_cast<AvatarOutfit>(below(AvatarOutfit::Count)); break;
                             case AvatarField::Armor: {
@@ -1365,6 +1806,12 @@ int Run(Options options) {
                                 break;
                             }
                             case AvatarField::HairLockReset: look.locks[static_cast<std::size_t>(below(kHairLocks))] = HairLock{}; break;
+                            case AvatarField::FurLength: look.furLength = static_cast<std::uint8_t>(std::clamp(v, 0, 100)); break;
+                            case AvatarField::FurClump: look.furClump = static_cast<std::uint8_t>(std::clamp(v, 0, 100)); break;
+                            case AvatarField::FurThick: look.furThick = static_cast<std::uint8_t>(std::clamp(v, 0, 100)); break;
+                            case AvatarField::FurGrizzle: look.furGrizzle = static_cast<std::uint8_t>(std::clamp(v, 0, 100)); break;
+                            case AvatarField::FurDark: look.furDark = static_cast<std::uint8_t>(std::clamp(v, 0, 100)); break;
+                            case AvatarField::CoatBlend: look.coatBlend = static_cast<std::uint8_t>(std::clamp(v, 0, 100)); break;
                             case AvatarField::Tab:
                             case AvatarField::Scene:
                             case AvatarField::Part:
@@ -1389,7 +1836,11 @@ int Run(Options options) {
                         break;
                     case T::Quality:
                         ui.settings.quality = static_cast<GraphicsQuality>(std::clamp(a.value, 0, static_cast<int>(GraphicsQuality::Count) - 1));
-                        ui.settings.graphics = OptionsOf(ui.settings.quality);
+                        {
+                            const int sheen = ui.settings.graphics.furSheen;  // es de gusto: ninguna calidad lo cambia
+                            ui.settings.graphics = OptionsOf(ui.settings.quality);
+                            ui.settings.graphics.furSheen = sheen;
+                        }
                         storeSettings();
                         break;
                     case T::Graphics: {
@@ -1409,6 +1860,10 @@ int Run(Options options) {
                             case GraphicsOption::AmbientOcclusion: g.ambientOcclusion = !g.ambientOcclusion; break;
                             case GraphicsOption::PlanetBake: g.planetBake = std::clamp(a.index, 0, 3); break;
                             case GraphicsOption::BakeDistance: g.bakeDistance = std::clamp(a.index, 0, 3); break;
+                            case GraphicsOption::Fur: g.fur = std::clamp(a.index, 0, 1); break;
+                            case GraphicsOption::FurSheen: g.furSheen = std::clamp(a.index, 0, 2); break;
+                            case GraphicsOption::FurGroomed: ui.settings.furGroomed = !ui.settings.furGroomed; break;
+                            case GraphicsOption::FurStyle: ui.settings.furStyle = std::clamp(a.index, 0, 2); break;
                         }
                         storeSettings();
                         break;
@@ -1423,6 +1878,10 @@ int Run(Options options) {
                         break;
                     case T::UiVolume:
                         ui.settings.uiVolume = std::clamp(a.value * 25, 0, 100);
+                        storeSettings();
+                        break;
+                    case T::MusicVolume:
+                        ui.settings.musicVolume = std::clamp(a.value * 25, 0, 100);
                         storeSettings();
                         break;
                     case T::SetUiStyle: {
@@ -1734,6 +2193,16 @@ int Run(Options options) {
                 const bool scanningNow = session.Scanning();
                 if (wasScanning && !scanningNow) sounds.Stop(UiSound::RadarScan);
                 wasScanning = scanningNow;
+                // La musica: el menu, la exploracion o el combate; en silencio si la nave se pierde. En la pausa baja.
+                {
+                    MusicTrack track = MusicTrack::Explore;
+                    if (ui.screen == HudScreen::Menu) track = MusicTrack::Menu;
+                    else if (session.Phase() == GamePhase::GameOver || session.Phase() == GamePhase::Exploding) track = MusicTrack::None;
+                    else if (session.FocusInCombat()) track = MusicTrack::Combat;
+                    music.SetTrack(track);
+                    music.SetDucked(ui.screen == HudScreen::Paused);
+                    music.Update(frameSeconds);
+                }
                 // En la silla se gobierna respecto a la proa, mire donde mire la cabeza; la camara de
                 // persecucion no cuenta, porque no se ve.
                 controls.view = seated ? Quatd{} : viewOrbit;
@@ -1939,6 +2408,7 @@ int Run(Options options) {
                 ui.mouseDown = simulatedClick;
                 if (!simulated) ui.mouseDown = (SDL_GetMouseState(&mouseX, &mouseY) & SDL_BUTTON_LMASK) != 0;
                 // Soltada la barra (o fuera del editor), el aspecto que ha quedado se guarda y se envia.
+                if (!ui.mouseDown) cardDragging = 0;
                 if (ui.avatarDrag >= 0 && (!ui.mouseDown || ui.page != MenuPage::Avatar)) {
                     ui.avatarDrag = -1;
                     applyLook(ui.settings.look);
@@ -2075,6 +2545,19 @@ int Run(Options options) {
                     }
                 }
 
+                // En el anillo (Recorrido.h): se anda por el vestibulo y el apartamento; el ojo es el del avatar, que
+                // va en los ejes del anillo (x = X del apartamento, y arriba, z = Y). Al volver al casco, se sale.
+                const bool inRing = session.InRing() && assets.apartment;
+                if (inRing) {
+                    const eps::HumanoidState& me = session.Player();
+                    apartmentOn = true;
+                    apartmentView.eye = {me.position.x, -(me.position.y + session.PersonRules().eyeHeight), me.position.z};
+                    apartmentView.yawDegrees = me.yaw * 180.0 / std::numbers::pi;
+                    apartmentView.pitchDegrees = -me.pitch * 180.0 / std::numbers::pi;
+                } else if (wasInRing) {
+                    apartmentOn = false;
+                }
+                wasInRing = inRing;
                 if (apartmentOn && assets.apartment && std::getenv("EPS_APTO_FEED")) {
                     // Pruebas: en pantalla, lo que ve la camara del ventanal (a la resolucion de la pantalla).
                     Camera outside = apartmentView.WindowCamera(layer, ui.clock, width, height);
@@ -2207,6 +2690,14 @@ int Run(Options options) {
                 // El editor de aspecto: el tripulante de Blender, girando despacio, en la vista 3. En el
                 // holograma brilla en cian y deja ver lo de detras; en el puente, con su luz y sus colores.
                 ui.avatarImage = nullptr;
+                ui.avatarMarkers.clear();
+                // La pagina TARJETAS pide a la malla de la piel (para apuntar) y su propia camara.
+                FurCardEdit().active = (ui.screen == HudScreen::Menu || ui.screen == HudScreen::Paused) && ui.page == MenuPage::Avatar && ui.avatarTab == AvatarTab::Hair &&
+                                       ui.avatarHairPage == AvatarHairPage::Cards;
+                if (!cardsFile.empty() && cardsSavedRevision != FurCardsRevision()) {
+                    SaveFurCards(cardsFile);
+                    cardsSavedRevision = FurCardsRevision();
+                }
                 if ((ui.screen == HudScreen::Menu || ui.screen == HudScreen::Paused) && ui.page == MenuPage::Avatar && CurrentAvatarRig()) {
                     backend.ViewTexture(kAvatarView, kAvatarViewPx, kAvatarViewPx);
                     const std::uint64_t key = AvatarModelKey(ui.settings.look);
@@ -2216,9 +2707,16 @@ int Run(Options options) {
                         avatarPreview = BuildAvatar(upload, ui.settings.look, "Vista del tripulante");
                         avatarPreviewKey = key;
                     }
+                    if (furSwatch && (!swatchModel || key != swatchKey)) {
+                        if (swatchModel)
+                            for (const ModelPart& part : swatchModel->parts) backend.ReleaseMesh(part.mesh);
+                        swatchModel = BuildFurSwatch(upload, ui.settings.look, "Muestra de pelaje");
+                        swatchKey = key;                    }
+                    const ModelRef& shown = furSwatch && swatchModel ? swatchModel : avatarPreview;
                     const bool holo = ui.avatarScene == AvatarScene::Hologram;
+                    const bool cardEdit = FurCardEdit().active && !furSwatch;  // la camara del editor de tarjetas de pelo
                     Camera view;
-                    view.SetViewport(kAvatarViewPx, kAvatarViewPx, avatarZoom * kAvatarViewPx * 0.5f / std::tan(0.30f), kNearPlaneKm);
+                    view.SetViewport(kAvatarViewPx, kAvatarViewPx, (cardEdit ? FurCardEdit().viewZoom : avatarZoom == 1.0f && ui.avatarTab == AvatarTab::Face && ui.avatarPart != AvatarPart::General ? 3.2f : avatarZoom) * kAvatarViewPx * 0.5f / std::tan(0.30f), kNearPlaneKm);
                     FramePacket& a = avatarPacket;
                     a.frameNumber = rendered;
                     a.time = ui.clock;
@@ -2241,14 +2739,38 @@ int Run(Options options) {
                     // Mira a +Z como la camara: se le da media vuelta para verle de frente.
                     // En el apartado de la columna se pone de perfil, que es como se ven las curvas.
                     const bool profile = ui.avatarTab == AvatarTab::Body && ui.avatarPart == AvatarPart::Spine;
-                    const float yaw = avatarTurn ? 3.14159265f + *avatarTurn : 3.14159265f + (profile ? 1.5707963f : 0.0f) + (profile ? 0.15f : 0.45f) * std::sin(static_cast<float>(ui.clock) * 0.35f);
-                    const Quatf turn = Quatf::FromAxisAngle({0, 1, 0}, yaw);
+                    const float yaw = cardEdit ? 3.14159265f + FurCardEdit().viewYaw * 0.0174532925f : avatarTurn ? 3.14159265f + *avatarTurn : 3.14159265f + (profile ? 1.5707963f : 0.0f) + (profile ? 0.15f : 0.45f) * std::sin(static_cast<float>(ui.clock) * 0.35f);
+                    // La muestra: girada en Y e inclinada en X, centrada a 1 m (cabe entera en la vista; «enfoque» acerca).
+                    const Quatf turn = furSwatch && swatchModel ? Quatf::FromAxisAngle({0, 1, 0}, 3.14159265f + swatchYaw) * Quatf::FromAxisAngle({1, 0, 0}, swatchPitch)
+                                                                : Quatf::FromAxisAngle({0, 1, 0}, yaw);
                     const float tall = ui.settings.look.heightCm / 100.0f;
                     // La vista abarca 0,62 veces la distancia: cabe de pies a orejas, con margen.
-                    const Vec3f feet{0.0f, avatarFocus > 0.0f ? avatarFocus : tall * 0.5f + 0.06f, (tall + 0.5f) / 0.62f};
+                    // En los rasgos de la cara, la vista se acerca a la cabeza (si no hay un enfoque de prueba).
+                    const bool faceClose = avatarZoom == 1.0f && ui.avatarTab == AvatarTab::Face && ui.avatarPart != AvatarPart::General;
+                    // Las orejas de la liebre pasan de los 2,1 m: la vista se aleja para que quepan.
+                    const float ears = ui.settings.look.race == AvatarRace::Leporid && !faceClose ? 0.17f : 0.0f;
+                    const Vec3f feet = furSwatch && swatchModel ? Vec3f{0.0f, 0.0f, 1.0f} : Vec3f{0.0f, cardEdit ? tall * FurCardEdit().viewFocus : avatarFocus > 0.0f ? avatarFocus : faceClose ? tall * 0.925f : tall * (0.5f + 0.5f * ears) + 0.06f, (tall * (1.0f + ears) + 0.5f) / 0.62f};
                     const Vec3f light = Normalize(Vec3f{-0.45f, -0.75f, -0.5f});
+                    // Para apuntar con el raton (editor de tarjetas) y para poner un punto en cada tarjeta.
+                    pickFeet = feet;
+                    pickTurn = turn;
+                    pickFocal = view.FocalPx();
+                    pickScale = tall / 1.8f;
+                    if (cardEdit && FurCardEdit().markers) {
+                        const auto spin = turn.ToMatrix();
+                        for (const FurCard& card : FurCards()) {
+                            const Vec3f at = feet + spin.TransformDirection(card.position * pickScale);
+                            if (at.z < 0.05f) continue;
+                            ui.avatarMarkers.push_back({(0.5f * kAvatarViewPx + pickFocal * at.x / at.z) / kAvatarViewPx, (0.5f * kAvatarViewPx + pickFocal * at.y / at.z) / kAvatarViewPx, card.id,
+                                                        card.id == FurCardEdit().selected});
+                        }
+                    }
                     std::uint32_t id = 1;
-                    for (const ModelPart& part : avatarPreview->parts) {
+                    // De cerca van todas las capas de pelaje (salvo que la orden «capaspelo» diga otra cosa); con mechones, la mitad.
+                    const bool tufted = std::any_of(shown->parts.begin(), shown->parts.end(), [](const ModelPart& p) { return IsFurTuftCoat(p.coat) && p.coatMix.b < 63.5f; });  // el de textura, siempre con todas
+                    const int shells = FurShellsShown(FurLayersFor(1.0e4f), tufted);
+                    for (const ModelPart& part : shown->parts) {
+                        if (part.coat.r > 0.5f && part.coat.r < 2.5f && part.coat.g > 0.0f && !FurLayerShown(static_cast<int>(std::lround(part.coat.g * kFurLayers)), shells)) continue;
                         MeshInstance mi;
                         mi.viewPosition = (feet + turn.ToMatrix().TransformDirection(part.position)) * 0.001f;
                         mi.scale = part.scale * 0.001f;
@@ -2275,14 +2797,27 @@ int Run(Options options) {
                         mi.mesh = part.mesh;
                         mi.texture = part.texture;
                         mi.soft = part.soft;
+                        mi.furCovered = part.furCover && FurLayersFor(1.0e4f) >= kFurLayers / 2;
                         mi.blinkSeed = part.blink ? 1.0f : 0.0f;
+                        if (part.coat.r > 0.0f) {
+                            // Pelaje: su mapa de color va en el hueco del horneado, y la humedad de ahora.
+                            mi.bake = part.bake;
+                            mi.surfaceC = {part.coat.r, part.coat.g, part.coat.b, AvatarWetness()};
+                            mi.surfaceB = {AvatarFurSheen(), part.coatMix.r, part.coatMix.g, part.coatMix.b};  // brillo de la hebra y el pelaje del aspecto
+                            mi.surfaceA = {part.coatMark.a, part.coatMark.r, part.coatMark.g, part.coatMark.b};  // a: grosor de las marcas y zona clara
+                        }
+                        if (IsFurTuftCoat(part.coat) && mi.soft) {
+                            MeshInstance solid = SplitFurTuft(mi);
+                            solid.id = id++;
+                            a.meshes.push_back(solid);
+                        }
                         a.meshes.push_back(mi);
                     }
                     std::sort(a.meshes.begin(), a.meshes.end(), [](const MeshInstance& x, const MeshInstance& y) { return x.soft != y.soft ? y.soft : x.mesh != y.mesh ? x.mesh < y.mesh : x.id < y.id; });
                     for (std::uint32_t i = 0; i < a.meshes.size(); ++i) {
                         const MeshInstance& mi = a.meshes[i];
                         if (!a.meshBatches.empty() && a.meshBatches.back().mesh == mi.mesh && a.meshBatches.back().soft == mi.soft) ++a.meshBatches.back().count;
-                        else a.meshBatches.push_back({i, 1, mi.mesh, mi.texture, mi.bake, false, false, mi.glow, mi.soft});
+                        else a.meshBatches.push_back({i, 1, mi.mesh, mi.texture, mi.bake, false, false, mi.glow, mi.soft, FurWritesDepth(mi), mi.furCovered});
                     }
                     backend.RenderView(a, kAvatarView);
                     ui.avatarImage = backend.ViewImage(kAvatarView);
@@ -2290,6 +2825,7 @@ int Run(Options options) {
                 backend.Render(packet);
                 ++rendered;
                 if (lastFrame) running = false;
+                UpdateAvatarWetness(static_cast<float>(realSeconds));
 
                 titleClock += realSeconds;
                 if (titleClock > 0.5) {

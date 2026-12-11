@@ -702,8 +702,8 @@ Como no hay un coste de nave en el código, todo va en múltiplos de **C** (el c
 | Estación de gremio | ×4 respecto a la individual (muy superior, mucho más material) |
 | Composición del coste | 85 % materiales a granel (baratos) y 15 % elementos raros (lo escaso, como acordado en `diseno-combate.md`) |
 | Planos y herramientas | Un paquete consumible cada 5 niveles |
-| Cuota de flotilla | Un porcentaje del coste de ese nivel: flotilla 1 = 5 %, 2 = 10 %, 3 = 20 %, 4 = 40 % |
-| Flotilla | Nivel 1: corvetas. 2: fragatas. 3: cruceros. 4: destructores. La cantidad de naves y su modelo se ajustan empíricamente y llevan un grado de aleatoriedad |
+| Cuota de flotilla | Un porcentaje del coste de ese nivel: flotilla 1 = 5 %, 2 = 10 %, 3 = 20 %, 4 = 40 %, 5 = 60 %, 6 = 80 % (los dos últimos, propuesta del 2026-12-09) |
+| Flotilla | Nivel 1: corvetas. 2: fragatas. 3: cruceros. 4: destructores. 5: acorazados. 6: una capital (buque insignia). La cantidad de naves y su modelo se ajustan empíricamente y llevan un grado de aleatoriedad |
 | Ventana vulnerable | Duración fija de 15 min reales por mejora |
 
 Para ajustarlas con datos, conviene medir cuánto tarda un jugador en reunir una C con sus drones y partir de ahí (objetivo propuesto: nivel 5 en unas horas, nivel 30 en cientos).
@@ -769,9 +769,9 @@ Puntos de partida razonados, no decididos. Anclas del código: depósito de anti
 | Daño con el dueño ausente | 1/10 |
 | Consumo del escudo por unidad de daño absorbida | arena ×2, gases ×1, antimateria ×0,5 (más tecnología, menos material) |
 | Mover una estación | 15 kt de antimateria por salto equivalente a una burbuja de la nave (2,5 × 6 kt) |
-| Flotilla de la facción | nivel 1: 3 corvetas; 2: 3 fragatas; 3: 4 cruceros; 4: 4 destructores; cantidad ±25 % al azar |
+| Flotilla de la facción | nivel 1: 3 corvetas; 2: 3 fragatas; 3: 4 cruceros; 4: 4 destructores; 5: 2 acorazados; 6: 1 capital; cantidad ±25 % al azar (en el nivel 6, siempre 1) |
 | Ataque a estaciones con la baliza inactiva | 2 corvetas por estación y día de invasión |
-| Cuota de flotilla | ver propuesta de arriba (5 %, 10 %, 20 %, 40 % del coste del nivel) |
+| Cuota de flotilla | ver propuesta de arriba (5 %, 10 %, 20 %, 40 %, 60 % y 80 % del coste del nivel) |
 
 Cómo ajustarlas: medir los créditos y kt que gana un jugador por hora real, y mover el precio del granel hasta que lo inicial tarde unos 30 minutos en gastarse.
 

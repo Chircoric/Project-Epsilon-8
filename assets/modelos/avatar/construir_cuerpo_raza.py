@@ -16,11 +16,16 @@
 #      cara ni las manos mas de lo justo (se reducen por separado).
 #   4. Guarda las alturas de las zonas del cuerpo (zona_*) como propiedades, para el exportador.
 # Es repetible: sustituye el objeto si ya existia. No toca el cuerpo humano.
+import os
 import sys
 
 import bpy
 import bmesh
 import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.dont_write_bytecode = True
+from uv_pelaje import uv_caja  # noqa: E402
 
 ESCALA = 1.80          # de 1 de alto (Tripo) a la figura de 1,80 m del juego
 SUELO = 0.029          # los pies del humano de MPFB empiezan aqui
@@ -164,6 +169,9 @@ def main():
     print("  triangulos en la cara:", int((caras[:, 2] >= ZONAS["zona_cabeza"] - 0.02).sum()), "manos:", int(((np.abs(caras[:, 0]) > 0.42) & (caras[:, 2] < 1.5)).sum()), "total", len(me.polygons))
     for p in unido.data.polygons:
         p.use_smooth = True
+    uv_caja(unido.data)  # para el pelaje (uv_pelaje.py)
+    for capa in [c for c in unido.data.uv_layers if c.name != "pelaje"]:
+        unido.data.uv_layers.remove(capa)
     for k, v in ZONAS.items():
         unido[k] = v
     print("final:", len(unido.data.vertices), "vertices", sum(len(p.vertices) - 2 for p in unido.data.polygons), "triangulos")

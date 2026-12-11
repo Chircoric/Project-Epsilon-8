@@ -333,8 +333,8 @@ void FrameBuilder::Build(const FrameInput& input, JobSystem& jobs, FramePacket& 
     for (std::uint32_t i = 0; i < out.meshes.size(); ++i) {
         const MeshInstance& m = out.meshes[i];
         const MeshBatch* last = out.meshBatches.empty() ? nullptr : &out.meshBatches.back();
-        if (last && last->mesh == m.mesh && last->texture == m.texture && last->bake == m.bake && last->foreground == m.foreground && last->doubleSided == m.doubleSided && last->glow == m.glow && last->soft == m.soft) ++out.meshBatches.back().count;
-        else out.meshBatches.push_back({i, 1, m.mesh, m.texture, m.bake, m.foreground, m.doubleSided, m.glow, m.soft});
+        if (last && last->mesh == m.mesh && last->texture == m.texture && last->bake == m.bake && last->foreground == m.foreground && last->doubleSided == m.doubleSided && last->glow == m.glow && last->soft == m.soft && last->furDepth == FurWritesDepth(m) && last->furCovered == m.furCovered) ++out.meshBatches.back().count;
+        else out.meshBatches.push_back({i, 1, m.mesh, m.texture, m.bake, m.foreground, m.doubleSided, m.glow, m.soft, FurWritesDepth(m), m.furCovered});
     }
 
     const auto farFirst = [](const auto& a, const auto& b) { return a.distance > b.distance; };

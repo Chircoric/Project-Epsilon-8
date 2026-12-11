@@ -60,6 +60,7 @@ private:
         eps::Color color;
         float emissive = 0;
         bool window = false, glass = false, lamp = false, water = false;
+        bool hall = false;  // la cornisa de luz del vestibulo del anillo (galeria_anillo.gltf): alumbra desde cuatro puntos
         int fish = -1;   // los koi (rio_pez_*): su numero; nadan por el cauce (centre es su sitio de reposo)
         eps::Vec3f centre;
     };

@@ -39,6 +39,7 @@ from mathutils.kdtree import KDTree
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
 from censura import PUNTAS, coords, pesos_desenfoque  # noqa: E402
+from uv_pelaje import uv_caja  # noqa: E402
 
 AQUI = os.path.dirname(os.path.abspath(bpy.data.filepath or __file__))
 DESTINO = os.path.normpath(os.path.join(AQUI, "..", "..", "..", "game", "assets", "modelos", "avatar.bin"))
@@ -53,11 +54,19 @@ AMOLDADO = ("armadura_", "ropa_")
 RIGIDO = ("mochila", "tanques", "cola_")
 # Con textura (llevan su UV) y pegado a la cara: siguen todas las formas, tambien las de la cara y el craneo.
 TEXTURADO = ("ojos", "iris", "pestanas_", "cejas_")
+# Tiras de pelo largo (hair cards: gola, mejillas, punta de la cola; el LEEME.md dice como hacerlas): salen con su UV (el atlas
+# lo pone el juego, imagen vacia) y siguen todas las formas del cuerpo, como lo texturado. Si el .bin trae alguna, el juego
+# usa esas en lugar de las que genera solo (GameModels.cpp). Nombre: cards_gola, cards_mejillas, cards_cola...
+CARDS = ("cards_",)
+# Lo que lleva pelaje por capas (el juego dibuja capas de hebras sobre ellos): llevan una UV de caja (uv_pelaje.py).
+PELUDO = ("cola_", "orejas_")
 VECINOS = 24
 
 
 def del_cuerpo(nombre):
     """Las formas que cambian el cuerpo (no las de la cara ni las del craneo)."""
+    if nombre.startswith("rasgo_"):  # los rasgos de la cara: solo la cara y lo pegado a ella (TEXTURADO)
+        return False
     return nombre in ("femenino", "masculino") or nombre.endswith(("_mas", "_menos", "_mas_f", "_mas_m", "_menos_f", "_menos_m"))
 
 
@@ -144,6 +153,8 @@ def zona_cuerpo(c, ob):
     return "brazos"
 
 
+# El orden del atributo "zona" que guarda construir_cuerpos_tripo.py.
+NOMBRES_ZONA = ("cabeza", "cuello", "manos", "botas", "cinturon", "piernas", "torso", "brazos")
 PEZONES = {}  # pieza del cuerpo -> indices (en la pieza) de las puntas del pecho, si las lleva
 
 
@@ -253,11 +264,12 @@ for ob in sorted(bpy.data.objects, key=lambda o: o.name):
         me = ob.data
         me.calc_loop_triangles()
         zonas = {}
+        marcadas = me.attributes.get("zona")  # los de construir_cuerpos_tripo.py la traen por cara
         for t in me.loop_triangles:
-            zonas.setdefault(zona_cuerpo(t.center, ob), []).append(t)
+            zonas.setdefault(NOMBRES_ZONA[marcadas.data[t.polygon_index].value] if marcadas else zona_cuerpo(t.center, ob), []).append(t)
         borroso = pesos_desenfoque(np.array([v.co[:] for v in me.vertices]))
         for z, tris in sorted(zonas.items()):
-            piezas.append(pieza("cabeza_" + raza if z == "cabeza" else "cuerpo_" + z + "_" + raza, ob, tris, borroso))
+            piezas.append(pieza("cabeza_" + raza if z == "cabeza" else "cuerpo_" + z + "_" + raza, ob, tris, borroso, con_uv=True))
     elif ob.data.shape_keys:
         piezas.append(pieza(ob.name, ob))
     else:
@@ -266,14 +278,22 @@ for ob in sorted(bpy.data.objects, key=lambda o: o.name):
         tmp = bpy.data.meshes.new_from_object(ev)
         tmp.transform(ob.matrix_world)
         tmp_ob = bpy.data.objects.new("_tmp", tmp)
-        con_uv = ob.name.startswith(TEXTURADO)
+        con_uv = ob.name.startswith(TEXTURADO + PELUDO + CARDS)
+        if ob.name.startswith(PELUDO):
+            # Con la UV unica de la herramienta de cobertura (tools/cobertura/aplicar_atlas.py), esa: el juego lee con ella
+            # los mapas de pelaje y repite las hebras sobre ella. Si no, la de caja de siempre.
+            if "atlas" in tmp.uv_layers:
+                tmp.uv_layers.active = tmp.uv_layers["atlas"]
+            else:
+                uv_caja(tmp)
         nombre, pos, nor, idx, formas, _, textura = pieza(ob.name, tmp_ob, con_uv=con_uv)
         if con_uv:
             # En el mismo orden que pieza(): un vertice por cada UV distinta.
             tmp.calc_loop_triangles()
             capa = tmp.uv_layers.active.data
             orden = list(dict.fromkeys((vi, (round(capa[lz].uv[0], 6), round(1.0 - capa[lz].uv[1], 6))) for t in tmp.loop_triangles for vi, lz in zip(t.vertices, t.loops)))
-            formas = heredar(ob.name, [tmp.vertices[vi].co.copy() for vi, _ in orden], todas=True)
+            posiciones = [tmp.vertices[vi].co.copy() for vi, _ in orden]
+            formas = heredar(ob.name, posiciones, todas=True) if ob.name.startswith(TEXTURADO + CARDS) else heredar(ob.name, posiciones) if ob.name.startswith(RIGIDO) else []
             piezas.append((ob.name, pos, nor, idx, formas, [None, None], textura))
             bpy.data.objects.remove(tmp_ob)
             bpy.data.meshes.remove(tmp)

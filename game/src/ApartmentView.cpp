@@ -96,6 +96,8 @@ void ApartmentView::UploadParts(const ApartmentAsset& asset) {
     for (const ImportedPart& ip : asset.parts) {
         if (ip.mesh.vertices.empty() || ip.mesh.indices.empty()) continue;
         if (ip.material.find("blindaje") != std::string::npos) continue;  // las puertas de acero son de la nave
+        // la puerta de la entreplanta y la hoja de la del vestibulo, abiertas: el apartamento da al vestibulo del anillo
+        if (ip.name == "puerta_entrada" || ip.name.rfind("gal_apto_1_hoja", 0) == 0) continue;
         Part p;
         if (ip.name == "ventanal") {
             // Visto desde dentro, X crece hacia la izquierda: la imagen de la camara va con u al reves.
@@ -111,6 +113,12 @@ void ApartmentView::UploadParts(const ApartmentAsset& asset) {
         p.glass = ip.material == "apto_baranda" || ip.material == "apto_vidrio_filtro" || ip.material == "apto_vidrio_rio";
         p.water = ip.material == "apto_agua";
         p.lamp = ip.material == "apto_luz" && ip.emissive > 0.05f;
+        // el vestibulo del anillo (galeria_anillo.gltf): la cornisa de luz y una franja del techo del pasillo
+        if (ip.name.rfind("gal_", 0) == 0 && ip.emissive > 0.05f && ip.name.find("marco") == std::string::npos &&
+            (ip.name.find("cornisa_luz") != std::string::npos || ip.name.find("luz_techo_0.") != std::string::npos)) {
+            p.lamp = p.hall = true;
+            p.color = {1.0f, 0.85f, 0.65f, 1.0f};  // la luz calida de Blender (su color base es el de la pieza apagada)
+        }
         if (ip.name.rfind("rio_pez", 0) == 0) p.fish = fishCount++;
         Vec3f low = ip.mesh.vertices[0].position, high = low;
         for (const MeshVertex& v : ip.mesh.vertices) {
@@ -174,6 +182,7 @@ void ApartmentView::Build(const GameLayer& layer, const ApartmentAsset& asset, d
     out.spheres.clear();
     out.lines.clear();
     out.craters.clear();
+    out.bones.clear();
     out.nebulae.clear();
     out.blackHoles.clear();
     out.starLights.clear();
@@ -182,7 +191,6 @@ void ApartmentView::Build(const GameLayer& layer, const ApartmentAsset& asset, d
     out.hasMiniature = false;
 
     // --- La estrella, vista desde la sala: entra si cae del lado del ventanal (-Z) y las puertas estan abiertas.
-    out.bones.clear();
     const Quatd toWorld = layer.ApartmentRotation(time);
     const SceneLight sun = layer.WorldLight(layer.ApartmentPoint({5.0, -2.0, 0.0}, time));
     const Vec3d toStar = Normalize(toWorld.Conjugate().ToMatrix().TransformDirection(Vec3d(sun.direction)));
@@ -338,6 +346,17 @@ void ApartmentView::Build(const GameLayer& layer, const ApartmentAsset& asset, d
         l.viewPosition = view.TransformDirection((p->centre + Vec3f{0, 0.15f, 0} - Vec3f(eye)) * kM);
         l.range = 10.0f * kM;
         l.color = {p->color.r * 2.6f, p->color.g * 2.4f, p->color.b * 2.0f, 1.0f};
+        if (p->hall) {
+            // el vestibulo del anillo mide 14 x 9 m: su cornisa alumbra desde cuatro puntos, bajo el techo
+            for (const Vec3f d : {Vec3f{-3.0f, 0.4f, -4.0f}, Vec3f{3.0f, 0.4f, -4.0f}, Vec3f{-3.0f, 0.4f, 4.0f}, Vec3f{3.0f, 0.4f, 4.0f}}) {
+                PointLight h = l;
+                h.viewPosition = view.TransformDirection((p->centre + d - Vec3f(eye)) * kM);
+                h.range = 8.0f * kM;
+                h.color = {2.4f, 2.0f, 1.5f, 1.0f};
+                out.pointLights.push_back(h);
+            }
+            continue;
+        }
         out.pointLights.push_back(l);
     }
 
@@ -349,7 +368,7 @@ void ApartmentView::Build(const GameLayer& layer, const ApartmentAsset& asset, d
         const MeshInstance& mi = out.meshes[i];
         MeshBatch* last = out.meshBatches.empty() ? nullptr : &out.meshBatches.back();
         if (last && last->mesh == mi.mesh && last->texture == mi.texture && last->glow == mi.glow && last->doubleSided == mi.doubleSided) ++last->count;
-        else out.meshBatches.push_back({i, 1, mi.mesh, mi.texture, mi.bake, false, mi.doubleSided, mi.glow, mi.soft});
+        else out.meshBatches.push_back({i, 1, mi.mesh, mi.texture, mi.bake, false, mi.doubleSided, mi.glow, mi.soft, FurWritesDepth(mi)});
     }
     if (!out.sprites.empty()) out.batches.push_back({0, static_cast<std::uint32_t>(out.sprites.size()), glow_, BlendMode::Additive});
 }

@@ -1,0 +1,12 @@
+Zona recreativa (Nebulosa, Epsilon Infinite)
+============================================
+
+Archivos .blend y renders de esta carpeta: obra original de Chircoric, bajo CC BY-SA 4.0.
+Plantas, piedras, agua y materiales son por procedimiento: no hay nada de terceros ni
+imágenes de textura.
+
+    SPDX-License-Identifier: CC-BY-SA-4.0
+    Copyright (C) 2026 Chircoric
+    Texto legal: LICENSES/CC-BY-SA-4.0.txt del repositorio.
+
+Scripts (.py): son código, bajo AGPL-3.0-only, con su cabecera SPDX.

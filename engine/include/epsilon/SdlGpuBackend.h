@@ -10,6 +10,8 @@
 #pragma once
 
 #include <cstdint>
+#include <chrono>
+#include <future>
 #include <string>
 #include <vector>
 
@@ -20,6 +22,7 @@
 
 struct SDL_Window;
 struct SDL_GPUDevice;
+struct SDL_GPUFence;
 struct SDL_GPUGraphicsPipeline;
 struct SDL_GPUSampler;
 struct SDL_GPUTexture;
@@ -167,7 +170,7 @@ public:
 
 private:
     enum class DepthMode { None, Ignore, Test, TestAndWrite };
-    enum class Blend { Alpha, Additive, Opaque, One, Nebula };
+    enum class Blend { Alpha, Additive, Opaque, One, Nebula, Cover };  // Cover: alfa que acumula cobertura
 
     struct PipelineDesc {
         const unsigned char* vs = nullptr;
@@ -208,6 +211,7 @@ private:
     void DrawAmbientOcclusion(SDL_GPUCommandBuffer* cmd, const FramePacket& frame);
     bool ambientOcclusion_ = false;
     SDL_GPUGraphicsPipeline* aoPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* unpremultiplyPipeline_ = nullptr;  // vistas con fondo transparente
     bool taa_ = false;
     SDL_GPUGraphicsPipeline* taaPipeline_ = nullptr;
     SDL_GPUTexture* taaHistory_[2] = {nullptr, nullptr};
@@ -345,6 +349,7 @@ private:
     SDL_GPUGraphicsPipeline* meshTwoSidedPipeline_ = nullptr;  // con crateres: por un agujero se ve el interior
     SDL_GPUGraphicsPipeline* hologramPipeline_ = nullptr;     // interfaz que se adapta al fondo
     SDL_GPUGraphicsPipeline* meshGlowPipeline_ = nullptr;      // hologramas: suman luz y no tapan
+    SDL_GPUGraphicsPipeline* meshFurPipeline_ = nullptr;       // como la suave, pero escribe profundidad (FurWritesDepth)
     SDL_GPUGraphicsPipeline* meshSoftPipeline_ = nullptr;      // borde suave: se funden por su alfa
     SDL_GPUGraphicsPipeline* nebulaPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* nebulaBlendPipeline_ = nullptr;
@@ -458,8 +463,11 @@ private:
     LocalTile groundPending_;         // la que se esta descargando
     int groundLayer_ = 0;
     eps::GroundGrid ground_;
+    std::future<eps::GroundGrid> groundJob_;   // la integracion, en otro hilo (unos cientos de ms)
+    std::chrono::steady_clock::time_point groundStart_;
     float groundRadius_ = 1.0f;       // km, del planeta de ground_
     std::uint64_t groundKey_ = 0;
+    float groundRefDir_[3] = {0, 0, 1};   // diagnostico: el centro de la primera rejilla del planeta
     float cameraDir_[3] = {0, 0, 1};  // la camara vista desde el planeta de la baldosa
     std::uint64_t cameraKey_ = 0;
     int groundGrids_ = 0;             // diagnostico
@@ -483,6 +491,7 @@ private:
     struct View {
         SDL_GPUTexture* color = nullptr;
         SDL_GPUTexture* depth = nullptr;
+        SDL_GPUTexture* premultiplied = nullptr;  // con fondo transparente se pinta aqui y se divide en color
         int width = 0, height = 0;
         TextureId id = kNoTexture;
         CensorTargets censor;

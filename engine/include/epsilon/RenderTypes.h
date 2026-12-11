@@ -211,6 +211,7 @@ struct MeshInstance {
     bool doubleSided = false;    // se ve por dentro: hace falta cuando un agujero deja ver el interior
     bool glow = false;           // holograma: suma su luz a lo de detras sin taparlo (lo negro no se ve)
     bool soft = false;           // borde suave (cejas, pestanas): se funde por su alfa, tras lo opaco y sin escribir profundidad
+    bool furCovered = false;     // piel censurada tapada ahora mismo por su pelaje: sin desenfoque (por defecto, se desenfoca)
     // Parpadeo: > 0, la malla lleva en v2 cuanto se mueve cada vertice al cerrar los parpados (Y y Z en dos
     // mitades de 16 bits; ver PackBlink) y parpadea con esta semilla. Todas las piezas de un tripulante llevan la
     // misma, para que cierren a la vez. 0: nada.
@@ -218,10 +219,19 @@ struct MeshInstance {
     // Superficie propia de un asteroide con variante (PlanetColor.h, lote 4); x = 0 si no la tiene.
     // surfaceA: estilo (1 metal, 2 basalto, 3 sales) y color oscuro; surfaceB: color claro y parametro 0;
     // surfaceC: parametros 1 y 2, semilla y nada.
+    // Sin asteroide (surfaceA.x = 0), surfaceC es el pelaje de un hibrido (ModelPart::coat): tipo, altura de la capa,
+    // repeticiones de la hebra por unidad de UV y humedad; surfaceB.x, cuanto brilla la hebra (0 mate, 1 todo); surfaceB.yzw,
+    // ModelPart::coatMix; y surfaceA.yzw, el color de las marcas (ModelPart::coatMark).
     Color surfaceA{0, 0, 0, 0};
     Color surfaceB{0, 0, 0, 0};
     Color surfaceC{0, 0, 0, 0};
 };
+
+// Las capas del pelaje de textura (surfaceC: capa; surfaceB.w con +64) se funden por su alfa, pero escriben profundidad: son
+// mechones opacos y tienen que tapar lo que hay detras (el brazo, el pelo del torso), se dibuje antes o despues.
+inline bool FurWritesDepth(const MeshInstance& m) {
+    return m.soft && !m.glow && m.surfaceA.r < 0.5f && m.surfaceC.r > 0.5f && m.surfaceC.r < 2.5f && m.surfaceC.g > 0.0f && m.surfaceB.a >= 63.5f;
+}
 
 struct MeshBatch {
     std::uint32_t first = 0, count = 0;
@@ -232,6 +242,8 @@ struct MeshBatch {
     bool doubleSided = false;
     bool glow = false;
     bool soft = false;
+    bool furDepth = false;  // FurWritesDepth
+    bool furCovered = false;  // MeshInstance::furCovered
 };
 
 // Una estrella cercana vista a traves de la niebla: la dispersa, ilumina y, de cerca, enseña su corona.
@@ -357,10 +369,10 @@ struct FramePacket {
     std::vector<MeshInstance> meshes;       // agrupadas por malla y textura
     std::vector<MeshBatch> meshBatches;
     std::vector<MeshCrater> craters;        // los de cada malla: MeshInstance::craterFirst
+    std::vector<BoneMatrix> bones;          // paletas de piel: MeshInstance::boneFirst
     std::vector<PointLight> pointLights;    // lamparas; de mas de kMaxPointLights, cuentan las mas cercanas
     std::vector<NebulaInstance> nebulae;    // de atras hacia adelante
     std::vector<BlackHoleInstance> blackHoles;  // de atras hacia adelante
-    std::vector<BoneMatrix> bones;          // paletas de piel: MeshInstance::boneFirst
     PostSettings post;
     FrameStats stats;
 

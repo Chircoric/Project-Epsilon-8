@@ -11,7 +11,7 @@ El avatar come, duerme y se entrena. Cuidarlo da ventajas en la nave y a pie, y 
 | Pieza | Estado |
 |---|---|
 | Sub capitanes NPC (los «comandantes») | Diseñados en [multijugador.md](multijugador.md) §8, regla 21. Desde F1, **cada nave tiene uno** que aplica sus mejoras cuando manda (`Crew.h`). No hay reclutamiento ni subida de sus estadísticas |
-| Salas de las naves en el juego (`MakeShipDeck`) | Dron: solo camarote. Corveta: camarote y comedor. Fragata en adelante: además enfermería, y almacén según el tamaño |
+| Salas de las naves en el juego (`MakeShipDeck`) | **Hoy:** dron, solo camarote; corveta, camarote y comedor; fragata en adelante, además enfermería y almacén según el tamaño. **Decidido el 2026-12-09** (`docs/naves/00-familia-humana.md`): el dron no tiene interior y los camarotes pasan al anillo en todas las clases; en el casco quedan comedor, enfermerías, almacén, armería y reposo temporal (pendiente en el código) |
 | Salas en Blender, sin exportar al juego | Apartamento, cafetería con expendedoras animadas, hospital y raciones (`assets/modelos/pasillo`) |
 | Gimnasio | No existe, ni en naves ni en estaciones |
 | Estación principal (nivel 2) | Solo planificada ([plan](plan-estacion-nivel-2.md)) |

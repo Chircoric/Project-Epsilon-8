@@ -279,6 +279,25 @@ def torretas():
         f(nombre, s)
     return RAIZ
 
+# Familia pequeña (docs/naves/01-corveta.md, apartado 6): zócalo de 16 m en vez de 36, para el dron y la
+# corveta. Mismos prefijos y la misma gramática cuadrada, solo los tipos que admiten (sin espinal ni
+# pesadas). Se genera sola con construir_torretas_pequenas.py y va a torretas_pequenas.gltf.
+ESCALA_PEQUENA = 16.0 / 36.0
+TORRETAS_PEQUENAS = [
+    ("defensa_puntual", defensa_puntual, ESCALA_PEQUENA),
+    ("coilgun_ligera", coilgun, ESCALA_PEQUENA),
+    ("railgun360_ligera", railgun360, ESCALA_PEQUENA),
+    ("misiles_ligera", bahia_misiles, ESCALA_PEQUENA),
+    ("nuclear_ligera", nuclear, ESCALA_PEQUENA),
+]
+
+def torretas_pequenas():
+    global RAIZ
+    RAIZ = coleccion("Torretas_Pequenas")
+    for nombre, f, s in TORRETAS_PEQUENAS:
+        f(nombre, s)
+    return RAIZ
+
 # ---------------------------------------------------------------- naves alienígenas
 # Formas continuas, sin una sola arista recta: secciones elípticas que se estrechan, cuchillas que
 # barren hacia delante y cristales encendidos.
@@ -464,13 +483,19 @@ def exportar(coleccion_nombre, archivo):
     print("Exportado", archivo)
 
 materiales_combate()
-torretas()
-alien_dron()
-alien_corveta()
-alien_fragata()
-if EXPORTAR:
-    exportar("Torretas", "torretas.gltf")
-    exportar("Alien_Dron", "alien_dron.gltf")
-    exportar("Alien_Corveta", "alien_corveta.gltf")
-    exportar("Alien_Fragata", "alien_fragata.gltf")
-print("Torretas y naves alienígenas construidas")
+if globals().get("SOLO_PEQUENAS"):   # lo pide construir_torretas_pequenas.py
+    torretas_pequenas()
+    if EXPORTAR:
+        exportar("Torretas_Pequenas", "torretas_pequenas.gltf")
+    print("Torretas pequeñas construidas")
+else:
+    torretas()
+    alien_dron()
+    alien_corveta()
+    alien_fragata()
+    if EXPORTAR:
+        exportar("Torretas", "torretas.gltf")
+        exportar("Alien_Dron", "alien_dron.gltf")
+        exportar("Alien_Corveta", "alien_corveta.gltf")
+        exportar("Alien_Fragata", "alien_fragata.gltf")
+    print("Torretas y naves alienígenas construidas")

@@ -414,6 +414,9 @@ struct PlayerState {
     // A pie dentro de su propia nave (la cubierta interior de su clase, InteriorOf) y no en la estacion.
     // Se puede ir por dentro con la nave volando: no la retiene ni frena el tiempo.
     bool aboard = false;
+    // En el anillo (dentro de la nave): bajo por el elevador del recorrido, anda por el vestibulo y su apartamento.
+    // Su avatar va entonces en los ejes del anillo (MakeRingDeck), no en los de la cubierta.
+    bool inRing = false;
     eps::HumanoidState avatar;
     // Sentado en un puesto del puente (indice en DeckPlan::stations), relevando a su tripulante; -1, de pie. Sentado no
     // anda: mira alrededor y E le levanta.
@@ -487,7 +490,7 @@ struct PlayerWire {
     std::deque<std::string> log;
     std::vector<char> known, visited;
     std::set<std::uint64_t> scanned;
-    bool onFoot = false, aboard = false;
+    bool onFoot = false, aboard = false, inRing = false;
     eps::HumanoidState avatar;
     AvatarLook look;
     CrewSheet sheet;
@@ -624,6 +627,7 @@ public:
     void PlayerLeft(int player);
     void PlayerBack(int player);
     bool InCombat(int vessel) const;  // ha estado en combate hace menos de logoutCalm
+    bool FocusInCombat() const { return InCombat(IndexOf(*vessel_)); }  // lo mismo, para la nave del foco (la musica)
     // Lo que un jugador guardo (su archivo de la partida) pasa a ese jugador: nombre, lo que conoce, su
     // tutorial y sus cuentas. No toca en que nave va.
     void RestorePlayer(int player, const PlayerSave& saved);
@@ -654,6 +658,10 @@ public:
     Condition ConditionOfPlayer(int player) const { return ConditionOf(players_[static_cast<std::size_t>(player)].needs, rules_.needs); }
     // El sitio para comer o dormir que el jugador del foco tiene a mano dentro de su nave, o nullptr.
     const DeckSpot* NearSpot() const;
+    // E ante un elevador residencial del recorrido (Recorrido.h) lo pide; el juego lo recoge una vez y lleva al
+    // jugador al vestibulo del anillo, ante su apartamento.
+    // En el anillo (bajo por el elevador del recorrido): la vista es la del apartamento, con el ojo en el avatar.
+    bool InRing() const { return pilot_->onFoot && pilot_->aboard && pilot_->inRing; }
     // Si el jugador del foco puede comer o dormir ahora, esté donde esté dentro de la nave; si no, why dice por que.
     bool CanEat(std::string* why = nullptr) const;
     bool CanSleep(std::string* why = nullptr) const;
@@ -773,7 +781,7 @@ public:
     const eps::HumanoidRules& PersonRules() const { return body_; }
     const std::vector<Person>& Crew() const { return bubble_->crew; }
     // La cubierta que pisa el jugador del foco: el interior de su nave o la de la estacion.
-    const DeckPlan& Deck() const { return pilot_->aboard ? InteriorOf(IndexOf(*vessel_)) : bubble_->deck; }
+    const DeckPlan& Deck() const { return pilot_->aboard ? (pilot_->inRing ? RingDeck() : InteriorOf(IndexOf(*vessel_))) : bubble_->deck; }
 
     // Por dentro de la nave: levantarse de los mandos y andar por su interior, tambien en vuelo. La nave
     // sigue con lo que llevaba (rumbo, piloto automatico); nadie la gira mientras el piloto no vuelva a
@@ -1187,7 +1195,8 @@ private:
     int PrimaryOf(int vessel) const;
     bool AnyOnFoot() const;   // alguien de la nave en curso, a pie en la estacion (no dentro de la nave)
     bool AnyWalking() const;  // alguien de la nave en curso, a pie donde sea
-    const DeckPlan& DeckOf(const PlayerState& p) const { return p.aboard ? InteriorOf(p.vessel) : bubble_->deck; }
+    const DeckPlan& DeckOf(const PlayerState& p) const { return p.aboard ? (p.inRing ? RingDeck() : InteriorOf(p.vessel)) : bubble_->deck; }
+    static const DeckPlan& RingDeck();
     mutable std::map<int, DeckPlan> interiors_;  // un interior por clase y tamano: sale de la clase, no viaja
     void BoardAll();
     void StepCrewOnFoot(double realSeconds);

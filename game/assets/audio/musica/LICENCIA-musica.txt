@@ -1,0 +1,27 @@
+Música de Nebulosa
+==================
+
+Licencia: Creative Commons Atribucion-CompartirIgual 4.0 (CC BY-SA 4.0).
+    SPDX-License-Identifier: CC-BY-SA-4.0
+    Copyright (C) 2026 Chircoric
+    Texto legal: LICENSES/CC-BY-SA-4.0.txt del repositorio.
+
+musica_menu.wav         "Orbita de Epsilon"  (La menor, 120 bpm, 64 s, en bucle)
+musica_exploracion.wav  "Vacio naranja"      (Re menor, 90 bpm, 64 s, en bucle)
+musica_combate.wav      "Frente de onda"     (Mi menor, 150 bpm, 64 s, en bucle)
+    Compuestas para el juego y generadas por sintesis con tools/musica_chiptune.py (ondas de pulso,
+    triangulo y ruido). Son originales: no llevan muestras ni melodias de terceros y no tienen
+    licencia externa. Mono, 22,05 kHz, WAV de 16 bits; el final enlaza con el principio sin corte.
+
+Temas hechos en Cakewalk Sonar
+------------------------------
+Los temas compuestos y mezclados en Cakewalk Sonar con sus instrumentos incluidos se anotan abajo,
+uno por linea (titulo, archivo, fecha). Se rigen por la excepcion de LICENCIAS.md:
+    - La CC BY-SA 4.0 cubre la composicion y la grabacion mezclada del autor.
+    - Los sonidos de Sonar NO se relicencian: siguen bajo el acuerdo del fabricante
+      (clausulas 3.2 y 3.3, que permiten usarlos en composiciones, incluso comerciales,
+      y prohiben revenderlos, relicenciarlos o transferirlos tal cual o modificados).
+    - Solo se publican temas completos y mezclados. Nunca stems, notas sueltas ni bucles.
+    - Cada tema va con su partitura/MIDI, solo del autor y bajo CC BY-SA 4.0.
+
+(Ninguno todavia.)

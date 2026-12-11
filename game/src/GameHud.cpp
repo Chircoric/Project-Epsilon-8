@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Chircoric
 #include "game/GameHud.h"
 #include "game/AvatarMesh.h"
+#include "game/FurCards.h"
 #include "game/Units.h"
 
 #include <SDL3/SDL.h>
@@ -2650,6 +2651,8 @@ void FootHud(const Ui& u, const GameSession& g, const Camera& camera, float widt
             u.Center(width * 0.5f, height * 0.62f, 15.0f, kYellow, "E   LEVANTARSE DEL PUESTO");
         else if (const DeckConsole* c = g.NearConsole())
             u.Center(width * 0.5f, height * 0.62f, 15.0f, kYellow, c->seat == 0 ? std::string("E   A LOS MANDOS") : "E   OCUPAR " + Upper(c->name));
+        else if (const DeckSpot* spot = g.NearSpot(); spot && spot->kind == SpotKind::Elevator)
+            u.Center(width * 0.5f, height * 0.62f, 15.0f, kYellow, g.InRing() ? "E   ELEVADOR AL PUENTE" : "E   ELEVADOR AL ANILLO");
         else if (const DeckSpot* spot = g.NearSpot()) {
             const bool food = spot->kind == SpotKind::Meal;
             std::string why;
@@ -3393,7 +3396,7 @@ void MenuBackdrop(const Ui& u, float width, float height) {
 }
 
 // Alto de la configuracion, sin escalar: la interfaz y la letra, la calidad, la pantalla y el volumen.
-constexpr float SettingsHeight() { return 540.0f; }
+constexpr float SettingsHeight() { return 604.0f; }
 
 // La configuracion: en el menu de inicio y en la pausa. Devuelve su alto.
 float SettingsPanel(const Ui& u, float x, float y, float w, bool fromPause) {
@@ -3487,6 +3490,20 @@ float SettingsPanel(const Ui& u, float x, float y, float w, bool fromPause) {
     }
     line += vh + 8.0f * s;
 
+    // Volumen de la musica: los mismos cinco niveles.
+    u.Spaced(ix, line, 13.0f, kAmber, "VOLUMEN DE LA MÚSICA");
+    line += 22.0f * s;
+    for (int i = 0; i < levels; ++i) {
+        const int value = i * 25;
+        const float bx = ix + (vw + vgap) * static_cast<float>(i);
+        const bool active = settings.musicVolume == value;
+        const bool hover = u.Hover(bx, line, vw, vh);
+        Slanted(u, bx, line, vw, vh, active ? (u.curve > 0.0f ? Rgba(46, 12, 4, 0.86f) : Rgba(255, 110, 24, 0.42f)) : hover ? Rgba(255, 150, 40, 0.20f) : Rgba(40, 14, 4, 0.78f), active ? kYellow : hover ? kAmber : kAmberDim, (active ? 2.0f : 1.2f) * s);
+        u.Center(bx + vw * 0.5f, line + 8.0f * s, 12.5f, active ? kYellow : hover ? kText : kMuted, value == 0 ? std::string("NO") : Format("%d %%", value));
+        if (hover && u.in.clicked) u.actions.push_back({HudActionType::MusicVolume, i});
+    }
+    line += vh + 8.0f * s;
+
     const float back = 220.0f * s;
     MenuButton(u, x + w - back - 18.0f * s, y + h - 52.0f * s, back, 38.0f * s, "VOLVER", "", "ESC", {HudActionType::MenuPage, static_cast<int>(MenuPage::Main)}, 0);
     // La pestaña de graficos: cada opcion por separado.
@@ -3500,7 +3517,7 @@ float GraphicsPanel(const Ui& u, float x, float y, float w) {
     const float s = u.s;
     const GameSettings& settings = u.in.settings;
     const GraphicsOptions& g = settings.graphics;
-    const float h = 618.0f * s;
+    const float h = 738.0f * s;
     u.Panel(x, y, w, h, "GRÁFICOS", settings.Custom() ? "PERSONALIZADA" : Upper(Profile(settings.quality).name).c_str());
     const float ix = x + 18.0f * s, iw = w - 36.0f * s;
     float line = y + 40.0f * s;
@@ -3536,6 +3553,10 @@ float GraphicsPanel(const Ui& u, float x, float y, float w) {
     static const char* const kBakeAt[4] = {"4 RADIOS", "8 RADIOS", "16 RADIOS", "32 RADIOS"};
     choice("PLANETAS CERCANOS", "su superficie se guarda en una textura: mucho más rápido de cerca", GraphicsOption::PlanetBake, g.planetBake, kBake, kSteps);
     choice("DISTANCIA DEL GUARDADO", "a qué distancia del planeta empieza", GraphicsOption::BakeDistance, g.bakeDistance, kBakeAt, kSteps);
+    static const char* const kFur[2] = {"TEXTURIZADO", "SEMIRREALISTA"};
+    choice("PELAJE DE LOS HÍBRIDOS", "texturizado: poco volumen, más rápido; semirrealista: hebras de perfil", GraphicsOption::Fur, g.fur, kFur, kSteps, 2);
+    static const char* const kSheen[3] = {"MATE", "SATINADO", "BRILLANTE"};
+    choice("BRILLO DEL PELAJE", "cuánto reflejan las hebras; mojado brilla igual", GraphicsOption::FurSheen, g.furSheen, kSheen, kSteps, 3);
 
     // Los si o no, de dos en dos: con las opciones del horneado ya no cabian uno debajo de otro.
     const auto toggle = [&](const char* name, bool on, GraphicsOption option, int column) {
@@ -3656,7 +3677,7 @@ void AvatarPreview(const Ui& u, const AvatarLook& look, float cx, float feet, fl
     const Rgb coatRgb = SkinTone(look.skin, race);
     const ImU32 coat = C(coatRgb);
     const ImU32 hair = C(PaletteColor(AvatarPaint::Hair, look.hairColor));
-    const ImU32 mark = C(PaletteColor(AvatarPaint::Marks, look.markColor), look.marks == AvatarMarks::Glow ? 1.0f : 0.85f);
+    const ImU32 mark = C(look.markRgb, look.marks == AvatarMarks::Glow ? 1.0f : 0.85f);
     const ImU32 dark = C3(15, 12, 10);
     const bool closed = look.helmet == AvatarHelmet::Closed || look.helmet == AvatarHelmet::Crest;
     const bool showHead = !closed;  // con el casco cerrado no se ve ni pelo, ni orejas, ni sombrero
@@ -3665,13 +3686,16 @@ void AvatarPreview(const Ui& u, const AvatarLook& look, float cx, float feet, fl
 
     // --- Detras del cuerpo: cola, mochila, pelo largo y capucha ---
     switch (race) {
-        case AvatarRace::Feline: curve(0.10f, 0.88f, 0.55f, 0.70f, 0.42f, 1.20f, coat, 4.0f); break;
+        case AvatarRace::Feline:
+        case AvatarRace::Tiger:
+        case AvatarRace::Lion: curve(0.10f, 0.88f, 0.55f, 0.70f, 0.42f, 1.20f, coat, 4.0f); break;
         case AvatarRace::Lupine: curve(0.10f, 0.88f, 0.40f, 0.75f, 0.45f, 0.45f, coat, 8.0f); break;
         case AvatarRace::Vulpine:
             curve(0.10f, 0.88f, 0.55f, 0.85f, 0.50f, 0.45f, coat, 11.0f);
             ellipse(0.50f, 0.42f, 0.07f, 0.06f, C3(245, 240, 232));
             break;
         case AvatarRace::Leporid: ellipse(0.16f, 0.86f, 0.06f, 0.05f, C3(245, 240, 232)); break;
+        case AvatarRace::Crocodile:
         case AvatarRace::Saurian: u.d->AddTriangleFilled(P(0.04f, 0.95f), P(0.18f, 0.80f), P(0.60f, 0.04f), coat); break;
         case AvatarRace::Avian:
             for (int i = -2; i <= 2; ++i) tri(-0.05f + i * 0.03f, 0.90f, 0.05f + i * 0.03f, 0.90f, i * 0.10f, 0.50f, coat);
@@ -3819,6 +3843,12 @@ void AvatarPreview(const Ui& u, const AvatarLook& look, float cx, float feet, fl
                 tri(sd * 0.055f, 1.725f, sd * 0.105f, 1.715f, sd * 0.095f, 1.81f, inner);
             }
             break;
+        case AvatarRace::Ursine:
+        case AvatarRace::Rodent:
+        case AvatarRace::Tiger:
+        case AvatarRace::Lion:
+            for (const float sd : {-1.0f, 1.0f}) ellipse(sd * 0.09f, 1.73f, 0.035f, 0.035f, coat);
+            break;
         case AvatarRace::Lupine:
             for (const float sd : {-1.0f, 1.0f}) tri(sd * 0.03f, 1.72f, sd * 0.12f, 1.70f, sd * 0.09f, 1.90f, coat);
             break;
@@ -3835,7 +3865,7 @@ void AvatarPreview(const Ui& u, const AvatarLook& look, float cx, float feet, fl
             }
             break;
         case AvatarRace::Saurian:
-            for (const float sd : {-1.0f, 1.0f}) tri(sd * 0.10f, 1.68f, sd * 0.10f, 1.56f, sd * 0.19f, 1.66f, C(PaletteColor(AvatarPaint::Marks, look.markColor)));
+            for (const float sd : {-1.0f, 1.0f}) tri(sd * 0.10f, 1.68f, sd * 0.10f, 1.56f, sd * 0.19f, 1.66f, C(look.markRgb));
             break;
         case AvatarRace::Avian:
             for (int i = -1; i <= 1; ++i) tri(i * 0.04f - 0.02f, 1.72f, i * 0.04f + 0.02f, 1.72f, i * 0.06f, 1.88f, hair);
@@ -3873,6 +3903,13 @@ void AvatarPreview(const Ui& u, const AvatarLook& look, float cx, float feet, fl
     if (race == AvatarRace::Feline || race == AvatarRace::Leporid || race == AvatarRace::Cervid) ellipse(0, headY - 0.045f, 0.018f, 0.012f, C3(200, 110, 110));
     // Marcas de piel, pelaje, escamas o plumas.
     switch (look.marks) {
+        case AvatarMarks::Tiger:
+            // Tres rayas gruesas en cada mejilla y lineas cortas en la frente.
+            for (const float sd : {-1.0f, 1.0f})
+                for (int i = 0; i < 3; ++i) line(sd * 0.115f, headY + 0.05f - i * 0.04f, sd * 0.065f, headY + 0.02f - i * 0.035f, mark, 2.6f);
+            for (int i = 0; i < 3; ++i) line(-0.02f, headY + 0.12f - i * 0.018f, 0.02f, headY + 0.12f - i * 0.018f, mark, 1.6f);
+            break;
+        case AvatarMarks::Tabby:
         case AvatarMarks::Stripes:
             for (const float sd : {-1.0f, 1.0f})
                 for (int i = 0; i < 3; ++i) line(sd * 0.11f, headY + 0.04f - i * 0.035f, sd * 0.06f, headY + 0.03f - i * 0.03f, mark, 1.6f);
@@ -3891,7 +3928,7 @@ void AvatarPreview(const Ui& u, const AvatarLook& look, float cx, float feet, fl
             break;
         case AvatarMarks::Glow:
             for (const float sd : {-1.0f, 1.0f}) {
-                line(sd * 0.04f, headY + 0.05f, sd * 0.09f, headY - 0.06f, C(PaletteColor(AvatarPaint::Marks, look.markColor), 0.25f), 5.0f);
+                line(sd * 0.04f, headY + 0.05f, sd * 0.09f, headY - 0.06f, C(look.markRgb, 0.25f), 5.0f);
                 line(sd * 0.04f, headY + 0.05f, sd * 0.09f, headY - 0.06f, mark, 1.6f);
             }
             break;
@@ -4071,6 +4108,23 @@ void AvatarPanel(const Ui& u, float x, float y, float w) {
         const float alpha = holo ? 0.72f + 0.08f * std::sin(static_cast<float>(u.in.clock) * 9.0f) : 1.0f;
         u.d->AddImage(ImTextureRef(static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(u.in.avatarImage))), ImVec2(px, py), ImVec2(px + pw, py + ph), ImVec2(cut, 0.0f), ImVec2(1.0f - cut, 1.0f),
                       Rgba(255, 255, 255, alpha));
+        // El editor de tarjetas de pelo: un punto en cada tarjeta (el elegido, resaltado) y el clic sobre la figura.
+        if (u.in.avatarTab == AvatarTab::Hair && u.in.avatarHairPage == AvatarHairPage::Cards) {
+            const float span = 1.0f - 2.0f * cut;
+            for (const AvatarMarker& m : u.in.avatarMarkers) {
+                const float mx = px + (m.x - cut) / span * pw, my = py + m.y * ph;
+                if (mx < px || mx > px + pw || my < py || my > py + ph) continue;
+                u.d->AddCircleFilled(ImVec2(mx, my), (m.selected ? 5.5f : 3.5f) * s, m.selected ? kYellow : Rgba(120, 230, 255, 0.9f), 12);
+                u.d->AddCircle(ImVec2(mx, my), (m.selected ? 7.5f : 4.5f) * s, Rgba(0, 0, 0, 0.7f), 12, 1.0f * s);
+            }
+            // Pulsado y arrastrando (el clic ya eligio la tarjeta): main.cpp la mueve mientras siga pulsado.
+            const bool over = u.Hover(px, py, pw, ph);
+            if (over && (u.in.clicked || u.in.mouseDown)) {
+                const int cu = static_cast<int>(std::lround(std::clamp(cut + (u.Mouse().x - px) / pw * span, 0.0f, 1.0f) * 1000.0f));
+                const int cv = static_cast<int>(std::lround(std::clamp((u.Mouse().y - py) / ph, 0.0f, 1.0f) * 1000.0f));
+                u.actions.push_back({HudActionType::FurCard, static_cast<int>(u.in.clicked ? FurCardField::Click : FurCardField::Drag), 0, cu * 1001 + cv});
+            }
+        }
     } else {
         AvatarPreview(u, look, px + pw * 0.5f, feet, ph - 20.0f * s, holo);  // sin modelo: el dibujo en plano
     }
@@ -4164,7 +4218,8 @@ void AvatarPanel(const Ui& u, float x, float y, float w) {
             line += 36.0f * s;
             if (u.in.avatarPart == AvatarPart::General) {
                 cycle("Raza", AvatarField::Race, n(look.race), n(AvatarRace::Count), Name(look.race));
-                slider("Género aparente", AvatarField::Gender, look.gender, 0, 100, 5, GenderName(look.gender));
+                if (AvatarRaceHasGender(look.race))
+                    slider("Género aparente", AvatarField::Gender, look.gender, 0, 100, 5, GenderName(look.gender));
                 cycle("Complexión", AvatarField::Build, n(look.build), n(AvatarBuild::Count), IsBuildPreset(look) ? Name(look.build) : "A medida");
                 slider("Altura", AvatarField::Height, look.heightCm, kAvatarMinCm, kAvatarMaxCm, 1, Format("%d cm", look.heightCm));
             }
@@ -4184,7 +4239,22 @@ void AvatarPanel(const Ui& u, float x, float y, float w) {
             u.Pill(ix, line + 4.0f * s, 200.0f * s, rowH, "RESTABLECER", {HudActionType::Look, n(AvatarField::ResetPart), 0, part});
             break;
         }
-        case AvatarTab::Face:
+        case AvatarTab::Face: {
+            static const char* kFaceParts[] = {"GENERAL", "FRENTE Y CEJAS", "NARIZ", "BOCA Y OREJAS"};
+            const int part = n(u.in.avatarPart);
+            const float tw = (iw - 18.0f * s) / 4.0f;
+            for (int i = 0; i < n(AvatarPart::Count); ++i)
+                u.Pill(ix + i * (tw + 6.0f * s), line, tw, 26.0f * s, kFaceParts[i], {HudActionType::Look, n(AvatarField::Part), 0, i}, true, part == i);
+            line += 36.0f * s;
+            if (part != 0) {
+                for (int i = n(kFaceSliders[part][0]); i < n(kFaceSliders[part][1]); ++i) {
+                    const auto which = static_cast<AvatarSlider>(i);
+                    const int value = look.Slider(which);
+                    slider(Name(which), static_cast<AvatarField>(n(AvatarField::BodyFirst) + i), value, 0, 100, 5, value == 50 ? std::string("0") : Format("%+d", value - 50));
+                }
+                u.Pill(ix, line + 4.0f * s, 200.0f * s, rowH, "RESTABLECER", {HudActionType::Look, n(AvatarField::ResetPart), 0, 10 + part});
+                break;
+            }
             cycle("Cara", AvatarField::Face, n(look.face), n(AvatarFace::Count), Name(look.face));
             cycle("Ojos", AvatarField::Eyes, n(look.eyes), n(AvatarEyes::Count), Name(look.eyes));
             swatches("Color de ojos", AvatarField::EyeColor, kPaletteSize, [](int i) { return PaletteColor(AvatarPaint::Eyes, i); }, look.eyeColor);
@@ -4193,12 +4263,149 @@ void AvatarPanel(const Ui& u, float x, float y, float w) {
             cycle("Arrugas", AvatarField::Wrinkles, n(look.wrinkles), n(AvatarWrinkles::Count), Name(look.wrinkles));
             cycle("Rasgo", AvatarField::Trait, n(look.trait), n(AvatarTrait::Count), Name(look.trait));
             break;
+        }
         case AvatarTab::Hair: {
-            static const char* kHairPages[] = {"ESTILO Y COLOR", "MECHONES"};
-            const float hw = (iw - 6.0f * s) / 2.0f;
+            static const char* kHairPages[] = {"ESTILO Y COLOR", "MECHONES", "PELAJE", "TARJETAS"};
+            const float hw = (iw - 6.0f * s * (n(AvatarHairPage::Count) - 1)) / static_cast<float>(n(AvatarHairPage::Count));
             for (int i = 0; i < n(AvatarHairPage::Count); ++i)
                 u.Pill(ix + i * (hw + 6.0f * s), line, hw, 26.0f * s, kHairPages[i], {HudActionType::Look, n(AvatarField::HairPage), 0, i}, true, n(u.in.avatarHairPage) == i);
             line += 36.0f * s;
+            if (u.in.avatarHairPage == AvatarHairPage::Coat) {
+                // El pelaje de los hibridos: largo, mechones y los pelos que se distinguen del resto (los que dejan ver su forma).
+                if (!AvatarRaceHasFur(look.race)) {
+                    u.Label(ix, line, 11.5f, kHot, look.race == AvatarRace::Human ? "La raza humana no lleva pelaje: elige una híbrida." : "Esta raza no lleva pelaje (escamas o plumas, más adelante).");
+                    line += 24.0f * s;
+                } else if (look.race != AvatarRace::Feline) {
+                    u.Label(ix, line, 11.5f, kMuted, "Por ahora el pelaje completo solo está en la raza felina.");
+                    line += 24.0f * s;
+                }
+                const auto pct = [](int v) { return Format("%d %%", v); };
+                slider("Largo del pelaje", AvatarField::FurLength, look.furLength, 0, 100, 5, Format("x%.2f", CoatLengthFactor(look)));
+                slider("Masificación (mechones)", AvatarField::FurClump, look.furClump, 0, 100, 5, pct(look.furClump));
+                slider("Pelos espesos", AvatarField::FurThick, look.furThick, 0, 100, 5, pct(look.furThick));
+                slider("Pelos canosos", AvatarField::FurGrizzle, look.furGrizzle, 0, 100, 5, pct(look.furGrizzle));
+                slider("Pelos oscuros", AvatarField::FurDark, look.furDark, 0, 100, 5, pct(look.furDark));
+                slider("Paso entre colores", AvatarField::CoatBlend, look.coatBlend, 0, 100, 5, look.coatBlend == 0 ? std::string("Nítido") : look.coatBlend >= 100 ? std::string("Muy difuminado") : Format("%d %%", look.coatBlend));
+                // Estilo del pelaje (ajuste de gusto, para todos los tripulantes): mechones sueltos, textura suave o con picos de dibujo.
+                {
+                    static const char* const kFurStyles[] = {"MECHONES", "TEXTURA", "PICOS DE DIBUJO"};
+                    const float gap = 6.0f * s, pw = (iw - 2.0f * gap) / 3.0f;
+                    const bool layered = u.in.settings.graphics.fur == 1;  // los de textura son capas: piden el pelaje semirrealista
+                    for (int i = 0; i < 3; ++i)
+                        u.Pill(ix + static_cast<float>(i) * (pw + gap), line, pw, 26.0f * s, kFurStyles[i], {HudActionType::Graphics, static_cast<int>(GraphicsOption::FurStyle), 0, i}, i == 0 || layered,
+                               (layered ? u.in.settings.furStyle : 0) == i);
+                    line += 30.0f * s;
+                    if (!layered) {
+                        u.Label(ix, line + 2.0f * s, 11.5f, kMuted, "Textura y picos piden el pelaje semirrealista (Ajustes, Gráficos).");
+                        line += 20.0f * s;
+                    }
+                }
+                // Pelaje cuidado: mechones cortos peinados y parejos, menos pelos sueltos.
+                u.Pill(ix, line, iw, 26.0f * s, u.in.settings.furGroomed ? "PELAJE CUIDADO: SÍ" : "PELAJE CUIDADO: NO", {HudActionType::Graphics, static_cast<int>(GraphicsOption::FurGroomed)}, true,
+                       u.in.settings.furGroomed);
+                line += 30.0f * s;
+                u.Label(ix, line + 2.0f * s, 11.5f, kMuted, "Los colores de las zonas y las marcas se eligen en «Estilo y color».");
+                line += 20.0f * s;
+                break;
+            }
+            if (u.in.avatarHairPage == AvatarHairPage::Cards) {
+                // Editor de tarjetas de pelo (FurCards.h): se pinchan en la figura, y las barras cambian la elegida (o, sin
+                // ninguna, la siguiente que se ponga). Con la simetria, cada cambio lleva su gemela reflejada.
+                const FurCardEditor& ed = FurCardEdit();
+                const FurCard* chosen = FindFurCard(ed.selected);
+                const FurCard& shown = chosen ? *chosen : ed.brush;
+                const auto act = [&](FurCardField f, int value, int drag = 0) { return HudAction{HudActionType::FurCard, static_cast<int>(f), drag, value}; };
+                if (look.race != AvatarRace::Feline) {
+                    u.Label(ix, line, 11.5f, kHot, "Por ahora las tarjetas solo valen para la raza felina.");
+                    line += 24.0f * s;
+                }
+                const float bh = 26.0f * s, gap = 6.0f * s;
+                // Fila 1: simetria, marcas, quitar, limpiar.
+                {
+                    const float bw = (iw - 3.0f * gap) / 4.0f;
+                    u.Pill(ix, line, bw, bh, ed.symmetry ? "SIMETRÍA: SÍ" : "SIMETRÍA: NO", act(FurCardField::Symmetry, ed.symmetry ? 0 : 1), true, ed.symmetry);
+                    u.Pill(ix + (bw + gap), line, bw, bh, ed.markers ? "PUNTOS: SÍ" : "PUNTOS: NO", act(FurCardField::Markers, ed.markers ? 0 : 1), true, ed.markers);
+                    u.Pill(ix + 2.0f * (bw + gap), line, bw, bh, "QUITAR", act(FurCardField::Remove, 0), chosen != nullptr);
+                    u.Pill(ix + 3.0f * (bw + gap), line, bw, bh, "LIMPIAR", act(FurCardField::Clear, 0), !FurCards().empty());
+                    line += bh + gap;
+                }
+                // Copiar los valores de la elegida y pegarlos en otra (la plantilla es la misma que usan las tarjetas nuevas).
+                // Al lado, que barras se ven: las medidas o las curvas (no caben todas).
+                {
+                    const float bw = (iw - 3.0f * gap) / 4.0f;
+                    u.Pill(ix, line, bw, bh, "COPIAR", act(FurCardField::Copy, 0), chosen != nullptr);
+                    u.Pill(ix + (bw + gap), line, bw, bh, "PEGAR", act(FurCardField::Paste, 0), chosen != nullptr);
+                    u.Pill(ix + 2.0f * (bw + gap), line, bw, bh, "MEDIDAS", act(FurCardField::Panel, 0), true, ed.panel == 0);
+                    u.Pill(ix + 3.0f * (bw + gap), line, bw, bh, "CURVAS", act(FurCardField::Panel, 1), true, ed.panel == 1);
+                    line += bh + gap;
+                }
+                // Fila 2: la camara.
+                {
+                    static const char* kView[] = {"<", ">", "+", "-", "^", "v", "CENTRAR"};  // la fuente del menú no tiene flechas ni el signo menos
+                    const float vw = (iw - 6.0f * gap) / 8.0f;
+                    for (int i = 0; i < 6; ++i) u.Pill(ix + i * (vw + gap), line, vw, bh, kView[i], act(FurCardField::View, i));
+                    u.Pill(ix + 6.0f * (vw + gap), line, 2.0f * vw + gap, bh, kView[6], act(FurCardField::View, 6));
+                    line += bh + gap;
+                }
+                // Las barras, apretadas (la lista es larga).
+                const float ch = 24.0f * s, bx = ix + 120.0f * s, bw = iw - 120.0f * s;
+                const auto bar = [&](const char* name, FurCardField f, int value, int lo, int hi, int step, const std::string& text) {
+                    const int id = 1000 + static_cast<int>(f);
+                    u.Label(ix, line + 4.0f * s, 12.0f, kMuted, name);
+                    const float tx = bx, tw = bw - 62.0f * s;
+                    const double fill = std::clamp((value - lo) / double(hi - lo), 0.0, 1.0);
+                    const bool over = u.Hover(tx - 5.0f * s, line, tw + 10.0f * s, ch), dragged = u.in.avatarDrag == id && u.in.mouseDown;
+                    u.Segments(tx, line + ch * 0.5f, tw, 6.0f * s, fill, kAmber);
+                    const float knob = tx + tw * static_cast<float>(fill);
+                    u.d->AddRectFilled(ImVec2(knob - 2.5f * s, line + 2.0f * s), ImVec2(knob + 2.5f * s, line + ch - 2.0f * s), over || dragged ? kYellow : kText, 2.0f * s);
+                    u.Label(tx + tw + 8.0f * s, line + 4.0f * s, 12.0f, kText, text);
+                    if ((over && u.in.clicked) || dragged) {
+                        const float at = std::clamp((u.Mouse().x - tx) / tw, 0.0f, 1.0f);
+                        int to = lo + static_cast<int>(std::lround(at * static_cast<float>(hi - lo) / static_cast<float>(step))) * step;
+                        to = std::clamp(to, lo, hi);
+                        if (to != value || u.in.clicked) u.actions.push_back(act(f, to, 1));
+                    }
+                    line += ch + 3.0f * s;
+                };
+                const auto mm = [](float m) { return static_cast<int>(std::lround(m * 1000.0f)); };
+                const auto pc = [](float v) { return static_cast<int>(std::lround(v * 100.0f)); };
+                if (ed.panel == 0) {
+                    bar("Largo", FurCardField::Length, mm(shown.length), 10, 200, 2, Format("%d mm", mm(shown.length)));
+                    bar("Ancho", FurCardField::Width, mm(shown.width), 6, 100, 2, Format("%d mm", mm(shown.width)));
+                    bar("Opacidad", FurCardField::Opacity, pc(shown.opacity), 10, 100, 5, Format("%d %%", pc(shown.opacity)));
+                    bar("Dirección", FurCardField::Yaw, static_cast<int>(std::lround(shown.yaw)), -180, 180, 5, Format("%+d°", static_cast<int>(std::lround(shown.yaw))));
+                    bar("Separación", FurCardField::Lift, pc(shown.lift), 0, 100, 5, Format("%d %%", pc(shown.lift)));
+                    bar("Caída", FurCardField::Sag, pc(shown.sag), 0, 100, 5, Format("%d %%", pc(shown.sag)));
+                    bar("Abombado", FurCardField::Bulge, pc(shown.bulge), 0, 100, 5, Format("%d %%", pc(shown.bulge)));
+                    bar("Variante", FurCardField::Variant, shown.variant, 0, kFurCardVariants, 1, shown.variant == 0 ? std::string("azar") : Format("%d", shown.variant));
+                } else {
+                    // La forma de partida (cambia todas las de abajo) y la imagen, como botones; luego las curvas.
+                    {
+                        const float pw2 = 30.0f * s;
+                        u.Label(ix, line + 4.0f * s, 12.0f, kMuted, "Forma");
+                        u.Pill(bx, line, pw2, 24.0f * s, "<", act(FurCardField::Preset, ed.preset - 1));
+                        u.Center(bx + (bw - 62.0f * s) * 0.5f, line + 4.0f * s, 12.5f, kText, FurCardPresetName(ed.preset));
+                        u.Pill(bx + bw - 62.0f * s - pw2, line, pw2, 24.0f * s, ">", act(FurCardField::Preset, ed.preset + 1));
+                        line += 27.0f * s;
+                        u.Label(ix, line + 4.0f * s, 12.0f, kMuted, "Imagen");
+                        const float iw2 = (bw - 62.0f * s - gap) / 2.0f;
+                        u.Pill(bx, line, iw2, 24.0f * s, "MECHÓN", act(FurCardField::Style, 0), true, shown.style == 0);
+                        u.Pill(bx + iw2 + gap, line, iw2, 24.0f * s, "DETALLADO", act(FurCardField::Style, 1), true, shown.style == 1);
+                        line += 27.0f * s;
+                    }
+                    const auto sp = [](float v) { return static_cast<int>(std::lround(v * 100.0f)); };
+                    const auto signedText = [](int v) { return v == 0 ? std::string("0") : Format("%+d", v); };
+                    bar("Curva", FurCardField::Curl, sp(shown.curl), -100, 100, 5, signedText(sp(shown.curl)));
+                    bar("Ondulación (S)", FurCardField::Wave, sp(shown.wave), -100, 100, 5, signedText(sp(shown.wave)));
+                    bar("Torsión", FurCardField::Twist, sp(shown.twist), -100, 100, 5, signedText(sp(shown.twist)));
+                    bar("Punta vuelta", FurCardField::Flick, pc(shown.flick), 0, 100, 5, Format("%d %%", pc(shown.flick)));
+                    bar("Afinado", FurCardField::Taper, pc(shown.taper), 0, 100, 5, Format("%d %%", pc(shown.taper)));
+                    bar("Variante", FurCardField::Variant, shown.variant, 0, shown.style == 1 ? kFurLockVariants : kFurCardVariants, 1, shown.variant == 0 ? std::string("azar") : Format("%d", shown.variant));
+                }
+                u.Label(ix, line + 2.0f * s,  11.0f, kMuted, chosen ? Format("Tarjeta %d elegida: arrástrala para moverla o pincha en la piel para poner otra.", chosen->id)
+                                                                   : Format("%d tarjetas. Pincha en la figura para poner una; arrastra un punto para moverla.", static_cast<int>(FurCards().size())));
+                break;
+            }
             if (u.in.avatarHairPage == AvatarHairPage::Locks) {
                 // Mechones: cada uno es un punto de la cabeza y hacia donde se empuja el pelo de alrededor.
                 const int which = std::clamp(u.in.avatarLock, 0, kHairLocks - 1);
@@ -4230,7 +4437,19 @@ void AvatarPanel(const Ui& u, float x, float y, float w) {
             cycle("Peinado", AvatarField::Hair, n(look.hair), n(AvatarHair::Count), Name(look.hair));
             swatches("Color de pelo", AvatarField::HairColor, kPaletteSize, [](int i) { return PaletteColor(AvatarPaint::Hair, i); }, look.hairColor);
             cycle("Marcas de " + coatLower, AvatarField::Marks, n(look.marks), n(AvatarMarks::Count), Name(look.marks));
-            swatches("Color de marcas", AvatarField::MarkColor, kPaletteSize, [](int i) { return PaletteColor(AvatarPaint::Marks, i); }, look.markColor);
+            swatches("Color de marcas", AvatarField::MarkColor, kPaletteSize, [](int i) { return PaletteColor(AvatarPaint::Marks, i); }, PaletteIndex(AvatarPaint::Marks, look.markRgb));
+            if (look.race != AvatarRace::Human) {
+                // El color libre de las marcas (sobre la muestra elegida), su grosor y la zona clara. El difuminado («Paso entre
+                // colores») esta en la pagina del pelaje: aqui no cabe.
+                float hue = 0.0f, saturation = 0.0f, value = 0.0f;
+                RgbToHsv(look.markRgb, hue, saturation, value);
+                const int h = static_cast<int>(std::lround(hue)), sa = static_cast<int>(std::lround(saturation * 100.0f)), va = static_cast<int>(std::lround(value * 100.0f));
+                slider("Tono de marcas", AvatarField::MarkHue, h, 0, 360, 5, Format("%d°", h));
+                slider("Saturación de marcas", AvatarField::MarkSaturation, sa, 0, 100, 5, Format("%d %%", sa));
+                slider("Brillo de marcas", AvatarField::MarkValue, va, 0, 100, 5, Format("%d %%", va));
+                slider("Grosor de marcas", AvatarField::MarkWidth, look.markWidth, 0, 100, 5, look.markWidth == 50 ? std::string("El del dibujo") : Format("%+d", look.markWidth - 50));
+                slider("Zona clara", AvatarField::LightTone, look.lightTone, 0, 100, 5, look.lightTone == 0 ? std::string("Sin ella") : look.lightTone == 50 ? std::string("Crema") : look.lightTone >= 100 ? std::string("Blanca") : Format("%d %%", look.lightTone));
+            }
             break;
         }
         case AvatarTab::Gear: {

@@ -23,6 +23,7 @@ enum class Surface : int {
     Fabric,  // tapiceria de los asientos
     Glass,   // cristal de las ventanas: liso y brillante
     Powder,  // pintura en polvo de armarios y carcasas: grano fino y un brillo apagado
+    Leather, // cuero del traje de vuelo (el avatar, no el interior)
     Count
 };
 inline constexpr int kSurfaceCount = static_cast<int>(Surface::Count);

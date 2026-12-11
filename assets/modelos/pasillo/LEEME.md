@@ -308,6 +308,8 @@ Cámaras: `hcam_camara`, `hdia_camara`, `hesp_camara`, `hfar_camara`, `hpab_cama
 - Nueve pilares acolchados de arriba abajo (`PILARES`): pie de cojin, cinco cojines redondos separados por rollos de cuero y capitel acolchado. El nucleo de acero queda dentro y no se ve.
 - Pared acolchada hasta el techo (`pared_alta`): una fila por encima de los aros que se aparta de las bocas, otra hasta la cornisa y dos entre la cornisa y el techo. Techo de cojines de 2,5 m en rejilla centrada en los pilares (`techo_acolchado`).
 - Pasamanos de goma por si falla la gravedad (`pasamanos`): postes del suelo al techo cada 3 m y dos barras por encima de la cabeza (2,2 y 3,0 m), por el pasillo central de la entrada al fondo y por un pasillo transversal en y = 25 hacia las bocas de los costados (sin mesas en esa franja).
+- Redes de cuerda horizontales (`redes_cuerda`), paralelas al suelo y al techo, a 3,0 m (la barra de arriba de los pasamanos), por toda la sala menos la zona de los quioscos (y > 46,8, donde cuelgan las lamparas). Hay panos en el pasillo central, en el transversal y en los cuatro cuadrantes de mesas, hasta 40 cm de los muros. Los bordes que dan a una barra se atan a ella con ataduras de cuerda cada 45 cm, que abrazan la relinga y la barra, salvo donde pasa un poste. Los demas bordes (junto a los muros y delante de los quioscos) cuelgan del techo con tirantes de cuerda cada 1,5 m, con placa de anclaje de metal. Los panos grandes llevan ademas tirantes cada 4,5 m, atados a un nudo de la malla. La malla es en rombo de 25 cm, y alrededor de los pilares se abre con su relinga.
+  - **Redes deformables:** para la mecanica de movimiento por impactos, el juego tiene que simularlas como cuerdas que ceden al chocar un jugador. El script escribe `cafeteria_redes.json`, en coordenadas de la sala (x = 290). Lleva la altura, el paso de la malla, el radio de la cuerda, cada pano con su rectangulo, sus bordes (`barra` = atado a la barra, `techo` = colgado) y sus agujeros, los tirantes al techo y unas cifras fisicas iniciales para probar: masa 0,03 kg/m, rigidez 4000 N/m, amortiguacion 0,08 y estiramiento maximo del 15 %. El objeto `caf_redes_cuerda` lleva `deformable` = 1 y `datos_red`. La malla de Blender es la de reposo; el juego debe generar su propia malla de nudos desde el JSON.
 - Unas 115 mesas redondas en rejilla de 3,5 m, cada una con cuatro sillas y canto de cuero en el tablero, a los lados de un pasillo central flanqueado por jardineras.
 - Macetas huecas de tres tipos (jardinera cuadrada, maceta alta de terracota sobre plato de metal, cuenco bajo), con la tierra hundida e irregular, con terrones. Llevan cuatro plantas con tallo: roseta de hojas anchas, ficus con tronco y ramas, lengua de suegra variegada y palmera areca de seis tallos. Se alternan maceta y planta para que no se repitan seguidas.
 - Luz: 25 paneles hacia abajo, bajo los cojines del techo, y 25 hacia el techo, sin sombras, porque Eevee no da abasto con tantas.
@@ -491,3 +493,29 @@ La entrada está en la entreplanta, desde la galería. Las vistas están en `doc
   - Cuando la estrella cae del lado del ventanal entra su luz, con un haz de láminas que suman luz, motas de polvo y la mancha del ventanal en el suelo, que devuelve luz cálida. Todo barre la sala con el giro del anillo, una vuelta cada ~36 s.
   - Las lámparas (material `apto_luz`) son luces puntuales.
   - Capturas: `docs/apto_a_sol_ventanal.png` y `docs/apto_a_haz_lateral.png`.
+
+## Recorrido del puente al apartamento A (`recorrido_residencial.py`, 2026-12-03)
+
+Une el puente con el apartamento A usando las piezas del catálogo. Se ejecuta con `pasillo_prototipo.blend` abierto (`blender -b pasillo_prototipo.blend --python recorrido_residencial.py`) y rehace dos colecciones:
+
+- **`recorrido_casco`** (x = 600 para verlo junto al catálogo; en los ejes del puente). Sale de la puerta nueva del piso de arriba de la sala en T (pared de popa, y = −489,6, suelo a 5 m; la abre `assets/modelos/puente/puerta_recorrido.py`). Lleva la `micro_puerta`, dos módulos del pasillo de referencia y el vestíbulo de `elevadores` con su tramo de pasillo. La boca del vestíbulo queda en y = −482.
+- **`galeria_anillo`** (construida en x = 460). Es el vestíbulo de llegada, copia del de elevadores con la parada «Anillo», con puertas de bolsillo de apartamento en los muros de los lados (`puerta_bolsillo` de `sala_lib.py`). La de estribor (`gal_apto_1`) es la del apartamento A: abierta, piloto verde. Las dos de babor son de otros jugadores, cerradas por el sistema (`estado` = 2). Al exportar se lleva a los ejes del apartamento, con su vano sobre la puerta de entrada de la entreplanta (x 8,85 a 9,85, y = 30, z = 3).
+
+Exporta `game/assets/modelos/recorrido_casco.gltf` y `galeria_anillo.gltf`, con sus cajas en `*_choques.txt`, y escribe `game/src/RecorridoChoques.cpp`: las cajas del casco y los cuatro sitios de llamada de los elevadores. En el juego (`game/Recorrido.h`):
+
+- El recorrido del casco se dibuja con el puente. Las cajas y los sitios `SpotKind::Elevator` entran en la cubierta solo si el techo de los tramos de esa clase queda por debajo del suelo del recorrido (`DeckPlan::route`; la fragata sí, de destructor para arriba no). Si no cabe, la puerta queda cerrada.
+- Ante un elevador sale «E ELEVADOR AL ANILLO». E lleva a la vista del apartamento (`ApartmentView`), de pie en el vestíbulo del anillo y de cara a la puerta del apartamento A. El vestíbulo se dibuja con el apartamento y se alumbra desde su cornisa.
+- **Falta:** andar por el anillo y por el apartamento (allí todavía es una cámara fija, `apartamento_ver`) y volver al casco en el elevador.
+
+Capturas: `docs/recorrido_pasillo.png`, `recorrido_elevadores.png`, `recorrido_anillo.png` y `recorrido_entrada.png`.
+
+### Andar por el anillo
+
+Desde el vestíbulo del casco, E ante un elevador baja al vestíbulo del anillo. Ahí se anda (WASD, ratón y salto, como en la nave) por el vestíbulo y por todo el apartamento A: la puerta de arriba, el pasillo de la entreplanta, la escalera y la sala. E ante un elevador del anillo devuelve al casco, junto al pasillo del puente.
+
+- Las cajas de choque del apartamento salen de `apartamento_choques.py`, una caja por pieza de `apartamento_a.blend`. Se ejecuta sin ventana (`blender -b apartamento_a.blend --python apartamento_choques.py`) y escribe `game/assets/modelos/apartamento_choques.txt`.
+- `anillo_choques.py` (Python normal) junta ese archivo con `galeria_anillo_choques.txt`, quita la hoja de la puerta A (está abierta) y cierra la boca del vestíbulo hacia el pasillo del anillo, que aún no existe. Escribe `game/src/AnilloChoques.cpp` con los elevadores de vuelta.
+- Tras tocar el apartamento o la galería, hay que repetir los dos pasos y compilar.
+- En el anillo, la vista es siempre en primera persona. El avatar va en los ejes del anillo: x es la X del apartamento, y va hacia arriba y z es la Y del apartamento.
+
+![Llegada al anillo](../../../docs/anillo_llegada.png)

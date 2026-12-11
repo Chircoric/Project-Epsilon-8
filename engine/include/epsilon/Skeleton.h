@@ -42,6 +42,10 @@ struct Bone {
     std::string name;
     int parent = -1;  // indice menor que el propio (los padres van antes); -1, la raiz
     BoneXform rest;   // reposo, local
+    // Hueso accionado (la rotula): gira una fraccion de lo que gira el hueso `drivenBy` respecto a su reposo, para repartir el
+    // doblez de la rodilla en tres y que la piel no se colapse. Lo pone Skeleton::Finalize por el nombre (kDrivenBones).
+    int drivenBy = -1;
+    float drivenFactor = 0;
 };
 
 // La pose de un instante: una transformacion local por hueso, en el orden del esqueleto.

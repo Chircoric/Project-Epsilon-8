@@ -43,6 +43,8 @@ inline BoneMatrix ToBoneMatrix(const Mat4f& m) {
 // El cierre de los parpados de un vertice (cuanto baja en Y y avanza en Z al cerrar) en un float, para v2:
 // dos medios flotantes. mesh.hlsl lo deshace solo en las instancias con blinkSeed > 0.
 float PackBlink(float dy, float dz);
+// Lo mismo para dos numeros cualesquiera (las capas de pelaje llevan en v2 la densidad y el largo).
+inline float PackHalves(float a, float b) { return PackBlink(a, b); }
 // Cuanto cierra los parpados un tripulante en el instante t (s), de 0 a 1: un parpadeo cada 2 a 6 s, de
 // 0,2 s, distinto segun la semilla.
 float BlinkAmount(double t, float seed);

@@ -1804,6 +1804,82 @@ def oculta(ob, n_mundo, c):
     return (c.y < 0.005 and n_mundo.y < -0.5) or (c.y > SEG - 0.005 and n_mundo.y > 0.5)
 
 
+MUESTRAS_AO = 128
+USAR_CPU = False
+
+
+def dispositivo():
+    """Cycles en la tarjeta (HIP en la RX 6600) y, si no hay o se pide --cpu, en el procesador."""
+    scene.cycles.device = "CPU"
+    if USAR_CPU:
+        return
+    try:
+        pref = bpy.context.preferences.addons["cycles"].preferences
+        pref.compute_device_type = "HIP"
+        getattr(pref, "refresh_devices", getattr(pref, "get_devices", lambda: None))()
+        hay = False
+        for d in pref.devices:
+            d.use = d.type == "HIP"
+            hay = hay or d.use
+        if hay:
+            scene.cycles.device = "GPU"
+    except Exception as e:  # sin Cycles o sin HIP: el procesador
+        print("  sin GPU para Cycles (%s): se hornea en el procesador" % e)
+    print("  Cycles en", scene.cycles.device)
+
+
+def detallar(bm, ob):
+    """La capa de detalle de la malla alta, sobre las caras grandes y planas de una pieza (planchas de
+    mampara, losas del suelo, chaflanes): un borde de 2 cm que se queda y el campo de dentro hundido
+    4 mm, con el canto biselado. Es el estampado de una plancha de verdad; ninguna cara de la baja lo
+    tiene, y de ella sale el relieve del mapa."""
+    grandes = []
+    for f in bm.faces:
+        if len(f.verts) != 4 or not 0.12 < f.calc_area() < 5.0:
+            continue
+        if oculta(ob, (ob.matrix_world.to_3x3() @ f.normal).normalized(), ob.matrix_world @ f.calc_center_median()):
+            continue
+        lados = sorted(e.calc_length() for e in f.edges)
+        if lados[0] < 0.25 or lados[-1] > 5 * lados[0]:
+            continue
+        # Plana: las cuatro esquinas en el plano de la cara (las de los biseles no lo son).
+        if max(abs((v.co - f.verts[0].co).dot(f.normal)) for v in f.verts) > 1e-4:
+            continue
+        grandes.append(f)
+    if not grandes:
+        return 0
+    hundir = [(f, f.normal.copy()) for f in grandes]
+    bmesh.ops.inset_individual(bm, faces=grandes, thickness=0.02, use_even_offset=True)
+    cantos = set()
+    for f, n in hundir:
+        for v in f.verts:
+            v.co -= n * 0.004
+        cantos.update(f.edges)
+    bmesh.ops.bevel(bm, geom=list(cantos), offset=0.003, segments=2, affect="EDGES")
+    return len(grandes)
+
+
+def alta_de(o):
+    """La pieza o con su capa de detalle: un objeto aparte que no se exporta."""
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    detallar(bm, o)
+    # Liso salvo en los quiebros de mas de 35 grados: las caras grandes planas y los cantos redondos.
+    for f in bm.faces:
+        f.smooth = True
+    for e in bm.edges:
+        e.smooth = len(e.link_faces) != 2 or e.calc_face_angle(0.0) < 0.61
+    me = bpy.data.meshes.new("alto_" + o.name)
+    bm.to_mesh(me)
+    bm.free()
+    for m in o.data.materials:
+        me.materials.append(m)
+    ob = bpy.data.objects.new("alto_" + o.name, me)
+    ob.matrix_world = o.matrix_world
+    scene.collection.objects.link(ob)
+    return ob
+
+
 def hornear(modulo, size, ruta):
     import numpy as np
     import time
@@ -1857,15 +1933,37 @@ def hornear(modulo, size, ruta):
     bpy.ops.object.mode_set(mode="OBJECT")
     print("  %s: %d piezas, %d caras vistas, UV en %.0f s" % (modulo, len(objetivos), vistas, time.time() - t0))
 
+    # La malla alta: la baja misma (con sus cantos finos) mas una capa de detalle que no se exporta, y la
+    # baja unida en un solo objeto con la UV de arriba (Blender solo hornea de varias altas a UNA baja).
+    altas = [alta_de(o) for o in objetivos]
+    for o in objetivos:
+        o.hide_render = True
+    copias = []
+    for o in objetivos:
+        c = o.copy()
+        c.data = o.data.copy()
+        c.name = "bajo_" + o.name
+        c.hide_render = False
+        scene.collection.objects.link(c)
+        copias.append(c)
+    bpy.ops.object.select_all(action="DESELECT")
+    for c in copias:
+        c.select_set(True)
+    bpy.context.view_layer.objects.active = copias[0]
+    bpy.ops.object.join()
+    bajo = bpy.context.view_layer.objects.active
+    tris = lambda ob: sum(len(f.vertices) - 2 for f in ob.data.polygons)
+    print("  %s: alta %d triangulos, baja %d" % (modulo, sum(tris(a) for a in altas), tris(bajo)))
+
     scene.render.engine = "CYCLES"
-    scene.cycles.device = "CPU"
+    dispositivo()
     scene.render.bake.target = "IMAGE_TEXTURES"
     if scene.world is None:
         scene.world = bpy.data.worlds.new("mundo")
     scene.world.light_settings.distance = 0.6  # la oclusion mira hasta 60 cm alrededor
 
     # Cada material de las piezas apunta (nodo activo) a la imagen que toca hornear.
-    materiales = {m for o in objetivos for m in o.data.materials if m}
+    materiales = {m for o in objetivos + altas + [bajo] for m in o.data.materials if m}
     nodos = {}
     for m in materiales:
         tree = m.node_tree
@@ -1881,8 +1979,13 @@ def hornear(modulo, size, ruta):
         deshacer = [preparar(m) for m in materiales] if preparar else []
         scene.cycles.samples = muestras
         t = time.time()
+        bpy.ops.object.select_all(action="DESELECT")
+        for a in altas:
+            a.select_set(True)
+        bajo.select_set(True)
+        bpy.context.view_layer.objects.active = bajo
         bpy.ops.object.bake(type=tipo, normal_space="TANGENT", margin=8, margin_type="EXTEND", use_clear=True,
-                            uv_layer="horneado")
+                            use_selected_to_active=True, cage_extrusion=0.03, max_ray_distance=0.0, uv_layer="horneado")
         for d in deshacer:
             d()
         datos = np.empty(size * size * 4, np.float32)
@@ -1943,12 +2046,20 @@ def hornear(modulo, size, ruta):
                 tree.links.new(antes, salida.inputs["Surface"])
         return deshacer
 
-    normal = pasada("NORMAL", 16, bisel(0.008))
-    oclusion = pasada("AO", 64)
+    # Normal y oclusion salen de la geometria alta tal cual; los cantos, de lo que el bisel fino de la
+    # alta tuerce la normal (donde la pieza sobresale: pointiness) y de lo que la oclusion no tapa.
+    normal = pasada("NORMAL", 16)
+    oclusion = pasada("AO", MUESTRAS_AO)
     cantos = pasada("EMIT", 16, arista)
     for m, img in nodos.items():
         m.node_tree.nodes.remove(img)
     escribir_png(ruta, np.dstack([normal[..., 0], normal[..., 1], oclusion[..., 0], cantos[..., 0]]))
+    for ob in altas + [bajo]:
+        malla = ob.data
+        bpy.data.objects.remove(ob)
+        bpy.data.meshes.remove(malla)
+    for o in objetivos:
+        o.hide_render = False
     for o in apagados:
         o.hide_render = False
     print("horneado", ruta, "%.0f s" % (time.time() - t0))
@@ -1957,6 +2068,13 @@ def hornear(modulo, size, ruta):
 # Los nombres repetidos llevan .001: el juego solo mira el prefijo y si dicen «lampara».
 print("objetos:", len(scene.objects))
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+# Opciones (despues del destino y del .blend): --cpu, --horno modulo=lado[,modulo=lado] (cambia HORNEAR sin
+# tocar el guion), --sin-tablas (no escribe InteriorModulos.cpp: para probar el horneado en otra carpeta).
+USAR_CPU = "--cpu" in argv
+SIN_TABLAS = "--sin-tablas" in argv
+if "--horno" in argv:
+    HORNEAR = {k: int(v) for k, v in (par.split("=") for par in argv[argv.index("--horno") + 1].split(",") if par)}
+argv = [a for i, a in enumerate(argv) if not a.startswith("--") and not (i > 0 and argv[i - 1] == "--horno")]
 if argv:
     import os
     for modulo, size in HORNEAR.items():
@@ -1964,7 +2082,8 @@ if argv:
     bpy.ops.export_scene.gltf(filepath=argv[0], export_format="GLTF_SEPARATE", export_apply=True, export_yup=True)
     print("exportado", argv[0])
     here = os.path.dirname(os.path.abspath(__file__))
-    write_cpp(os.path.normpath(os.path.join(here, "..", "..", "..", "game", "src", "InteriorModulos.cpp")))
+    if not SIN_TABLAS:
+        write_cpp(os.path.normpath(os.path.join(here, "..", "..", "..", "game", "src", "InteriorModulos.cpp")))
     if len(argv) > 1:
         show_solids()
         bpy.ops.wm.save_as_mainfile(filepath=argv[1])

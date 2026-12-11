@@ -91,6 +91,7 @@ struct ModuleSlot {
     eps::Vec3d position;   // m, en el modelo
     eps::Vec3d normal{0, -1, 0};  // hacia fuera del casco
     int piece = -1;        // pieza en la que va montada (exteriores); -1 = ninguna
+    bool heavyBase = true; // extra "base" del modelo: false = base ligera, sin armas pesadas
 };
 
 struct DesignPiece {

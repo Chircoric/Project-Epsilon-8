@@ -371,6 +371,7 @@ void GameLayer::DrawModel(const FrameContext& c, FramePacket& out, const ModelAs
     std::uint32_t part = 0;
     const float parts = static_cast<float>(std::max<std::size_t>(model.parts.size(), 1));
     const bool shutters = ownShip && session_.WindowShuttersClosed();
+    const bool tufted = std::any_of(model.parts.begin(), model.parts.end(), [](const ModelPart& q) { return IsFurTuftCoat(q.coat) && q.coatMix.b < 63.5f; });  // el de textura, con todas sus capas
     for (const ModelPart& p : model.parts) {
         ++part;
         // Las piezas mod_N solo aparecen con N modulos instalados.
@@ -431,6 +432,19 @@ void GameLayer::DrawModel(const FrameContext& c, FramePacket& out, const ModelAs
         }
         const float radius = p.radius * kMetre * p.scale;
         if (!c.frustum.SphereVisible(at, radius * 1.2f)) continue;
+        // Capas de pelaje (ModelPart::coat, altura > 0): cuantas segun lo grande que se ve; lejos, solo la base. Con los
+        // mechones a la vista (desde la mitad de las capas), la mitad.
+        if (p.coat.r > 0.5f && p.coat.r < 2.5f && p.coat.g > 0.0f) {
+            const float metres = std::max(Length(at) / kMetre, 0.05f);
+            // Las intermedias del pelaje de textura (tipo + 0,25), solo de cerca.
+            if (p.coat.r - std::floor(p.coat.r) > 0.1f && FurLayersFor(c.camera.FocalPx() / metres) < kFurLayers) continue;
+            if (!FurLayerShown(static_cast<int>(std::lround(p.coat.g * kFurLayers)), FurShellsShown(FurLayersFor(c.camera.FocalPx() / metres), tufted))) continue;
+        }
+        // Los mechones tumbados (tira con altura 1): solo mientras se ven al menos la mitad de las capas.
+        if (p.coat.r > 2.5f && p.coat.g > 0.0f) {
+            const float metres = std::max(Length(at) / kMetre, 0.05f);
+            if (FurLayersFor(c.camera.FocalPx() / metres) < kFurLayers / 2) continue;
+        }
         MeshInstance m;
         m.viewPosition = c.viewRotation.TransformDirection(at);
         m.scale = p.scale * kMetre * (0.35f + 0.65f * placed);
@@ -442,8 +456,17 @@ void GameLayer::DrawModel(const FrameContext& c, FramePacket& out, const ModelAs
         m.mesh = p.mesh;
         m.texture = p.texture;
         m.soft = p.soft;
+        // El pelaje tapa la censura mientras se ve al menos la mitad de sus capas; de lejos, el desenfoque.
+        m.furCovered = p.furCover && FurLayersFor(c.camera.FocalPx() / std::max(Length(at) / kMetre, 0.05f)) >= kFurLayers / 2;
         m.blinkSeed = p.blink ? static_cast<float>(id) : 0.0f;  // cada persona, su parpadeo
         m.bake = surfaceDetail_ ? p.bake : 0;
+        if (p.coat.r > 0.0f) {
+            // Pelaje: el hueco del horneado lleva el mapa de color de la raza (con cualquier calidad), y la humedad de ahora.
+            m.bake = p.bake;
+            m.surfaceC = {p.coat.r, p.coat.g, p.coat.b, AvatarWetness()};
+            m.surfaceB = {AvatarFurSheen(), p.coatMix.r, p.coatMix.g, p.coatMix.b};  // brillo de la hebra (opcion de graficos) y el pelaje del aspecto
+            m.surfaceA = {p.coatMark.a, p.coatMark.r, p.coatMark.g, p.coatMark.b};  // a: grosor de las marcas y zona clara (GameModels.cpp)
+        }
         // Sin texturas de material (calidad Baja y Media), el interior se ve liso, como antes.
         if (!surfaceDetail_ && m.texture != 0 && std::find(assets_.surfaces.begin(), assets_.surfaces.end(), m.texture) != assets_.surfaces.end()) m.texture = 0;
         // La propia nave va dentro de la burbuja, y con ella lo que lleva encima: la lente no la deforma.
@@ -480,6 +503,7 @@ void GameLayer::DrawModel(const FrameContext& c, FramePacket& out, const ModelAs
             }
             if (hullDetail_ >= 3) PartCraters(p, zone, spin, m, out);
         }
+        if (IsFurTuftCoat(p.coat) && m.soft) out.meshes.push_back(SplitFurTuft(m));  // la parte maciza (AvatarMesh.h)
         out.meshes.push_back(m);
     }
 }
@@ -1858,7 +1882,7 @@ void GameLayer::DrawModules(const FrameContext& c, FramePacket& out, const Vec3d
         if (kind == ShipModuleKind::None || s.kind != SlotKind::External || !SlotWorking(ship, static_cast<int>(i))) continue;
         // La bahia y las torretas del glTF, a escala real: su -Y sale del casco, asi que se les da media
         // vuelta sobre Z. Los canones miran hacia la proa.
-        const ModelAsset* gltf = kind == ShipModuleKind::DroneBay ? assets_.droneBay.get() : assets_.moduleModels[static_cast<std::size_t>(kind)].get();
+        const ModelAsset* gltf = kind == ShipModuleKind::DroneBay ? assets_.droneBay.get() : TurretModelFor(assets_, kind, session_.ShipSpec().classId).get();
         if (gltf) {
             const Quatd mount = rotation * Quatd::Cast(UpAndForward(Vec3f(s.normal), Vec3f{0, 0, 1}) * Quatf::FromAxisAngle({0, 0, 1}, 3.14159265f));
             DrawModel(c, out, *gltf, position + rotation.ToMatrix().TransformDirection(s.position * 0.001), mount, -1, kBayIds + static_cast<std::uint32_t>(i));
@@ -2119,6 +2143,7 @@ void GameLayer::DrawScreens(const FrameContext& c, FramePacket& out, const DeckP
 }
 
 void GameLayer::Collect(const FrameContext& c, FramePacket& out) {
+    if (!cameraPass_) rigTest_.Collect(c, out, upload_);
     // A pie en la cubierta de una estacion: una caja cerrada, y lo de fuera ni se dibuja. Dentro de la
     // nave (andando o, en el modo realista, a los mandos desde la silla del capitan) el interior gira
     // con ella y por las ventanas se ve el espacio de verdad: todo menos el propio casco, que nos
@@ -2139,7 +2164,6 @@ void GameLayer::Collect(const FrameContext& c, FramePacket& out) {
             auto found = interiors_.find(&plan);
             if (found == interiors_.end() && upload_) {
                 // Los modulos glTF si estan; si no, las mismas cajas que chocan.
-    if (!cameraPass_) rigTest_.Collect(c, out, upload_);
                 ModelRef model = assets_.interior ? BuildInteriorModel(upload_, *assets_.interior, plan, plan.name, &assets_.surfaces, &assets_.interiorBakes, assets_.bridge.get()) : nullptr;
                 if (!model) model = BuildDeckModel(upload_, plan, plan.name);
                 found = interiors_.emplace(&plan, model).first;
@@ -2251,7 +2275,7 @@ void GameLayer::Collect(const FrameContext& c, FramePacket& out) {
         if (i == session_.Focus()) continue;
         const Vessel& other = session_.VesselAt(i);
         if (other.phase != GamePhase::Flying) continue;
-        DrawModel(c, out, *assets_.ship, other.ship.position, other.ship.orientation, -1, 0x4000u + static_cast<std::uint32_t>(i));
+        DrawModel(c, out, *HumanShipModel(assets_, other.rules.classId, other.rules.variant), other.ship.position, other.ship.orientation, -1, 0x4000u + static_cast<std::uint32_t>(i));
     }
 
     for (const Station& s : session_.Stations().All()) {

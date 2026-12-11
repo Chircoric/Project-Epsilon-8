@@ -22,14 +22,15 @@
 #include "game/Console.h"
 #include "game/Defense.h"
 #include "game/Economy.h"
+#include "game/FurCards.h"
 #include "game/GameLayer.h"
 #include "game/GameModels.h"
 #include "game/InteriorModulos.h"
 #include "game/Net.h"
 #include "game/PuenteChoques.h"
-#include "game/SaveGame.h"
 #include "game/Recorrido.h"
 #include "game/RigTest.h"
+#include "game/SaveGame.h"
 #include "game/Session.h"
 #include "game/Settings.h"
 #include "game/Units.h"
@@ -573,13 +574,91 @@ static void TestAnomalies() {
 }
 
 // Fase A: escala de combate x20 y tabla de clases de nave.
+// Registro de modelos humanos por clase y variante: nombres de archivo y vuelta a la nave inicial.
+static void TestHumanShipModels() {
+    CHECK(HumanShipFile(ShipClassId::Corvette, ShipVariant::Light) == "corveta_ligera.gltf");
+    CHECK(HumanShipFile(ShipClassId::Corvette, ShipVariant::Normal) == "corveta.gltf");
+    CHECK(HumanShipFile(ShipClassId::Cruiser, ShipVariant::Heavy) == "crucero_pesada.gltf");
+    CHECK(HumanShipFile(ShipClassId::SupremeCapital, ShipVariant::Normal) == "capital_suprema.gltf");
+    CHECK(HumanShipFile(ShipClassId::Drone, ShipVariant::Normal).empty());
+    CHECK(HumanShipFile(ShipClassId::Frigate, ShipVariant::Normal).empty());  // es la nave inicial
+    CHECK(HumanShipFile(ShipClassId::Frigate, ShipVariant::Heavy) == "fragata_pesada.gltf");
+    std::set<std::string> names;
+    for (int c = 0; c < kShipClassCount; ++c)
+        for (int v = 0; v < kShipVariantCount; ++v) {
+            const std::string file = HumanShipFile(static_cast<ShipClassId>(c), static_cast<ShipVariant>(v));
+            if (!file.empty()) CHECK(names.insert(file).second);  // ninguno se repite
+        }
+    // Sin modelo propio, cualquier clase usa la nave inicial; con uno, el suyo.
+    GameAssets assets;
+    assets.ship = std::make_shared<eps::ModelAsset>();
+    CHECK(HumanShipModel(assets, ShipClassId::Cruiser, ShipVariant::Normal) == assets.ship);
+    const eps::ModelRef cruiser = std::make_shared<eps::ModelAsset>();
+    assets.humanClassShips[static_cast<std::size_t>(static_cast<int>(ShipClassId::Cruiser) * kShipVariantCount + static_cast<int>(ShipVariant::Normal))] = cruiser;
+    CHECK(HumanShipModel(assets, ShipClassId::Cruiser, ShipVariant::Normal) == cruiser);
+    CHECK(HumanShipModel(assets, ShipClassId::Cruiser, ShipVariant::Heavy) == assets.ship);
+
+    // Flotilla de la faccion: seis niveles, cada uno de una clase mayor que el anterior; el 6 es la capital, una sola.
+    CHECK(kFleetLevels == 6 && kFleetClass[4] == ShipClassId::Battleship && kFleetClass[5] == ShipClassId::Capital);
+    for (int i = 1; i < kFleetLevels; ++i) CHECK(static_cast<int>(kFleetClass[i]) > static_cast<int>(kFleetClass[i - 1]));
+    for (int i = 0; i < kFleetLevels; ++i) CHECK(kFleetCount[i] >= 1);
+    CHECK(kFleetCount[5] == 1);
+}
+
+// Los tres cascos de la corveta (assets/modelos/corveta/construir_corveta.py): eslora de su fila de kShipClasses
+// (+-2 %), anclajes (2, 2 y 3, todos de base ligera), zonas presentes y las vacias sin piezas, y presupuesto de triangulos.
+static void TestCorvetteModels() {
+    std::error_code ignored;
+    if (!GltfSupported() || !std::filesystem::exists("modelos/corveta.gltf", ignored)) {
+        std::printf("  (sin modelos/corveta.gltf: se salta)\n");
+        return;
+    }
+    for (int v = 0; v < kShipVariantCount; ++v) {
+        const ShipVariant variant = static_cast<ShipVariant>(v);
+        const std::string path = "modelos/" + HumanShipFile(ShipClassId::Corvette, variant);
+        std::vector<ImportedPart> parts;
+        std::string error;
+        CHECK(LoadGltf(path, parts, &error));
+        if (parts.empty()) continue;
+        float zMin = 1e9f, zMax = -1e9f;
+        std::size_t triangles = 0;
+        std::set<int> zones;
+        for (const ImportedPart& p : parts) {
+            triangles += p.mesh.indices.size() / 3;
+            for (const MeshVertex& vert : p.mesh.vertices) {
+                zMin = std::min(zMin, vert.position.z);
+                zMax = std::max(zMax, vert.position.z);
+            }
+            zones.insert(ZoneOfPart(p.name, Vec3f{0, 0, 0}));
+        }
+        const double length = ShipClassOf(ShipClassId::Corvette, variant).length * 1000.0;  // km -> m
+        CHECK(std::fabs((zMax - zMin) - length) < length * 0.02);
+        CHECK(triangles < 392522 / 4);
+        // Presentes: proa, puente, bodegas 1 y 2, anillo, gondolas, radiadores, espina y nucleo. Vacias: bodegas 3 a 6.
+        for (HullZone z : {HullZone::Bow, HullZone::Bridge, HullZone::Hold1, HullZone::Hold2, HullZone::WarpRing, HullZone::PortNacelle,
+                           HullZone::StarboardNacelle, HullZone::PortRadiator, HullZone::StarboardRadiator, HullZone::Spine, HullZone::Core})
+            CHECK(zones.count(static_cast<int>(z)) == 1);
+        for (HullZone z : {HullZone::Hold3, HullZone::Hold4, HullZone::Hold5, HullZone::Hold6}) CHECK(zones.count(static_cast<int>(z)) == 0);
+        std::vector<ImportedMarker> markers;
+        CHECK(LoadGltfMarkers(path, markers, &error));
+        int turrets = 0;
+        for (const ImportedMarker& m : markers)
+            if (m.name.rfind("hp_torreta_", 0) == 0) {
+                ++turrets;
+                CHECK(!m.heavyBase);
+            }
+        CHECK(turrets == ShipClassOf(ShipClassId::Corvette, variant).weaponSlots);
+    }
+}
+
 static void TestShipClasses() {
     const Balance rules;
     CHECK(kCombatScale == 20.0);
 
-    // El casco del jugador y la referencia de la tabla son lo mismo: la fragata ligera vale 1.
-    CHECK(rules.ship.hull == 1000.0 * kCombatScale);
-    CHECK(rules.ship.hull == rules.anomalies.referenceHull);
+    // La nave del jugador es una fragata normal: 1,4 veces la referencia de la tabla (la fragata ligera vale 1).
+    CHECK(rules.ship.classId == ShipClassId::Frigate && rules.ship.variant == ShipVariant::Normal);
+    CHECK(rules.ship.hull == ShipClassOf(ShipClassId::Frigate, ShipVariant::Normal).hull * rules.anomalies.referenceHull);
+    CHECK(rules.anomalies.referenceHull == 1000.0 * kCombatScale);
     CHECK(ShipClassOf(ShipClassId::Frigate, ShipVariant::Light).hull == 1.0);
     CHECK(ShipClassOf(ShipClassId::Frigate, ShipVariant::Light).shield == 1.0);
     CHECK(ShipClassOf(ShipClassId::Frigate, ShipVariant::Light).weaponSlots == 6);
@@ -4842,6 +4921,20 @@ static void TestCombatModels() {
             CHECK(p.position.y < 0.0f);
         }
     }
+    // Torretas pequenas (dron y corveta): solo los tipos que admiten, con el zocalo de 16 m; el resto de clases usa las grandes.
+    if (std::filesystem::exists("modelos/torretas_pequenas.gltf", ignored)) {
+        for (ShipModuleKind kind : {ShipModuleKind::CoilgunLight, ShipModuleKind::Rail360Light, ShipModuleKind::BayLight10, ShipModuleKind::NuclearLight, ShipModuleKind::PointDefensePlatform}) {
+            const ModelRef& small = assets.smallModuleModels[static_cast<std::size_t>(kind)];
+            CHECK(small != nullptr);
+            if (!small) continue;
+            CHECK(TurretModelFor(assets, kind, ShipClassId::Corvette) == small && TurretModelFor(assets, kind, ShipClassId::Drone) == small);
+            CHECK(TurretModelFor(assets, kind, ShipClassId::Frigate) == assets.moduleModels[static_cast<std::size_t>(kind)]);
+            for (const ModelPart& p : small->parts)
+                if (p.name.find("zocalo") != std::string::npos) CHECK(p.radius < 12.0f);   // cabe en la base de 10 m de la corveta
+        }
+        for (ShipModuleKind kind : {ShipModuleKind::CoilgunHeavy, ShipModuleKind::RailSpinalLight, ShipModuleKind::Rail360Heavy, ShipModuleKind::NuclearHeavy})
+            CHECK(assets.smallModuleModels[static_cast<std::size_t>(kind)] == nullptr);  // lo pesado y la espinal no van en una corveta
+    }
     const auto weapon = [&](ShipModuleKind kind) { return *assets.moduleModels[static_cast<std::size_t>(kind)]; };
     for (const auto& [light, heavy] : {std::pair{ShipModuleKind::CoilgunLight, ShipModuleKind::CoilgunHeavy}, std::pair{ShipModuleKind::RailSpinalLight, ShipModuleKind::RailSpinalHeavy},
                                        std::pair{ShipModuleKind::Rail360Light, ShipModuleKind::Rail360Heavy}, std::pair{ShipModuleKind::BayLight10, ShipModuleKind::BayHeavy50},
@@ -5193,7 +5286,8 @@ static void TestShipModules() {
         g.Step(0.05, {});
         CHECK(g.Ship().pieces.size() == design->pieces.size());
         const int nacelle = static_cast<int>(HullZone::StarboardNacelle);
-        for (int i = 0; i < 4; ++i) g.ShootHull({150, 0, -3000}, {150, 0, 3000}, 45.0 * kCombatScale);  // por detras, al escape de estribor
+        // El dano va en proporcion al casco del jugador (1,4 veces la referencia desde que es una fragata normal).
+        for (int i = 0; i < 4; ++i) g.ShootHull({150, 0, -3000}, {150, 0, 3000}, 45.0 * kCombatScale * (rules.ship.hull / kReferenceHull));  // por detras, al escape de estribor
         int lostHere = 0;
         for (std::size_t i = 0; i < design->pieces.size(); ++i) lostHere += design->pieces[i].zone == nacelle && PieceLost(g.Ship(), static_cast<int>(i)) ? 1 : 0;
         CHECK(lostHere >= 1);
@@ -5355,6 +5449,10 @@ static void TestHumanArmament() {
     const HumanWeaponSpec& heavyCoil = *HumanWeaponOf(arm, ShipModuleKind::CoilgunHeavy);
     CHECK(!MountAllowed(arm, heavyCoil, ShipClassId::Frigate, ShipVariant::Light, 0, &why) && why.find("pesada") != std::string::npos);
     CHECK(MountAllowed(arm, heavyCoil, ShipClassId::Frigate, ShipVariant::Heavy, 0));
+    // Extra "base" del anclaje: una base ligera no admite un arma pesada ni en una nave que las permite; una ligera, si.
+    CHECK(!MountAllowed(arm, heavyCoil, ShipClassId::Frigate, ShipVariant::Heavy, 0, &why, false) && why.find("base") != std::string::npos);
+    CHECK(MountAllowed(arm, coil, ShipClassId::Frigate, ShipVariant::Heavy, 0, &why, false));
+    CHECK(MountAllowed(arm, heavyCoil, ShipClassId::Frigate, ShipVariant::Heavy, 0, &why, true));
     CHECK(MountAllowed(arm, coil, ShipClassId::Drone, ShipVariant::Light, 0));
     CHECK(MountAllowed(arm, spinal, ShipClassId::Frigate, ShipVariant::Light, 0));
     CHECK(!MountAllowed(arm, spinal, ShipClassId::Corvette, ShipVariant::Normal, 0, &why) && why.find("clase") != std::string::npos);
@@ -5362,8 +5460,9 @@ static void TestHumanArmament() {
     CHECK(!MountAllowed(arm, spinal, ShipClassId::Frigate, ShipVariant::Light, 1, &why) && why.find("una") != std::string::npos);
     CHECK(MountAllowed(arm, r360, ShipClassId::Corvette, ShipVariant::Normal, 1));  // la 360 va en cualquiera
 
-    // Defensa puntual: tantos puntos como huecos x 5 (30 en la fragata ligera); las plataformas suman.
+    // Defensa puntual: tantos puntos como huecos x 5 (30 en la fragata ligera, 35 en la normal del jugador); las plataformas suman.
     CHECK(DefensePoints(arm, ShipClassId::Frigate, ShipVariant::Light) == 30);
+    CHECK(DefensePoints(arm, ShipClassId::Frigate, ShipVariant::Normal) == 35);
     CHECK(DefensePoints(arm, ShipClassId::Superfreighter, ShipVariant::Normal) == 500);
     CHECK(PointDefenseRate(arm, 0, 0) == 0.0 && PointDefenseRate(arm, 30, 2) > PointDefenseRate(arm, 30, 0) && PointDefenseRate(arm, 30, 1) > PointDefenseRate(arm, 10, 0));
 
@@ -5488,12 +5587,12 @@ static void TestHumanArmament() {
         // Desmontar la bahia pierde sus misiles.
         CHECK(g.InstallModule(3, ShipModuleKind::None, &why) && g.Ship().loadout.ammo[3] == 0);
 
-        // Defensa puntual: aparte de las torretas; hasta 30 puntos en la fragata ligera, cobrados en metal.
-        CHECK(g.PointDefenseCapacity() == 30 && g.PointDefenseRate() == 0.0);
+        // Defensa puntual: aparte de las torretas; hasta 35 puntos en la fragata normal del jugador, cobrados en metal.
+        CHECK(g.PointDefenseCapacity() == 35 && g.PointDefenseRate() == 0.0);
         const double beforePoints = g.Ship().cargo.Get(Resource::Metal);
         CHECK(g.SetPointDefense(10, &why) && g.Ship().loadout.pointDefense == 10);
         CHECK(std::fabs(beforePoints - g.Ship().cargo.Get(Resource::Metal) - 10.0 * arm.pointMass) < 1e-9);
-        CHECK(!g.SetPointDefense(31, &why) && !g.SetPointDefense(10, &why));
+        CHECK(!g.SetPointDefense(36, &why) && !g.SetPointDefense(10, &why));
         CHECK(std::fabs(g.PointDefenseRate() - 10.0 * arm.pointRate) < 1e-9);
         // Y una plataforma en un hueco de torreta clasica suma lo suyo.
         CHECK(g.InstallModule(3, ShipModuleKind::PointDefensePlatform, &why));
@@ -5691,7 +5790,7 @@ static void TestVesselClasses() {
     const Vessel& p = g.VesselAt(g.IndexOfVessel(plain));
     CHECK(a.rules.classId == ShipClassId::Frigate && p.rules.classId == ShipClassId::Frigate && p.rules.hull == rules.ship.hull);
     CHECK(c.rules.classId == ShipClassId::Cruiser && c.rules.variant == ShipVariant::Normal);
-    CHECK(std::abs(c.rules.hull / rules.ship.hull - ShipClassOf(ShipClassId::Cruiser, ShipVariant::Normal).hull / ShipClassOf(ShipClassId::Frigate, ShipVariant::Light).hull) < 1e-9);
+    CHECK(std::abs(c.rules.hull / rules.ship.hull - ShipClassOf(ShipClassId::Cruiser, ShipVariant::Normal).hull / ShipClassOf(ShipClassId::Frigate, ShipVariant::Normal).hull) < 1e-9);
     CHECK(c.rules.radius > a.rules.radius && c.ship.hull == c.rules.hull && a.ship.hull == rules.ship.hull);
     // Las cifras que se leen son las de la nave en curso, y cambian con el foco.
     CHECK(g.ShipSpec().classId == ShipClassId::Frigate);
@@ -6705,7 +6804,8 @@ static void TestNeeds() {
             const DeckPlan deck = MakeShipDeck(cls, ShipClassOf(static_cast<ShipClassId>(cls), ShipVariant::Normal).length);
             int meals = 0, beds = 0;
             for (const DeckSpot& s : deck.spots) {
-                (s.kind == SpotKind::Meal ? meals : beds) += 1;
+                if (s.kind == SpotKind::Meal) ++meals;
+                else if (s.kind == SpotKind::Bed) ++beds;
                 CHECK(HumanoidFits(s.position + Vec3d{0, 0.01, 0}, deck.area, person));
                 const DeckSpot* found = SpotNear(deck, s.position, body.spotRange);
                 CHECK(found && found->kind == s.kind && !ConsoleNear(deck, s.position, rules.foot.boardRange));
@@ -7922,12 +8022,61 @@ static void TestAvatarsAndInteriors() {
     look.wrinkles = AvatarWrinkles::Marked;
     look.brows = AvatarBrows::Bushy;
     AvatarLook back;
-    CHECK(EncodeLook(look).size() == 158 && DecodeLook(EncodeLook(look), back) && back == look);
-    CHECK(!DecodeLook("hola", back) && !DecodeLook(std::string(158, 'z'), back) && back == look);
+    look.SetSlider(AvatarSlider::NoseLength, 80);
+    look.SetSlider(AvatarSlider::EarPoint, 5);
+    look.furLength = 90;
+    look.furClump = 70;
+    look.furThick = 40;
+    look.furGrizzle = 55;
+    look.furDark = 5;
+    look.coatBlend = 0;
+    look.markRgb = {12, 200, 77};
+    look.markWidth = 80;
+    look.lightTone = 95;
+    CHECK(EncodeLook(look).size() == 222 && DecodeLook(EncodeLook(look), back) && back == look);
+    {
+        // Los de 212 cifras (sin el color libre de las marcas): el color, el de la paleta de antes (markColor); grosor y zona
+        // clara, de serie. Y el paso RGB <-> tono, saturacion y brillo de las barras del color.
+        AvatarLook oldMarks;
+        CHECK(DecodeLook(EncodeLook(look).substr(0, 212), oldMarks) && oldMarks.markRgb == PaletteColor(AvatarPaint::Marks, look.markColor) && oldMarks.markWidth == 50 &&
+              oldMarks.lightTone == 50 && oldMarks.coatBlend == look.coatBlend);
+        float hue = 0.0f, saturation = 0.0f, value = 0.0f;
+        RgbToHsv(Rgb{255, 140, 41}, hue, saturation, value);
+        CHECK(std::abs(hue - 27.8f) < 0.5f && std::abs(saturation - 0.839f) < 0.01f && std::abs(value - 1.0f) < 1e-4f);
+        CHECK(HsvToRgb(hue, saturation, value) == (Rgb{255, 140, 41}) && HsvToRgb(240.0f, 1.0f, 0.5f) == (Rgb{0, 0, 128}) && HsvToRgb(0.0f, 0.0f, 1.0f) == (Rgb{255, 255, 255}));
+        AvatarLook wild = look;
+        wild.markWidth = 200;
+        wild.lightTone = 140;
+        CHECK(Sanitized(wild).markWidth == 100 && Sanitized(wild).lightTone == 100);
+        CHECK(std::string(Name(AvatarMarks::Tiger)) == "Tigre" && std::string(Name(AvatarMarks::Tabby)) == "Atigrado");
+    }
+    {
+        // Los de 200 cifras (sin el pelaje): el pelaje de serie; lo demas, tal cual.
+        AvatarLook noFur;
+        CHECK(DecodeLook(EncodeLook(look).substr(0, 200), noFur) && noFur.furLength == 50 && noFur.coatBlend == 45 && noFur.Slider(AvatarSlider::EarPoint) == 5);
+        AvatarLook wild = look;
+        wild.furClump = 250;
+        wild.coatBlend = 7;
+        CHECK(Sanitized(wild).furClump == 100 && Sanitized(wild).coatBlend == 7);
+        wild.coatBlend = 180;
+        CHECK(Sanitized(wild).coatBlend == 100);
+        CHECK(std::abs(CoatLengthFactor(look) - std::exp2(40.0f / 25.0f)) < 1e-4f);
+        AvatarLook shortFur = look;
+        shortFur.furLength = 0;
+        CHECK(std::abs(CoatLengthFactor(shortFur) - 0.7f) < 1e-4f);  // el minimo
+        shortFur.furLength = 50;
+        CHECK(std::abs(CoatLengthFactor(shortFur) - 1.0f) < 1e-4f);
+    }
+    {
+        // Los de 158 cifras (sin rasgos de la cara): la cara, al medio; lo demas, tal cual.
+        AvatarLook noFace;
+        CHECK(DecodeLook(EncodeLook(look).substr(0, 158), noFace) && noFace.brows == look.brows && noFace.Slider(AvatarSlider::NoseLength) == 50 && noFace.Slider(AvatarSlider::Muscle) == look.Slider(AvatarSlider::Muscle));
+    }
+    CHECK(!DecodeLook("hola", back) && !DecodeLook(std::string(222, 'z'), back) && back == look);
     {
         // Los de 152 cifras (sin pestanas, arrugas ni cejas): los mechones se leen; lo demas, de serie.
         AvatarLook locks;
-        CHECK(DecodeLook(EncodeLook(look).substr(0, 152), locks) && locks.locks == look.locks && locks.body == look.body);
+        CHECK(DecodeLook(EncodeLook(look).substr(0, 152), locks) && locks.locks == look.locks && std::equal(locks.body.begin(), locks.body.begin() + kFaceSlidersFirst, look.body.begin()));
         CHECK(locks.lashes == AvatarLashes::Natural && locks.wrinkles == AvatarWrinkles::None && locks.brows == AvatarBrows::Natural);
         AvatarLook wild3;
         CHECK(DecodeLook(std::string(158, 'f'), wild3) && wild3.lashes == AvatarLashes::Natural && wild3.brows == AvatarBrows::Natural &&
@@ -7936,7 +8085,7 @@ static void TestAvatarsAndInteriors() {
     {
         // Los de 88 cifras (sin mechones) se siguen leyendo, con los mechones quietos; fuera de rango se recorta.
         AvatarLook bars;
-        CHECK(DecodeLook(EncodeLook(look).substr(0, 88), bars) && bars.body == look.body && !bars.locks[1].Active() && bars.locks[1] == HairLock{});
+        CHECK(DecodeLook(EncodeLook(look).substr(0, 88), bars) && std::equal(bars.body.begin(), bars.body.begin() + kFaceSlidersFirst, look.body.begin()) && !bars.locks[1].Active() && bars.locks[1] == HairLock{});
         AvatarLook loud;
         CHECK(DecodeLook(std::string(158, 'f'), loud));
         for (const HairLock& k : loud.locks) CHECK(k.at[0] <= 100 && k.at[1] <= 100 && k.at[2] <= 100 && k.push[0] <= 100 && k.push[2] <= 100 && k.radius <= 100 && k.mirror <= 1);
@@ -8015,6 +8164,56 @@ static void TestAvatarsAndInteriors() {
         CHECK(ParseAvatarRig(bin, rig) && rig.parts.size() == 1 && rig.Find("pieza") && !rig.Find("otra"));
         const eps::MeshData mesh = BlendAvatarPart(*rig.Find("pieza"), {{"ancho", 0.5f}}, 2.0f);
         CHECK(mesh.vertices.size() == 3 && std::abs(mesh.vertices[1].position.x - 3.0f) < 1e-5f);  // (1 + 0,5) * 2
+        // rig.bin junto a avatar.bin: la piel de cada pieza entra en la malla mezclada y convive con las formas.
+        {
+            eps::RigFile motion;
+            eps::Bone root, arm;
+            root.name = "pelvis";
+            arm.name = "upperarm_l";
+            arm.parent = 0;
+            arm.rest.position = {0, 1, 0};
+            motion.skeleton.bones = {root, arm};
+            CHECK(motion.skeleton.Finalize());
+            eps::SkinPart skin;
+            skin.name = "pieza";
+            skin.vertices = {eps::MakeVertexSkin({{0, 1.0f}}), eps::MakeVertexSkin({{0, 0.5f}, {1, 0.5f}}), eps::MakeVertexSkin({{1, 1.0f}})};
+            motion.skins.push_back(skin);
+            AvatarRig withSkin;
+            CHECK(ParseAvatarRig(bin, withSkin));
+            CHECK(!withSkin.hasMotion && withSkin.parts[0].skin.empty());
+            CHECK(AttachAvatarMotion(withSkin, motion) == 1 && withSkin.hasMotion && withSkin.motion.skeleton.Size() == 2);
+            const eps::MeshData skinned = BlendAvatarPart(*withSkin.Find("pieza"), {{"ancho", 0.5f}}, 2.0f);
+            CHECK(skinned.vertices.size() == 3 && std::abs(skinned.vertices[1].position.x - 3.0f) < 1e-5f);  // las formas siguen igual
+            CHECK(skinned.vertices[0].boneWeights == eps::PackWeights(skin.vertices[0]) && skinned.vertices[1].boneIndices == eps::PackBones(skin.vertices[1]));
+            CHECK(BlendAvatarPart(*rig.Find("pieza"), {}, 1.0f).vertices[0].boneWeights == 0);  // sin rig.bin, sin piel
+            // Dos veces: ShowBothSides conserva la piel en la copia.
+            eps::MeshData both = skinned;
+            ShowBothSides(both);
+            CHECK(both.vertices.size() == 6 && both.vertices[4].boneIndices == skinned.vertices[1].boneIndices);
+            // Una pieza con otro numero de vertices se queda sin piel y lo dice.
+            AvatarRig wrong;
+            CHECK(ParseAvatarRig(bin, wrong));
+            eps::RigFile shortRig = motion;
+            shortRig.skins[0].vertices.pop_back();
+            std::string why;
+            CHECK(AttachAvatarMotion(wrong, shortRig, &why) == 0 && wrong.parts[0].skin.empty() && why.find("pieza") != std::string::npos);
+
+            // Desde disco: avatar.bin y rig.bin en la misma carpeta.
+            const std::filesystem::path dir = std::filesystem::temp_directory_path() / "epsilon_avatar_rig";
+            std::filesystem::create_directories(dir);
+            { std::ofstream f(dir / "avatar.bin", std::ios::binary); f << bin; }
+            std::filesystem::remove(dir / "rig.bin");
+            AvatarRig loaded;
+            std::string error;
+            CHECK(LoadAvatarRig((dir / "avatar.bin").string(), loaded, &error) && !loaded.hasMotion && error.empty());  // sin rig.bin no pasa nada
+            { std::ofstream f(dir / "rig.bin", std::ios::binary); f << eps::WriteRigFile(motion); }
+            AvatarRig both2;
+            CHECK(LoadAvatarRig((dir / "avatar.bin").string(), both2, &error) && both2.hasMotion && both2.parts[0].skin.size() == 3 && error.empty());
+            { std::ofstream f(dir / "rig.bin", std::ios::binary); f << "EPRGroto"; }
+            AvatarRig broken;
+            CHECK(LoadAvatarRig((dir / "avatar.bin").string(), broken, &error) && !broken.hasMotion && broken.parts[0].skin.empty() && error.find("rig.bin") != std::string::npos);
+            std::filesystem::remove_all(dir);
+        }
         AvatarRig bad;
         CHECK(!ParseAvatarRig("EPAV", bad) && !ParseAvatarRig(bin.substr(0, bin.size() - 6), bad) && !ParseAvatarRig("hola mundo!!", bad));
         std::string wrongIndex = bin;
@@ -8114,6 +8313,138 @@ static void TestAvatarsAndInteriors() {
         CHECK(!ParseAvatarRig(tips, bad));
         three[bin.size()] = 16;  // un atributo que no se conoce
         CHECK(!ParseAvatarRig(three, bad));
+    }
+    {
+        // Pelaje (docs/diseno-herramienta-pelaje.md): una sola textura de hebras para todas las capas. Las hebras tienen
+        // altura (nunca 0), el fondo no; la distancia al centro va de 0 a 1 y hay hebras de casi todos los numeros.
+        const std::vector<std::uint8_t> img = MakeFurStrandImage();
+        CHECK(img.size() == static_cast<std::size_t>(kFurImageSize * kFurImageSize * 4));
+        int strandPixels = 0, background = 0, low = 0, high = 0;
+        bool bad = false;
+        for (std::size_t i = 0; i + 3 < img.size(); i += 4) {
+            if (img[i + 1] == 0) {
+                ++background;
+                bad = bad || img[i] != 128;  // la base entre hebras: gris medio
+                continue;
+            }
+            ++strandPixels;
+            bad = bad || img[i + 1] < 8 || img[i] < 200;  // tonos parecidos (0,82 a 1): el color lo varia el sombreado
+            low += img[i + 3] < 64, high += img[i + 3] > 192;
+        }
+        CHECK(!bad);
+        CHECK(strandPixels * 2 > background && background > 0);  // las hebras cubren mas de un tercio de la piel
+        CHECK(low > strandPixels / 8 && high > strandPixels / 8);  // la densidad tiene donde cortar
+        // Capas por distancia: de cerca las 12, luego 6, 3 y solo la base; las 6 son las pares y las 3, cada cuatro.
+        CHECK(FurLayersFor(1000.0f) == kFurLayers && FurLayersFor(200.0f) == kFurLayers / 2 && FurLayersFor(80.0f) == kFurLayers / 4 && FurLayersFor(10.0f) == 0);
+        int six = 0, three = 0;
+        for (int k = 1; k <= kFurLayers; ++k) six += FurLayerShown(k, 6), three += FurLayerShown(k, 3);
+        CHECK(six == 6 && three == 3 && FurLayerShown(12, 3) && FurLayerShown(4, 3) && !FurLayerShown(2, 3) && FurLayerShown(2, 6) && !FurLayerShown(1, 6));
+        CHECK(FurLayerShown(1, 12) && !FurLayerShown(0, 12) && !FurLayerShown(5, 0));
+        ForceFurLayers(3);
+        CHECK(FurLayersFor(1000.0f) == 3);
+        ForceFurLayers(-1);
+        CHECK(FurLayersFor(1000.0f) == kFurLayers);
+        // El mapa de forma: sin mapa, neutro; con mapa, bilineal y fila 0 arriba (v = 0).
+        CHECK(CoatShapeAt(nullptr, 0.3f, 0.3f, 0) == 0.5f && CoatShapeAt(nullptr, 0.3f, 0.3f, 1) == 1.0f);
+        CoatMaps maps;
+        maps.width = 2;
+        maps.height = 2;
+        maps.shape = {0, 255, 0, 0, 255, 255, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0};  // R: 0 1 / 0 1; G: arriba 1, abajo 0
+        CHECK(std::abs(CoatShapeAt(&maps, 0.0f, 0.0f, 0)) < 1e-6f && std::abs(CoatShapeAt(&maps, 1.0f, 0.0f, 0) - 1.0f) < 1e-6f);
+        CHECK(std::abs(CoatShapeAt(&maps, 0.5f, 0.5f, 0) - 0.5f) < 1e-6f && std::abs(CoatShapeAt(&maps, 0.5f, 0.0f, 1) - 1.0f) < 1e-6f && std::abs(CoatShapeAt(&maps, 0.5f, 1.0f, 1)) < 1e-6f);
+        SetAvatarCoatMaps(AvatarRace::Saurian, maps);
+        CHECK(AvatarCoatMaps(AvatarRace::Saurian) != nullptr && AvatarCoatMaps(AvatarRace::Cervid) == nullptr);
+        SetAvatarCoatMaps(AvatarRace::Saurian, CoatMaps{});
+        CHECK(AvatarCoatMaps(AvatarRace::Saurian) == nullptr);
+        // La imagen de mechones: la raiz (lo alto) maciza en el centro y transparente en los bordes; mas abajo, pelo, y algunos
+        // pelos de guarda claros (tono por encima de 1,2 una vez deshecha la escala) que pasan de la punta del mechon.
+        {
+            const std::vector<std::uint8_t> cards = MakeFurCardImage();
+            CHECK(cards.size() == static_cast<std::size_t>(kFurCardImageSize * kFurCardImageSize * 4));
+            int rootAlpha = 255, rootEdge = 0, body = 0, guards = 0;
+            constexpr int kVariantW = kFurCardImageSize / kFurCardVariants;
+            for (int y = 0; y < kFurCardImageSize; ++y)
+                for (int x = 0; x < kFurCardImageSize; ++x) {
+                    const std::size_t i = static_cast<std::size_t>((y * kFurCardImageSize + x) * 4);
+                    const float v = static_cast<float>(y) / kFurCardImageSize;
+                    const int inVariant = x % kVariantW;
+                    if (v < 0.03f && inVariant == kVariantW / 2) rootAlpha = std::min<int>(rootAlpha, cards[i + 3]);
+                    if (v < 0.03f && (inVariant == 0 || inVariant == kVariantW - 1)) rootEdge = std::max<int>(rootEdge, cards[i + 3]);
+                    if (v > 0.5f && v < 0.8f && cards[i + 3] > 128) ++body;
+                    if (v > 0.9f && cards[i + 3] > 64 && cards[i] * kFurCardImageScale / 255.0f > 1.2f) ++guards;
+                }
+            CHECK(rootAlpha > 220 && rootEdge == 0 && body > kFurCardImageSize * 8 && guards > 0);
+        }
+        // Mechones en dos pasadas: la maciza, opaca y marcada 2,5; la blanda, marcada 1,5 (mesh.hlsl reparte el alfa entre las
+        // dos). Con mechones a la vista basta la mitad de las capas; sin ellos, o de lejos, las mismas.
+        {
+            CHECK(IsFurTuftCoat(eps::Color{4.0f, 1.0f, 0.0f, 0.0f}) && IsFurTuftCoat(eps::Color{3.0f, 1.0f, 0.0f, 0.0f}));
+            CHECK(!IsFurTuftCoat(eps::Color{3.0f, 0.0f, 0.0f, 0.0f}) && !IsFurTuftCoat(eps::Color{2.0f, 0.5f, 0.0f, 0.0f}));
+            eps::MeshInstance tuft;
+            tuft.soft = true;
+            tuft.surfaceC = {4.0f, 1.0f, 0.0f, 0.3f};
+            const eps::MeshInstance solid = SplitFurTuft(tuft);
+            CHECK(tuft.soft && !solid.soft && tuft.surfaceC.g == 1.5f && solid.surfaceC.g == 2.5f && solid.surfaceC.a == 0.3f);
+            CHECK(FurShellsShown(kFurLayers, true) == kFurLayers / 2 && FurShellsShown(kFurLayers, false) == kFurLayers);
+            CHECK(FurShellsShown(kFurLayers / 4, true) == kFurLayers / 4);
+        }
+        // Los mechones tumbados de la muestra (AddFurTufts): solo con todas las capas, donde el pelo pasa de 28 mm (las lomas),
+        // peinados a favor del pelo (+Y) y saliendo de la piel (+Z); tipo 3 con altura 1 (GameLayer los quita de lejos).
+        {
+            std::vector<eps::MeshData> uploaded;
+            const MeshUpload upload = [&](const eps::MeshData& m) {
+                uploaded.push_back(m);
+                return static_cast<eps::MeshId>(uploaded.size() - 1);
+            };
+            const FurQuality before = AvatarFurQuality();
+            const eps::TextureId strands = AvatarFurTexture(), atlas = AvatarFurCardsTexture();
+            SetAvatarFur(FurQuality::Detailed, 11);
+            SetAvatarFurCards(12);
+            AvatarLook look;
+            look.race = AvatarRace::Feline;
+            const ModelRef swatch = BuildFurSwatch(upload, look, "muestra");
+            const eps::ModelPart* tufts = nullptr;
+            for (const eps::ModelPart& part : swatch->parts)
+                if (part.name == "pelaje_mechones") tufts = &part;
+            CHECK(tufts != nullptr);
+            if (tufts) {
+                CHECK(tufts->coat.r == 3.0f && tufts->coat.g == 1.0f && tufts->texture == 12);
+                const eps::MeshData& m = uploaded[tufts->mesh];
+                // Dos tarjetas en cruz por mechon (tumbada y de pie), de 4 filas de 3.
+                CHECK(m.vertices.size() % 24 == 0 && m.vertices.size() / 24 > 40);
+                bool combed = true, outward = true, crossed = true;
+                for (std::size_t k = 0; k + 23 < m.vertices.size(); k += 24) {
+                    const eps::Vec3f root = m.vertices[k + 1].position, tip = m.vertices[k + 10].position;
+                    const eps::Vec3f along = tip - root;
+                    combed = combed && along.y > 0.0f && std::abs(along.x) < 0.5f * along.y;
+                    outward = outward && tip.z > 0.0f;
+                    // La tumbada va de lado a lado (x); la de pie, hacia fuera de la piel (z).
+                    const eps::Vec3f lying = m.vertices[k + 5].position - m.vertices[k + 3].position, standing = m.vertices[k + 17].position - m.vertices[k + 15].position;
+                    crossed = crossed && std::abs(lying.x) > std::abs(lying.z) && standing.z > std::abs(standing.x);
+                }
+                CHECK(combed && outward && crossed);
+            }
+            SetAvatarFur(FurQuality::Textured, 11);
+            uploaded.clear();
+            const ModelRef plain = BuildFurSwatch(upload, look, "muestra");
+            CHECK(std::none_of(plain->parts.begin(), plain->parts.end(), [](const eps::ModelPart& p) { return p.name == "pelaje_mechones"; }));
+            SetAvatarFur(before, strands);
+            SetAvatarFurCards(atlas);
+        }
+        // La humedad llega poco a poco (salvo «ya») y vuelve igual.
+        SetAvatarWetness(1.0f);
+        CHECK(AvatarWetness() == 0.0f && AvatarWetnessTarget() == 1.0f);
+        UpdateAvatarWetness(1.0f);
+        CHECK(std::abs(AvatarWetness() - kWetnessPerSecond) < 1e-6f);
+        UpdateAvatarWetness(10.0f);
+        CHECK(AvatarWetness() == 1.0f);
+        SetAvatarWetness(0.0f, true);
+        CHECK(AvatarWetness() == 0.0f);
+        // Las capas llevan en v2 la densidad y el largo; se recuperan con los medios flotantes.
+        const float packed = eps::PackHalves(0.75f, 0.012f);
+        std::uint32_t bits;
+        std::memcpy(&bits, &packed, 4);
+        CHECK((bits & 0xFFFFu) == 0x3A00u);  // 0,75 en medio flotante
     }
     {
         // Los pezones de «Masculino» sin ropa: la imagen se reparte con un plano visto de frente, con las dos
@@ -8217,18 +8548,105 @@ static void TestAvatarsAndInteriors() {
         fem.gender = 0;
         ApplyBuild(fem, AvatarBuild::Heavy);
         const auto w = AvatarShapeWeights(fem);
-        CHECK(weight(w, "femenino") == 1.0f && std::abs(weight(w, "grasa_mas_f") - 0.8f) < 1e-5f && weight(w, "grasa_mas_m") < 0.0f);
+        CHECK(weight(w, "femenino") == 1.0f && std::abs(weight(w, "grasa_mas_f") - 0.8f * 0.75f) < 1e-5f && weight(w, "grasa_mas_m") < 0.0f);
         CHECK(std::abs(weight(w, "musculo_menos_f") - 0.2f) < 1e-5f && std::abs(weight(w, "cintura_mas") - 0.6f) < 1e-5f && weight(w, "cintura_menos") < 0.0f);
         CHECK(AvatarBodyWidth(fem) > 1.0f && AvatarBodyWidth(AvatarLook{}) == 1.0f);
         AvatarLook neutral;  // en el medio de todo no se mezcla ninguna barra
         for (const auto& [shape, amount] : AvatarShapeWeights(neutral)) CHECK(shape == "femenino" || shape == "masculino");
         neutral.SetSlider(AvatarSlider::Muscle, 100);  // androgino: la mitad de cada genero
         const auto half = AvatarShapeWeights(neutral);
-        CHECK(std::abs(weight(half, "musculo_mas_f") - 0.5f) < 1e-5f && std::abs(weight(half, "musculo_mas_m") - 0.5f) < 1e-5f);
+        CHECK(std::abs(weight(half, "musculo_mas_f") - 0.35f) < 1e-5f && std::abs(weight(half, "musculo_mas_m") - 0.35f) < 1e-5f);
 
         // El avatar.bin del juego trae todas las formas de las barras, y lo que va puesto las sigue.
         AvatarRig real;
         CHECK(LoadAvatarRig(std::string(EPSILON_TEST_DATA) + "/../../game/assets/modelos/avatar.bin", real));
+        {
+            // El rig.bin real (exportar_rig.py): 65 huesos y piel en las piezas del humano. Subir el hombro izquierdo mueve la
+            // piel del brazo y deja quieto el pie.
+            CHECK(real.hasMotion && real.motion.skeleton.Size() == 67);  // 65 de Tripo + las dos rotulas (patella_l/r)
+            {
+                // La rotula gira la mitad que la pierna: con la pierna doblada 80 grados, la rotula 40 (el angulo se saca de la
+                // traza de la parte rotatoria de la matriz de paleta).
+                const eps::Skeleton& skn = real.motion.skeleton;
+                const int calf = skn.Find("calf_l"), patella = skn.Find("patella_l");
+                CHECK(calf >= 0 && patella >= 0 && skn.bones[static_cast<std::size_t>(patella)].drivenBy == calf);
+                eps::Pose bent = skn.RestPose();
+                auto& calfXf = bent[static_cast<std::size_t>(calf)];
+                calfXf.rotation = eps::Quatf::FromAxisAngle({1, 0, 0}, 80.0f * 3.14159265f / 180.0f) * calfXf.rotation;
+                std::vector<eps::BoneMatrix> pal;
+                eps::SkinPalette(skn, bent, pal);
+                const auto angleOf = [&](int bone) {
+                    const eps::BoneMatrix& m = pal[static_cast<std::size_t>(bone)];
+                    const float c = std::clamp((m.r[0][0] + m.r[1][1] + m.r[2][2] - 1.0f) * 0.5f, -1.0f, 1.0f);
+                    return std::acos(c) * 180.0f / 3.14159265f;
+                };
+                CHECK(std::fabs(angleOf(calf) - 80.0f) < 1.0f && std::fabs(angleOf(patella) - 40.0f) < 1.0f);
+            }
+            int skinned = 0;
+            for (const AvatarRigPart& part : real.parts) skinned += part.skin.empty() ? 0 : 1;
+            CHECK(skinned == 25);  // el humano (9 piezas) y el felino macho y hembra (8 cada uno)
+            const eps::Skeleton& sk = real.motion.skeleton;
+            const int arm = sk.Find("upperarm_l");
+            CHECK(arm >= 0);
+            eps::Pose pose = sk.RestPose();
+            pose[static_cast<std::size_t>(arm)].position.y += 0.3f;  // el hombro 30 cm mas arriba: arrastra todo el brazo
+            std::vector<eps::BoneMatrix> palette;
+            eps::SkinPalette(sk, pose, palette);
+            float armMoved = 0, footMoved = 0;
+            for (const AvatarRigPart& part : real.parts) {
+                if (part.skin.empty()) continue;
+                for (std::size_t i = 0; i < part.positions.size(); ++i) {
+                    const eps::VertexSkin& s = part.skin[i];
+                    const eps::Vec3f p = part.positions[i];
+                    const eps::Vec3f q = eps::SkinPoint(palette, eps::PackBones(s), eps::PackWeights(s), p);
+                    const float d = Length(q - p);
+                    if (part.name == "cuerpo_brazos") armMoved = std::max(armMoved, d);
+                    if (part.name == "cuerpo_piernas") footMoved = std::max(footMoved, d);
+                }
+            }
+            CHECK(armMoved > 0.25f && footMoved < 1e-4f);
+        }
+        {
+            // Las zonas de color del felino: sin marcas, todo de un color; con rayas, unas partes dentro y otras fuera; la zona
+            // clara (vientre) existe; y solo la raza con UV unica tiene mapa.
+            constexpr int kSize = 128;
+            const auto zoneNone = MakeCoatZoneImage(real, AvatarRace::Feline, AvatarMarks::None, kSize);
+            const auto zoneStripes = MakeCoatZoneImage(real, AvatarRace::Feline, AvatarMarks::Stripes, kSize);
+            CHECK(zoneNone.size() == static_cast<std::size_t>(kSize * kSize * 4) && zoneStripes.size() == zoneNone.size());
+            int covered = 0, markIn = 0, markOut = 0, lightIn = 0, anyNone = 0;
+            for (std::size_t i = 0; i + 3 < zoneStripes.size(); i += 4) {
+                if (zoneStripes[i + 2] == 0 && zoneStripes[i + 3] == 0) continue;  // sin piel: sin direccion del pelo
+                ++covered;
+                (zoneStripes[i] > 128 ? markIn : markOut) += 1;
+                lightIn += zoneStripes[i + 1] > 128 ? 1 : 0;
+                anyNone += zoneNone[i] > 0 || zoneNone[i + 1] > 0 ? 1 : 0;
+            }
+            CHECK(covered > kSize * kSize / 4 && markIn > covered / 20 && markOut > covered / 4 && lightIn > covered / 50 && anyNone == 0);
+            CHECK(MakeCoatZoneImage(real, AvatarRace::Lupine, AvatarMarks::Stripes, kSize).empty());
+            // Tigre y atigrado: rayas (parte dentro, mas fuera); el tigre lleva menos superficie rayada que fondo y mas zona clara
+            // que las rayas de siempre (el blanco de la cara).
+            for (const AvatarMarks marks : {AvatarMarks::Tiger, AvatarMarks::Tabby}) {
+                const auto zone = MakeCoatZoneImage(real, AvatarRace::Feline, marks, kSize);
+                int in = 0, out = 0, light = 0, lightStripes = 0;
+                for (std::size_t i = 0; i + 3 < zone.size(); i += 4) {
+                    if (zone[i + 2] == 0 && zone[i + 3] == 0) continue;
+                    (zone[i] > 128 ? in : out) += 1;
+                    light += zone[i + 1] > 128 ? 1 : 0;
+                    lightStripes += zoneStripes[i + 1] > 128 ? 1 : 0;
+                }
+                CHECK(zone.size() == zoneNone.size() && in > (in + out) / 20 && out > in);
+                if (marks == AvatarMarks::Tiger) CHECK(light > lightStripes);
+            }
+            // La direccion del pelo es unitaria (con el redondeo de 8 bits).
+            int unit = 0, flows = 0;
+            for (std::size_t i = 0; i + 3 < zoneNone.size(); i += 4) {
+                if (zoneNone[i + 2] == 0 && zoneNone[i + 3] == 0) continue;
+                const float fu = zoneNone[i + 2] / 127.5f - 1.0f, fv = zoneNone[i + 3] / 127.5f - 1.0f;
+                ++flows;
+                unit += std::abs(std::hypot(fu, fv) - 1.0f) < 0.15f ? 1 : 0;
+            }
+            CHECK(flows > 0 && unit * 10 > flows * 8);
+        }
         const auto moves = [&](const char* piece, const std::string& shape) {
             if (const AvatarRigPart* part = real.Find(piece))
                 for (const auto& s : part->shapes)
@@ -8246,6 +8664,17 @@ static void TestAvatarsAndInteriors() {
                     for (const char* piece : {"cabeza", "cuerpo_cuello", "cuerpo_torso", "cuerpo_brazos", "cuerpo_cinturon", "cuerpo_piernas"}) found = found || moves(piece, shape);
                     CHECK(found);
                 }
+            }
+        // Cada raza hibrida trae en avatar.bin su cuerpo entero, de macho y de hembra, con ojos y ropa interior.
+        for (int r = 1; r < static_cast<int>(AvatarRace::Count); ++r)
+            for (const int gender : {0, 100}) {
+                AvatarLook hybrid;
+                hybrid.race = static_cast<AvatarRace>(r);
+                hybrid.gender = static_cast<std::uint8_t>(gender);
+                const std::string id = AvatarBodyId(hybrid);
+                for (const char* prefix : {"cabeza_", "cuerpo_torso_", "cuerpo_brazos_", "cuerpo_manos_", "cuerpo_piernas_", "globo_", "retina_", "pupila_", "interior_"})
+                    CHECK(real.Find(prefix + id) != nullptr);
+                CHECK((id.size() > 2 && id.compare(id.size() - 2, 2, "_h") == 0) == (gender == 0 && AvatarRaceHasGender(hybrid.race)));
             }
         CHECK(moves("ropa_interior", "profundidad_mas") && moves("armadura_asalto", "profundidad_mas") && moves("mochila", "dorsal_mas") && moves("cola_felina", "gluteos_mas"));
         // La censura: el pecho por delante y toda la franja de la cadera, borrosos del todo. En ejes del juego
@@ -8592,6 +9021,57 @@ static void TestModelledBridge() {
     CHECK(lock && !oldLamp && newLamp);
 }
 
+// El recorrido al anillo (Recorrido.h): en la fragata se pasa de la sala en T, por la puerta del piso de arriba y el
+// pasillo, hasta los cuatro elevadores; en una capital (tramos mas altos) la puerta queda cerrada.
+static void TestRoute() {
+    eps::HumanoidRules person;
+    const DeckPlan frigate = MakeShipDeck(static_cast<int>(ShipClassId::Frigate), ShipClassOf(ShipClassId::Frigate, ShipVariant::Light).length);
+    CHECK(frigate.route);
+    int calls = 0;
+    for (const DeckSpot& s : frigate.spots)
+        if (s.kind == SpotKind::Elevator) {
+            ++calls;
+            CHECK(HumanoidFits(s.position + Vec3d{0, 0.01, 0}, frigate.area, person));
+        }
+    CHECK(calls == 4);
+    // de la sala en T (piso de arriba) a los elevadores, por el eje del pasillo, sin chocar
+    bool clear = true;
+    for (double z = kRouteDoorZ - 1.0; z <= -480.5; z += 0.25) clear = clear && HumanoidFits({0.0, kRouteFloor + 0.01, z}, frigate.area, person);
+    CHECK(clear);
+    const DeckPlan capital = MakeShipDeck(static_cast<int>(ShipClassId::Capital), ShipClassOf(ShipClassId::Capital, ShipVariant::Normal).length);
+    CHECK(!capital.route && !HumanoidFits({0.0, kRouteFloor + 0.01, kRouteDoorZ + 0.15}, capital.area, person));
+    CHECK(std::none_of(capital.spots.begin(), capital.spots.end(), [](const DeckSpot& s) { return s.kind == SpotKind::Elevator; }));
+
+    // En el anillo: se llega de pie y libre, los elevadores de vuelta caben, y andando se va del vestibulo a la
+    // puerta del apartamento, por el pasillo de arriba y escalera abajo hasta la sala.
+    const DeckPlan ring = MakeRingDeck();
+    CHECK(HumanoidFits(ring.spawn + Vec3d{0, 0.01, 0}, ring.area, person));
+    int back = 0;
+    for (const DeckSpot& s : ring.spots)
+        if (s.kind == SpotKind::Elevator) {
+            ++back;
+            CHECK(HumanoidFits(s.position + Vec3d{0, 0.01, 0}, ring.area, person));
+        }
+    CHECK(back == 4);
+    eps::HumanoidState walker;
+    walker.position = ring.spawn + Vec3d{0, 0.01, 0};
+    const Vec3d stops[] = {{9.35, 0, 31.6}, {9.35, 0, 28.0}, {9.4, 0, 10.2}, {9.4, 0, 3.2}, {9.4, 0, 2.2}, {5.0, 0, 2.2}};
+    for (const Vec3d& stop : stops) {
+        for (int i = 0; i < 60 * 30; ++i) {
+            const Vec3d to{stop.x - walker.position.x, 0.0, stop.z - walker.position.z};
+            if (Length(to) < 0.2) break;
+            walker.yaw = std::atan2(to.x, to.z);
+            eps::HumanoidInput in;
+            in.forward = 1.0;
+            StepHumanoid(walker, in, ring.area, person, 9.81, 1.0 / 60.0);
+        }
+        CHECK(std::hypot(walker.position.x - stop.x, walker.position.z - stop.z) < 0.3);
+    }
+    CHECK(walker.position.y < 0.2);   // abajo, en la sala
+    // la boca del vestibulo al pasillo del anillo, aun sin hacer, esta cerrada
+    CHECK(!HumanoidFits({5.6, kRingFloor + 0.01, 37.2}, ring.area, person) || !HumanoidFits({6.0, kRingFloor + 0.01, 37.2}, ring.area, person));
+}
+
 // Los koi del apartamento nadan siempre dentro del cauce: ni atraviesan el vidrio ni salen del agua.
 static void TestApartmentFish() {
     for (int f = 0; f < 12; ++f)
@@ -8608,133 +9088,6 @@ static void TestApartmentFish() {
         }
 }
 
-int main(int argc, char** argv) {
-    for (int i = 1; i < argc; ++i)
-        if (std::string(argv[i]) == "--regenerar-dorada") gRegenerateGolden = true;
-    // Lo que cuesta un motor (un mundo cargado) con la galaxia del juego: uno por burbuja (fase 4).
-    if (argc > 1 && std::string(argv[1]) == "--medir-motor") {
-        Balance rules;
-        EngineConfig config;
-        config.galaxy.seed = 20261105;
-        config.galaxy.systems = rules.world.systems;
-        config.galaxy.starSpacing = rules.world.starSpacing;
-        config.galaxy.streaming = true;
-        config.galaxy.blackHoles = true;
-        std::vector<std::unique_ptr<Engine>> engines;
-        std::printf("Galaxia de %d sistemas\n", rules.world.systems);
-        for (int i = 0; i < 8; ++i) {
-            const auto start = std::chrono::steady_clock::now();
-            engines.push_back(std::make_unique<Engine>(config));
-            const double built = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-            const auto advance = std::chrono::steady_clock::now();
-            Vec3d eye = engines.back()->GetWorld().scene.WorldPosition(engines.back()->GetWorld().sectors[static_cast<std::size_t>(i % rules.world.systems)]);
-            for (int f = 0; f < 120; ++f) {
-                engines.back()->Recenter(eye);
-                engines.back()->Advance(eye, 800.0f, f * 1.0);
-            }
-            const double stepped = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - advance).count() / 120.0;
-            std::printf("  motor %d: %.0f ms en crearse, %.2f ms por paso\n", i + 1, built, stepped);
-            std::fflush(stdout);
-            std::this_thread::sleep_for(std::chrono::milliseconds(1500));  // para leer la memoria desde fuera
-        }
-        return 0;
-    }
-    const bool onlyGolden = argc > 1 && std::string(argv[1]) == "--solo-dorada";  // la comprobacion rapida de una reorganizacion
-    if (gRegenerateGolden || onlyGolden) {
-        std::printf("[ Partida dorada ]\n");
-        TestGoldenGame();
-        if (onlyGolden) std::printf("\n%d comprobaciones, %d fallos\n", gChecks, gFailures);
-        return gFailures == 0 ? 0 : 1;
-    }
-    const struct { const char* name; void (*fn)(); } tests[] = {
-        {"Partida dorada", TestGoldenGame},
-        {"Apartamento: koi en el cauce", TestApartmentFish},
-        {"Ordenes y paso fijo", TestOrdersAndFixedStep},
-        {"Sellos de tiempo", TestTimeStamps},
-        {"Flota: dos naves", TestFleet},
-        {"Flota: clase por nave", TestVesselClasses},
-        {"Tripulacion: dos jugadores en una nave", TestCrew},
-        {"Ficha y mando: mejoras, cesion y guardado", TestCommand},
-        {"Nutricion, descanso y viveres", TestNeeds},
-        {"Burbujas: naves en sistemas distintos", TestBubbles},
-        {"Servidor y cliente en memoria", TestNet},
-        {"Desconexion: salir del mundo, pero no en combate", TestDisconnect},
-        {"Instantaneas por diferencias", TestSnapshotDeltas},
-        {"Red (ENet) en esta maquina", TestNetwork},
-        {"Red local y servidor sin jugador", TestLanAndServer},
-        {"Consola: solo el personal usa comandos", TestConsole},
-        {"Armamento humano", TestHumanArmament},
-        {"Propulsores, estela y luz", TestThrustersAndLight},
-        {"Modulos de la nave", TestShipModules},
-        {"Dano estructural", TestStructuralDamage},
-        {"Cifras iniciales de balanceo", TestBalanceBudgets},
-        {"Zonas del casco", TestHullZones},
-        {"Destruccion de naves", TestDestruction},
-        {"Zonas alienigenas y cinematica", TestAlienZones},
-        {"Modelos de combate (fase E)", TestCombatModels},
-        {"Maniobra junto a una estacion", TestStationManeuver},
-        {"Choques con naves y estaciones", TestSolidStructures},
-        {"Escudos", TestShields},
-        {"Calor y refrigerantes", TestHeat},
-        {"Balistica", TestBallistics},
-        {"Combate", TestCombat},
-        {"Fuego enemigo", TestIncoming},
-        {"Combate guardado", TestCombatSave},
-        {"Niveles de estacion y alerta (fase F)", TestStationLevelsAndAlert},
-        {"Motores por descubrir", TestDriveUnlock},
-        {"Alabeo", TestRoll},
-        {"Menu de sistemas", TestAtlas},
-        {"Elementos", TestElements},
-        {"Personas", TestHumanoid},
-        {"Atraque y a pie", TestDocking},
-        {"Aspecto de los jugadores e interior de la nave", TestAvatarsAndInteriors},
-        {"Arrimarse a una estacion", TestApproach},
-        {"Marco de la estacion", TestStationFrame},
-        {"Modo creativo", TestCreative},
-        {"Economia", TestEconomy},
-        {"Motores", TestDrive},
-        {"Reglas de estaciones", TestStationRules},
-        {"Estaciones en combate", TestStationCombat},
-        {"Anomalias", TestAnomalies},
-        {"Partida completa", TestFullLoop},
-        {"Animacion de la origami", TestOrigamiAnimation},
-        {"Puente modelado en Blender", TestModelledBridge},
-        {"Origami y drones mineros", TestShipyardAndDrones},
-        {"Peligros", TestHazards},
-        {"Modelos y capa", TestModels},
-        {"Manejo", TestHandling},
-        {"Orbitas", TestOrbits},
-        {"Contacto", TestContact},
-        {"Rutas seguras", TestRouteSafety},
-        {"Mandos de vuelo", TestFlightControls},
-        {"Analisis de astros", TestAstroScan},
-        {"Sensores al dia", TestLiveContacts},
-        {"Eje del warp", TestWarpAxis},
-        {"Clases de nave", TestShipClasses},
-        {"Unidades", TestUnits},
-        {"Elementos", TestElementInventory},
-        {"Configuracion", TestSettings},
-        {"Texturas de material", TestSurfaces},
-        {"Salir de una estrella", TestLeaveStar},
-        {"Descubrimiento", TestDiscovery},
-        {"Partidas guardadas", TestSave},
-        {"Coste de la curvatura", TestWarpCost},
-        {"Viaje con curvatura", TestWarpRoute},
-        {"Escaner", TestScanner},
-        {"Radar pasivo", TestPassiveRadar},
-        {"Primera estructura y eco frio", TestColdEcho},
-        {"Modos y derrota", TestModes},
-        {"Dialogos", TestDialogue},
-        {"Tutorial guiado", TestTutorialGuide},
-    };
-    for (const auto& t : tests) {
-        std::printf("[ %s ]\n", t.name);
-        std::fflush(stdout);
-        t.fn();
-    }
-    std::printf("\n%d comprobaciones, %d fallos\n", gChecks, gFailures);
-    return gFailures == 0 ? 0 : 1;
-}
 // El editor de tarjetas de pelo (FurCards.h): simetria, edicion, borrado y guardado.
 static void TestFurCards() {
     using namespace game;
@@ -8790,6 +9143,79 @@ static void TestFurCards() {
     const int bt = FindFurCard(b)->twin;
     CHECK(RemoveFurCard(b, false) && FurCards().size() == 1 && FindFurCard(bt)->twin == 0);
     ClearFurCards();
+    // Las formas: la gemela gira al otro lado, se guardan y una linea antigua (sin ellas) carga recta y con la imagen de mechones.
+    {
+        FurCard shaped = c;
+        ApplyFurCardPreset(shaped, 0);
+        shaped.style = 1;
+        CHECK(shaped.curl > 0.0f && shaped.flick > 0.0f);
+        const FurCard mirrored = MirrorFurCard(shaped);
+        CHECK(mirrored.curl == -shaped.curl && mirrored.twist == -shaped.twist && mirrored.flick == shaped.flick);
+        ClearFurCards();
+        const int s = AddFurCard(shaped, false);
+        CHECK(SaveFurCards(path));
+        ClearFurCards();
+        CHECK(LoadFurCards(path) && FurCards().size() == 1);
+        CHECK(std::abs(FindFurCard(s)->curl - shaped.curl) < 1e-2f && FindFurCard(s)->style == 1 && std::abs(FindFurCard(s)->taper - shaped.taper) < 1e-2f);
+        {
+            std::ofstream old(path, std::ios::trunc);
+            old << "tarjeta 7 0 0.1 -1.6 0.1 30 0.05 0.02 1 0.5 0.3 0.4 2\n";
+        }
+        CHECK(LoadFurCards(path) && FurCards().size() == 1 && FindFurCard(7) != nullptr);
+        CHECK(FindFurCard(7)->curl == 0.0f && FindFurCard(7)->flick == 0.0f && FindFurCard(7)->style == 0 && FindFurCard(7)->variant == 2);
+        ClearFurCards();
+        std::filesystem::remove(path);
+    }
+    // Pelaje cuidado: se guarda en ajustes.txt, viene apagado y cambia la clave del modelo (se rehace).
+    {
+        GameSettings settings;
+        CHECK(!settings.furGroomed);
+        CHECK(settings.furStyle == 1);  // Textura
+        settings.furGroomed = true;
+        settings.furStyle = 2;
+        const std::string settingsPath = (std::filesystem::temp_directory_path() / "eps_ajustes_cuidado.txt").string();
+        CHECK(SaveSettings(settingsPath, settings));
+        CHECK(LoadSettings(settingsPath).furGroomed);
+        CHECK(LoadSettings(settingsPath).furStyle == 2);
+        std::filesystem::remove(settingsPath);
+        const AvatarLook look{};
+        const std::uint64_t before = AvatarModelKey(look);
+        SetAvatarFurGroomed(true);
+        CHECK(AvatarFurGroomed() && AvatarModelKey(look) != before);
+        SetAvatarFurGroomed(false);
+        CHECK(AvatarModelKey(look) == before);
+        // Mechones 3D (prototipo): tambien rehacen el modelo. Su textura de surcos: opaca en la raiz y abierta en puntas al final.
+        SetAvatarFurSolid(true);
+        CHECK(AvatarFurSolid() && AvatarModelKey(look) != before);
+        SetAvatarFurInterpolated(true);
+        const std::uint64_t solidKey = AvatarModelKey(look);
+        SetAvatarFurInterpolated(false);
+        CHECK(AvatarModelKey(look) != solidKey);  // hijos interpolados o grupos: modelos distintos
+        SetAvatarFurSolid(false);
+        CHECK(AvatarModelKey(look) == before);
+        // Pelaje de textura: tambien rehace el modelo.
+        SetAvatarFurTextured(true);
+        CHECK(AvatarFurTextured() && AvatarModelKey(look) != before);
+        // Sus ajustes (capas, aletas, contorno) tambien cuentan, y las capas se quedan entre 6 y 24.
+        const std::uint64_t texturedKey = AvatarModelKey(look);
+        SetAvatarFurOutline(1);
+        CHECK(AvatarFurOutline() == 1 && AvatarModelKey(look) != texturedKey);
+        SetAvatarFurOutline(0);
+        SetAvatarFurTexturedLayers(40);
+        CHECK(AvatarFurTexturedLayers() == 24 && AvatarModelKey(look) != texturedKey);
+        SetAvatarFurTexturedLayers(10);
+        CHECK(AvatarModelKey(look) == texturedKey);
+        SetAvatarFurTextured(false);
+        CHECK(AvatarModelKey(look) == before);
+        const std::vector<std::uint8_t> groove = MakeFurGrooveImage();
+        CHECK(groove.size() == static_cast<std::size_t>(kFurGrooveImageSize) * kFurGrooveImageSize * 4);
+        const auto rowAlpha = [&](int y) {
+            int sum = 0;
+            for (int x = 0; x < kFurGrooveImageSize; ++x) sum += groove[(static_cast<std::size_t>(y) * kFurGrooveImageSize + x) * 4 + 3];
+            return sum / kFurGrooveImageSize;
+        };
+        CHECK(rowAlpha(4) > 240 && rowAlpha(kFurGrooveImageSize - 2) < 40 && rowAlpha(kFurGrooveImageSize * 3 / 4) > rowAlpha(kFurGrooveImageSize - 2));
+    }
     // Apuntar: un cuadrado a 1 m, de cara; el rayo central lo toca en el centro.
     SetFurPickMesh({{-0.5f, -0.5f, 1.0f}, {0.5f, -0.5f, 1.0f}, {0.5f, 0.5f, 1.0f}, {-0.5f, 0.5f, 1.0f}}, {0, 1, 2, 0, 2, 3}, 2.0f);
     eps::Vec3f at, normal;
@@ -8868,4 +9294,135 @@ static void TestRigManiqui() {
     CHECK(mixamo.ToCommon("mixamorig:LeftForeArm") == kCommonLowerArmL && mixamo.ToCommon("mixamorig:RightUpLeg") == kCommonThighR);
 }
 
+int main(int argc, char** argv) {
+    for (int i = 1; i < argc; ++i)
+        if (std::string(argv[i]) == "--regenerar-dorada") gRegenerateGolden = true;
+    // Lo que cuesta un motor (un mundo cargado) con la galaxia del juego: uno por burbuja (fase 4).
+    if (argc > 1 && std::string(argv[1]) == "--medir-motor") {
+        Balance rules;
+        EngineConfig config;
+        config.galaxy.seed = 20261105;
+        config.galaxy.systems = rules.world.systems;
+        config.galaxy.starSpacing = rules.world.starSpacing;
+        config.galaxy.streaming = true;
+        config.galaxy.blackHoles = true;
+        std::vector<std::unique_ptr<Engine>> engines;
+        std::printf("Galaxia de %d sistemas\n", rules.world.systems);
+        for (int i = 0; i < 8; ++i) {
+            const auto start = std::chrono::steady_clock::now();
+            engines.push_back(std::make_unique<Engine>(config));
+            const double built = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            const auto advance = std::chrono::steady_clock::now();
+            Vec3d eye = engines.back()->GetWorld().scene.WorldPosition(engines.back()->GetWorld().sectors[static_cast<std::size_t>(i % rules.world.systems)]);
+            for (int f = 0; f < 120; ++f) {
+                engines.back()->Recenter(eye);
+                engines.back()->Advance(eye, 800.0f, f * 1.0);
+            }
+            const double stepped = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - advance).count() / 120.0;
+            std::printf("  motor %d: %.0f ms en crearse, %.2f ms por paso\n", i + 1, built, stepped);
+            std::fflush(stdout);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1500));  // para leer la memoria desde fuera
+        }
+        return 0;
+    }
+    const bool onlyGolden = argc > 1 && std::string(argv[1]) == "--solo-dorada";  // la comprobacion rapida de una reorganizacion
+    if (gRegenerateGolden || onlyGolden) {
+        std::printf("[ Partida dorada ]\n");
+        TestGoldenGame();
+        if (onlyGolden) std::printf("\n%d comprobaciones, %d fallos\n", gChecks, gFailures);
+        return gFailures == 0 ? 0 : 1;
+    }
+    const struct { const char* name; void (*fn)(); } tests[] = {
+        {"Partida dorada", TestGoldenGame},
+        {"Recorrido al anillo: puerta, pasillo y elevadores", TestRoute},
+        {"Apartamento: koi en el cauce", TestApartmentFish},
+        {"Tarjetas de pelo: simetria, edicion y guardado", TestFurCards},
+        {"Ordenes y paso fijo", TestOrdersAndFixedStep},
+        {"Sellos de tiempo", TestTimeStamps},
+        {"Flota: dos naves", TestFleet},
+        {"Flota: clase por nave", TestVesselClasses},
+        {"Tripulacion: dos jugadores en una nave", TestCrew},
+        {"Ficha y mando: mejoras, cesion y guardado", TestCommand},
+        {"Nutricion, descanso y viveres", TestNeeds},
+        {"Burbujas: naves en sistemas distintos", TestBubbles},
+        {"Servidor y cliente en memoria", TestNet},
+        {"Desconexion: salir del mundo, pero no en combate", TestDisconnect},
+        {"Instantaneas por diferencias", TestSnapshotDeltas},
+        {"Red (ENet) en esta maquina", TestNetwork},
+        {"Red local y servidor sin jugador", TestLanAndServer},
+        {"Consola: solo el personal usa comandos", TestConsole},
+        {"Armamento humano", TestHumanArmament},
+        {"Propulsores, estela y luz", TestThrustersAndLight},
+        {"Modulos de la nave", TestShipModules},
+        {"Dano estructural", TestStructuralDamage},
+        {"Cifras iniciales de balanceo", TestBalanceBudgets},
+        {"Zonas del casco", TestHullZones},
+        {"Destruccion de naves", TestDestruction},
+        {"Zonas alienigenas y cinematica", TestAlienZones},
+        {"Modelos de combate (fase E)", TestCombatModels},
+        {"Maniobra junto a una estacion", TestStationManeuver},
+        {"Choques con naves y estaciones", TestSolidStructures},
+        {"Escudos", TestShields},
+        {"Calor y refrigerantes", TestHeat},
+        {"Balistica", TestBallistics},
+        {"Combate", TestCombat},
+        {"Fuego enemigo", TestIncoming},
+        {"Combate guardado", TestCombatSave},
+        {"Niveles de estacion y alerta (fase F)", TestStationLevelsAndAlert},
+        {"Motores por descubrir", TestDriveUnlock},
+        {"Alabeo", TestRoll},
+        {"Menu de sistemas", TestAtlas},
+        {"Elementos", TestElements},
+        {"Personas", TestHumanoid},
+        {"Atraque y a pie", TestDocking},
+        {"Aspecto de los jugadores e interior de la nave", TestAvatarsAndInteriors},
+        {"Arrimarse a una estacion", TestApproach},
+        {"Marco de la estacion", TestStationFrame},
+        {"Modo creativo", TestCreative},
+        {"Economia", TestEconomy},
+        {"Motores", TestDrive},
+        {"Reglas de estaciones", TestStationRules},
+        {"Estaciones en combate", TestStationCombat},
+        {"Anomalias", TestAnomalies},
+        {"Partida completa", TestFullLoop},
+        {"Animacion de la origami", TestOrigamiAnimation},
+        {"Puente modelado en Blender", TestModelledBridge},
+        {"Origami y drones mineros", TestShipyardAndDrones},
+        {"Peligros", TestHazards},
+        {"Modelos y capa", TestModels},
+        {"Manejo", TestHandling},
+        {"Orbitas", TestOrbits},
+        {"Contacto", TestContact},
+        {"Rutas seguras", TestRouteSafety},
+        {"Mandos de vuelo", TestFlightControls},
+        {"Analisis de astros", TestAstroScan},
+        {"Sensores al dia", TestLiveContacts},
+        {"Eje del warp", TestWarpAxis},
+        {"Clases de nave", TestShipClasses},
+        {"Modelos humanos por clase", TestHumanShipModels},
+        {"Corveta: tres cascos", TestCorvetteModels},
+        {"Unidades", TestUnits},
+        {"Elementos", TestElementInventory},
+        {"Configuracion", TestSettings},
+        {"Texturas de material", TestSurfaces},
+        {"Salir de una estrella", TestLeaveStar},
+        {"Descubrimiento", TestDiscovery},
+        {"Partidas guardadas", TestSave},
+        {"Coste de la curvatura", TestWarpCost},
+        {"Viaje con curvatura", TestWarpRoute},
+        {"Escaner", TestScanner},
+        {"Radar pasivo", TestPassiveRadar},
+        {"Primera estructura y eco frio", TestColdEcho},
+        {"Modos y derrota", TestModes},
+        {"Dialogos", TestDialogue},
+        {"Tutorial guiado", TestTutorialGuide},
         {"Maniqui de piel por huesos", TestRigManiqui},
+    };
+    for (const auto& t : tests) {
+        std::printf("[ %s ]\n", t.name);
+        std::fflush(stdout);
+        t.fn();
+    }
+    std::printf("\n%d comprobaciones, %d fallos\n", gChecks, gFailures);
+    return gFailures == 0 ? 0 : 1;
+}

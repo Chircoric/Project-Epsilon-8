@@ -78,6 +78,10 @@ struct GameAssets {
     eps::ModelRef droneBay, drone;
     std::vector<eps::Vec3f> droneSpots{{-13.0f, -25.9f, 0.0f}, {13.0f, -25.9f, 0.0f}};
     eps::ModelRef hostileShip, neutralShip;
+    // Modelos de las naves humanas por clase y variante (docs/naves/): corveta_ligera.gltf, corveta.gltf,
+    // corveta_pesada.gltf... (LoadHumanShipModels). Los que no existen son nulos y HumanShipModel devuelve
+    // `ship`, la nave de siempre.
+    std::array<eps::ModelRef, static_cast<std::size_t>(kShipClassCount * kShipVariantCount)> humanClassShips{};
     // Naves de dron, corveta y fragata (por ShipClassId), de modelos/alien_dron.gltf, alien_corveta.gltf
     // y alien_fragata.gltf (LoadCombatModels). La neutral es la misma con otros colores. Sin archivo,
     // la maqueta de BuildAlienShip.
@@ -86,6 +90,9 @@ struct GameAssets {
     // Torretas humanas cuadradas de modelos/torretas.gltf (por ShipModuleKind), con la base en el origen
     // y -Y hacia fuera del casco, como la bahia de drones. Nulo: se dibuja moduleMeshes.
     std::array<eps::ModelRef, static_cast<std::size_t>(ShipModuleKind::Count)> moduleModels{};
+    // Torretas pequenas de modelos/torretas_pequenas.gltf (zocalo de 16 m, no de 36): las del dron y la corveta.
+    // Solo tienen los tipos que esas clases admiten; el resto es nulo (se usa moduleModels).
+    std::array<eps::ModelRef, static_cast<std::size_t>(ShipModuleKind::Count)> smallModuleModels{};
     // Zonas de cada maqueta alienigena (por AlienModel): su forma, y la zona de cada pieza en su orden.
     std::array<std::shared_ptr<const ZoneLayout>, kAlienModelCount> alienZones{};
     std::array<std::vector<int>, kAlienModelCount> alienPartZones{};
@@ -116,6 +123,10 @@ GameAssets BuildGameAssets(const MeshUpload& upload, eps::TextureId hull = 0);
 
 // Una persona con ese aspecto (Avatar.h), de pies en el origen y mirando a +Z, en metros.
 eps::ModelRef BuildAvatar(const MeshUpload& upload, const AvatarLook& look, const std::string& name);
+// Pruebas (orden «muestrapelo»): un trozo de pelaje de ese aspecto sobre un cuadrado plano de 45 cm, centrado en el origen y
+// de cara a +Z (arriba es -Y, como en la figura). Es la base y las capas, sin tiras ni mapa de zonas. El largo es un relieve:
+// fondo de 3 mm y lomas de bordes suaves hasta 6 cm (el cuadruple del del cuerpo), con alturas distintas. El pelo cae hacia +Y.
+eps::ModelRef BuildFurSwatch(const MeshUpload& upload, const AvatarLook& look, const std::string& name);
 // La misma persona sentada: la cadera a 0,55 m sobre el origen (el asiento de una silla de puesto), mirando a +Z.
 eps::ModelRef BuildSeatedAvatar(const MeshUpload& upload, const AvatarLook& look, const std::string& name);
 // El arnes de cinco puntos de una silla de puesto, hecho a la medida de esa persona sentada (su altura y su
@@ -173,9 +184,21 @@ eps::ModelRef NeutralColors(const eps::ModelAsset& hostile);
 // Prefijo de las piezas de cada arma en torretas.gltf ("coilgun_ligera"...); nullptr si no tiene.
 const char* TurretModelName(ShipModuleKind kind);
 
+// La torreta de un arma montada en una nave de esa clase: la pequena en el dron y la corveta (si existe),
+// la de torretas.gltf en las demas. Nula si el arma no tiene modelo.
+const eps::ModelRef& TurretModelFor(const GameAssets& assets, ShipModuleKind kind, ShipClassId classId);
+
 // Las naves alienigenas por clase y las torretas humanas, de folder (con la barra final). Lo que no
 // encuentre se queda con su maqueta; cada fallo deja una linea en log. Rehace las zonas de los modelos
 // que cambien: despues hay que llamar a RegisterAlienZones.
+// Nombre del archivo del modelo de una clase y variante: "<clase>_ligera.gltf", "<clase>.gltf" (la normal) y
+// "<clase>_pesada.gltf"; la clase en minusculas y sin tildes ("capital_suprema"). Vacio para el dron, que tiene
+// su propio modelo, y para la fragata normal, que es la nave inicial (`GameAssets::ship`).
+std::string HumanShipFile(ShipClassId id, ShipVariant variant);
+// Carga los modelos que haya en `folder` (con barra final). Los que faltan se quedan nulos.
+void LoadHumanShipModels(GameAssets& assets, const std::string& folder, const MeshUpload& upload, const std::function<eps::TextureId(const std::string&)>& texture, std::string* log = nullptr);
+// El modelo de esa clase y variante, o la nave inicial si no hay uno propio.
+const eps::ModelRef& HumanShipModel(const GameAssets& assets, ShipClassId id, ShipVariant variant);
 void LoadCombatModels(GameAssets& assets, const std::string& folder, const MeshUpload& upload, const std::function<eps::TextureId(const std::string&)>& texture, std::string* log = nullptr);
 
 // La forma de las zonas de una nave cargada (SetZoneLayout): sus piezas, repartidas por zonas con

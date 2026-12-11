@@ -70,7 +70,7 @@ Láseres de pulso, plasma, torpedos de antimateria, railguns relativistas, corta
 
 ### Escala de combate
 - Hostiles con casco y escudo ~**20 veces** los actuales. Se propone escalar todo ×20, también la nave del jugador, y el daño (la torreta actual, 20 por 3 s, es muy poco).
-- La nave del jugador **no está hecha para pelear** con alienígenas: equivale a una **fragata ligera**.
+- La nave del jugador **no está hecha para pelear** con alienígenas: equivale a una **fragata normal** (1,4 veces la referencia «fragata ligera = 1»; cambio del 2026-12-09).
 
 ## 3. Clases de nave alienígena
 

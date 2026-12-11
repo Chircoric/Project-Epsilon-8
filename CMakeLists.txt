@@ -117,10 +117,13 @@ if(EPSILON_BUILD_DEMOS AND TARGET epsilon_engine)
         game/src/OnFoot.cpp
         game/src/BridgeDeck.cpp
         game/src/PuenteChoques.cpp
+        game/src/RecorridoChoques.cpp
+        game/src/AnilloChoques.cpp
         game/src/InteriorModulos.cpp
         game/src/Avatar.cpp
-        game/src/AvatarMesh.cpp
         game/src/RigTest.cpp
+        game/src/AvatarMesh.cpp
+        game/src/FurCards.cpp
         game/src/SaveGame.cpp
         game/src/Settings.cpp
         game/src/ShipWreck.cpp
@@ -213,6 +216,7 @@ if(EPSILON_WITH_SDL)
             "post.hlsl|ps_6_0|PSBloomUp|gPsBloomUp|ps_bloom_up"
             "post.hlsl|ps_6_0|PSComposite|gPsComposite|ps_composite"
             "post.hlsl|ps_6_0|PSCopy|gPsCopy|ps_copy"
+            "post.hlsl|ps_6_0|PSUnpremultiply|gPsUnpremultiply|ps_unpremultiply"
             "post.hlsl|ps_6_0|PSCensorSource|gPsCensorSource|ps_censor_source"
             "post.hlsl|ps_6_0|PSCensorBlur|gPsCensorBlur|ps_censor_blur"
             "post.hlsl|ps_6_0|PSHologram|gPsHologram|ps_hologram"
@@ -260,7 +264,7 @@ if(EPSILON_WITH_SDL)
 
             epsilon_add_shader(${CMAKE_CURRENT_SOURCE_DIR}/game/shaders/warp.hlsl ps_6_0 PSEffect gPsWarp ${SHADER_OUT}/ps_warp.h)
             epsilon_add_shader(${CMAKE_CURRENT_SOURCE_DIR}/game/shaders/reticle.hlsl ps_6_0 PSEffect gPsReticle ${SHADER_OUT}/ps_reticle.h)
-            add_executable(epsilon_game game/src/main.cpp game/src/GameHud.cpp game/src/UiSounds.cpp ${SHADER_OUT}/ps_warp.h ${SHADER_OUT}/ps_reticle.h)
+            add_executable(epsilon_game game/src/main.cpp game/src/GameHud.cpp game/src/UiSounds.cpp game/src/MusicPlayer.cpp ${SHADER_OUT}/ps_warp.h ${SHADER_OUT}/ps_reticle.h)
             target_include_directories(epsilon_game PRIVATE ${SHADER_OUT})
             # El archivo de ajustes de las variantes se lee del proyecto al desarrollar (main.cpp).
             target_compile_definitions(epsilon_game PRIVATE EPSILON_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
@@ -278,6 +282,7 @@ if(EPSILON_WITH_SDL)
                 COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different ${CMAKE_CURRENT_SOURCE_DIR}/game/assets/modelos ${EPS_GAME_DIR}/modelos
                 COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different ${CMAKE_CURRENT_SOURCE_DIR}/game/assets/imagenes ${EPS_GAME_DIR}/imagenes
                 COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different ${CMAKE_CURRENT_SOURCE_DIR}/game/assets/audio/ui ${EPS_GAME_DIR}/audio/ui
+                COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different ${CMAKE_CURRENT_SOURCE_DIR}/game/assets/audio/musica ${EPS_GAME_DIR}/audio/musica
                 COMMENT "Copiando recursos del juego")
             add_dependencies(epsilon_game epsilon_game_assets)
         endif()

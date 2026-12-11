@@ -1,0 +1,10 @@
+Mapas de cobertura (pelaje, plumaje, escamas) de los hibridos de Nebulosa (Epsilon Infinite)
+==========================================================================================
+
+Archivos de esta carpeta (<raza>_color_a.png, <raza>_forma.png...): obra original de Chircoric, bajo CC BY-SA 4.0.
+Salen de assets/modelos/avatar/cobertura/ (los scripts de tools/cobertura/, ver su LEEME.md) sobre la UV unica
+"atlas" de cada raza.
+
+    SPDX-License-Identifier: CC-BY-SA-4.0
+    Copyright (C) 2026 Chircoric
+    Texto legal: LICENSES/CC-BY-SA-4.0.txt del repositorio.

@@ -1,0 +1,13 @@
+Texturas y renders del ojo nuevo de Nebulosa (Epsilon Infinite)
+===============================================================
+
+iris_gris.png, iris_mascara.png y esclerotica.png los genera texturas_ojo.py, sin fotos ni material de
+terceros. Los renders de render/ salen de prototipo_ojo.py sobre la cabeza del tripulante (cuerpo de
+MakeHuman, CC0, y la piel, pestanas y cejas de game/assets/modelos, con su propia licencia al lado). La luz
+del entorno de esos renders es interior.exr, de las luces de estudio que trae Blender. Solo se usa para la
+imagen de referencia: no se distribuye con el juego.
+
+Copyright (C) 2026 Chircoric. Creative Commons Atribucion-CompartirIgual 4.0 (CC BY-SA 4.0).
+
+SPDX-License-Identifier: CC-BY-SA-4.0
+Texto legal: LICENSES/CC-BY-SA-4.0.txt del repositorio, o https://creativecommons.org/licenses/by-sa/4.0/legalcode.es

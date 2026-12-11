@@ -73,6 +73,9 @@ struct ImportedMarker {
     std::string name;
     Vec3f position;      // m, ya en los ejes del motor
     Vec3f up{0, -1, 0};  // su +Y local, en los ejes del motor: hacia donde mira el anclaje
+    // Extra "base" del nodo (docs/naves/00-familia-humana.md, apartado 5): "ligera" marca una base
+    // de torreta pequena, que no admite armas pesadas; sin extra (o "pesada"), la base las admite.
+    bool heavyBase = true;
 };
 bool LoadGltfMarkers(const std::string& path, std::vector<ImportedMarker>& out, std::string* error = nullptr);
 
@@ -115,8 +118,19 @@ struct ModelPart {
     float emissive = 0;
     Vec3f extent{0, 0, 0};  // m: media caja de la malla, si se conoce; una lampara alargada alumbra como un tubo
     bool billboard = false; // modelo 2D: siempre mira a la camara
+    bool furCover = false;  // piel censurada que ya tapa el pelaje: quien la dibuje con sus capas pone MeshInstance::furCovered
     bool soft = false;      // se funde por el alfa de su textura (MeshInstance::soft)
     bool blink = false;     // lleva el cierre de los parpados en v2 (MeshInstance::blinkSeed)
+    // Pelaje de un hibrido (mesh.hlsl): x = 1 capa de hebras, 2 capa con mapa de color (en bake, sobre la UV), 3 tira de pelo
+    // (solo la humedad); y = altura de la capa (0 la base, 1 la punta); z = repeticiones de la hebra por unidad de UV;
+    // w = humedad (0 seco, 1 empapado), que pone quien dibuja. Va a MeshInstance::surfaceC. x = 0: nada.
+    Color coat{0, 0, 0, 0};
+    // Lo demas del pelaje, que quien dibuja pasa a la instancia (surfaceB.yzw y surfaceA.yzw). coatMix: x masificacion (cuanto se
+    // juntan las hebras en mechones, 0 a 1); y los pelos distintos, tres cifras de 0 a 255 en un numero (espesos + 256 canosos
+    // + 65536 oscuros); z el paso entre colores (0 nitido, 1 difuminado; +2 si las marcas brillan). coatMark: color de las
+    // marcas (rgb, avivado como el de la pieza).
+    Color coatMix{0, 0, 0, 0};
+    Color coatMark{0, 0, 0, 0};  // a: grosor de las marcas y zona clara, empaquetados por debajo de 0,5 (va a surfaceA.x; mesh.hlsl)
     float spriteWidth = 1, spriteHeight = 1;  // m, solo en modelos 2D
     std::shared_ptr<const MeshData> collision;  // si existe, el rayo usa estos triangulos
 };

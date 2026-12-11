@@ -567,6 +567,16 @@ bool LoadGltfMarkers(const std::string& path, std::vector<ImportedMarker>& out, 
         m.position = {world[12], -world[13], -world[14]};
         const Vec3f up{world[4], -world[5], -world[6]};
         m.up = Dot(up, up) > 1e-12f ? Normalize(up) : Vec3f{0, -1, 0};
+        if (node.extras.start_offset != node.extras.end_offset) {
+            cgltf_size size = 0;
+            if (cgltf_copy_extras_json(data, &node.extras, nullptr, &size) == cgltf_result_success && size > 0) {
+                std::string json(size, '\0');
+                if (cgltf_copy_extras_json(data, &node.extras, json.data(), &size) == cgltf_result_success) {
+                    const std::size_t key = json.find("\"base\"");
+                    if (key != std::string::npos && json.find("ligera", key) != std::string::npos) m.heavyBase = false;
+                }
+            }
+        }
         out.push_back(m);
     }
     cgltf_free(data);
@@ -1022,6 +1032,11 @@ void LocalSpace::Collect(const FrameContext& c, FramePacket& out) const {
             m.texture = part.texture;
             m.soft = part.soft;
             m.bake = part.bake;
+            if (part.coat.r > 0.0f) {
+                m.surfaceC = part.coat;
+                m.surfaceB = {0.0f, part.coatMix.r, part.coatMix.g, part.coatMix.b};
+                m.surfaceA = {std::min(part.coatMark.a, 0.49f), part.coatMark.r, part.coatMark.g, part.coatMark.b};
+            }
             out.meshes.push_back(m);
         }
     }

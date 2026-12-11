@@ -36,4 +36,8 @@ struct GroundGrid {
 // cada punto, como la guarda PSSphereLocalBake), size x size, fila 0 = v = 0 (y = -halfWidth).
 void BuildGroundGrid(GroundGrid& grid, const float* slope, int size, int iterations = 300);
 
+// Sube o baja grid entera para que coincida con previous donde se solapan (la altura de una rejilla sola es
+// relativa a su media: sin esto, saltaria al cambiar de baldosa). Devuelve false si no se solapan.
+bool AlignGroundGrid(GroundGrid& grid, const GroundGrid& previous);
+
 }  // namespace eps

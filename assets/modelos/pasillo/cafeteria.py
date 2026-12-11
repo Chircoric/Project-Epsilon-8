@@ -1256,6 +1256,172 @@ def techo_acolchado():
     pieza("techo_cojines", bc, MT["cojin"], bisel=0.03, seg=3)
 
 
+def redes_cuerda(tramos, postes, zt):
+    """Redes de cuerda horizontales (paralelas al suelo y al techo) a 3,0 m, la altura de la barra de arriba de los
+    pasamanos, por toda la sala menos la zona de los quioscos (y > 46,8, donde cuelgan las lamparas). Los bordes que
+    dan a una barra se atan a ella; los demas (junto a los muros y delante de los quioscos) y el interior de los panos
+    grandes cuelgan del techo con tirantes de cuerda. Alrededor de los pilares, la red se abre con su relinga."""
+    br, bat, bpl = bmesh.new(), bmesh.new(), bmesh.new()
+    rc, rb, rp = 0.006, 0.035, 0.04                    # radio de la cuerda, de las barras y de los postes
+    z = 3.0
+    d = rp + rc + 0.004                                # de la barra a la relinga (libra los postes)
+    paso = 0.25
+    YQ = 46.8                                          # fin de la red delante de los quioscos
+    XM = 24.6                                          # borde junto a los muros de babor y estribor
+
+    def huecos(a, b, centros):
+        out, c0 = [], a
+        for c in sorted(centros):
+            if a < c < b:
+                if c - 0.95 - c0 > 0.3:
+                    out.append((c0, c - 0.95))
+                c0 = c + 0.95
+        if b - c0 > 0.3:
+            out.append((c0, b))
+        return out
+
+    # (x0, x1, y0, y1, bordes {lado: 'barra' | 'techo'}, agujeros [(x0, x1, y0, y1)])
+    panos = []
+    for y0, y1 in huecos(0.6, 48.6, [py for (px, py) in PILARES if abs(px) < 1.5]):
+        panos.append((-1.5 + d, 1.5 - d, y0, y1, {"x0": "barra", "x1": "barra"}, []))
+    for sg in (-1, 1):
+        for a, b in huecos(1.5 + d, 24.4, [abs(px) for (px, py) in PILARES if abs(py - 25.0) < 0.1 and px * sg > 0]):
+            x0, x1 = sorted((sg * a, sg * b))
+            panos.append((x0, x1, 24.0 + d, 26.0 - d, {"y0": "barra", "y1": "barra"}, []))
+        # cuadrantes: de la barra del pasillo central al muro, a cada lado del transversal
+        xa, xb = sorted((sg * (1.5 + d), sg * XM))
+        lado_barra, lado_muro = ("x0", "x1") if sg > 0 else ("x1", "x0")
+        for y0, y1, bt, bb in ((0.6, 24.0 - d, "y0", "y1"), (26.0 + d, YQ, "y1", "y0")):
+            ag = [(px - 0.95, px + 0.95, py - 0.95, py + 0.95) for (px, py) in PILARES
+                  if xa < px < xb and y0 < py < y1]
+            panos.append((xa, xb, y0, y1, {lado_barra: "barra", lado_muro: "techo", bt: "techo", bb: "barra"}, ag))
+
+    tirantes = []
+
+    def anclaje(x, y):
+        """Tirante de cuerda de la red al techo, con placa de anclaje y lazo en la red."""
+        tirantes.append((round(x, 4), round(y, 4)))
+        tubo(br, (x, y, z), (x, y, zt - 0.012), rc, 6)
+        disco(bpl, (x, y), 0.045, zt - 0.012, zt, 16)
+        tubo_camino(bat, [Vector((x + 0.014 * math.cos(2 * math.pi * q / 8), y + 0.014 * math.sin(2 * math.pi * q / 8), z + 0.012))
+                          for q in range(8)], rc * 0.7, True, 5, 0, 0)
+
+    def recorte(p, q, ag):
+        """Trozos del segmento p-q (en el plano) que quedan fuera de los agujeros."""
+        tramos_ = [(0.0, 1.0)]
+        for (ax0, ax1, ay0, ay1) in ag:
+            t0, t1 = 0.0, 1.0
+            dx, dy = q[0] - p[0], q[1] - p[1]
+            ok = True
+            for pp, qq in ((-dx, p[0] - ax0), (dx, ax1 - p[0]), (-dy, p[1] - ay0), (dy, ay1 - p[1])):
+                if abs(pp) < 1e-12:
+                    if qq < 0:
+                        ok = False
+                        break
+                else:
+                    t = qq / pp
+                    if pp < 0:
+                        t0 = max(t0, t)
+                    else:
+                        t1 = min(t1, t)
+            if not ok or t0 >= t1:
+                continue
+            nuevo = []
+            for a, b in tramos_:
+                if t1 <= a or t0 >= b:
+                    nuevo.append((a, b))
+                else:
+                    if t0 > a:
+                        nuevo.append((a, t0))
+                    if t1 < b:
+                        nuevo.append((t1, b))
+            tramos_ = nuevo
+        return [((p[0] + (q[0] - p[0]) * a, p[1] + (q[1] - p[1]) * a), (p[0] + (q[0] - p[0]) * b, p[1] + (q[1] - p[1]) * b))
+                for a, b in tramos_ if b - a > 1e-4]
+
+    for x0, x1, y0, y1, bordes, ag in panos:
+        tubo_camino(br, [Vector((x0, y0, z)), Vector((x1, y0, z)), Vector((x1, y1, z)), Vector((x0, y1, z))], rc, True, 6, 0, 0)
+        for (ax0, ax1, ay0, ay1) in ag:                # relinga alrededor de cada pilar
+            tubo_camino(br, [Vector((ax0, ay0, z)), Vector((ax1, ay0, z)), Vector((ax1, ay1, z)), Vector((ax0, ay1, z))], rc, True, 6, 0, 0)
+        W, H = x1 - x0, y1 - y0
+        n = int((W + H) / paso) + 1
+        for k in range(1, n):
+            c = k * paso
+            for sgd in (1, -1):
+                pts = []
+                for v in (0.0, H):
+                    u = (c - v) if sgd > 0 else (c - H + v)
+                    if 0.0 <= u <= W:
+                        pts.append((u, v))
+                for u in (0.0, W):
+                    v = (c - u) if sgd > 0 else (u - c + H)
+                    if 0.0 < v < H:
+                        pts.append((u, v))
+                if len(pts) >= 2:
+                    p = (x0 + pts[0][0], y0 + pts[0][1])
+                    q = (x0 + pts[1][0], y0 + pts[1][1])
+                    for a, b in recorte(p, q, ag):
+                        if math.hypot(b[0] - a[0], b[1] - a[1]) > 0.03:
+                            tubo(br, (a[0], a[1], z), (b[0], b[1], z), rc * 0.8, 6)
+        R = d / 2 + rb + rc + 0.002
+        for lado, tipo in bordes.items():
+            eje_x = lado in ("x0", "x1")                # el borde corre a lo largo de y
+            fijo = {"x0": x0, "x1": x1, "y0": y0, "y1": y1}[lado]
+            fuera = -1 if lado in ("x0", "y0") else 1
+            a, b = (y0, y1) if eje_x else (x0, x1)
+            if tipo == "techo":
+                m = max(1, round((b - a) / 1.5))
+                for k in range(m + 1):
+                    t = a + (b - a) * k / m
+                    anclaje(fijo, t) if eje_x else anclaje(t, fijo)
+                continue
+            bar = fijo + fuera * d
+            m = max(1, int((b - a) / 0.45))
+            for k in range(m + 1):
+                t = a + (b - a) * k / m
+                bx, by = (bar, t) if eje_x else (t, bar)
+                if any(math.hypot(bx - px, by - py) < 0.09 for (px, py) in postes):
+                    continue                           # ahi pasa un poste
+                if not eje_x and abs(bx) > 24.4:
+                    continue                           # la barra transversal acaba en 24,4
+                cm = (fijo + bar) / 2
+                pts = [Vector((cm + R * math.cos(2 * math.pi * q / 10), t, z + R * math.sin(2 * math.pi * q / 10))) if eje_x else
+                       Vector((t, cm + R * math.cos(2 * math.pi * q / 10), z + R * math.sin(2 * math.pi * q / 10))) for q in range(10)]
+                tubo_camino(bat, pts, rc * 0.8, True, 5, 0, 0)
+        # tirantes en el interior de los panos grandes, cada 4,5 m, en un nudo de la malla
+        if W > 4.0 and H > 4.0:
+            for i in range(1, int(W / 4.5) + 1):
+                for j in range(1, int(H / 4.5) + 1):
+                    us, vs = W * i / (int(W / 4.5) + 1), H * j / (int(H / 4.5) + 1)
+                    k1, k2 = round((us + vs) / paso), round((us - vs + H) / paso)
+                    u, v = (k1 + k2) * paso / 2 - H / 2, (k1 - k2) * paso / 2 + H / 2
+                    x, y = x0 + u, y0 + v
+                    if any(ax0 - 0.6 < x < ax1 + 0.6 and ay0 - 0.6 < y < ay1 + 0.6 for (ax0, ax1, ay0, ay1) in ag):
+                        continue
+                    anclaje(x, y)
+    cuerda = mat("cuerda", (0.72, 0.6, 0.42), 0.9)
+    o = pieza("redes_cuerda", br, cuerda)
+    pieza("redes_ataduras", bat, cuerda)
+    pieza("redes_anclajes", bpl, M_("metal_calido"), bisel=0.004, seg=1)
+    # datos para que el juego simule las redes como cuerdas que se deforman al chocar un jugador (movimiento por
+    # impactos en la nave): cada pano con su rectangulo, bordes, agujeros y tirantes, en coordenadas de la sala.
+    # Las cifras fisicas son iniciales, para probar y ajustar.
+    import json
+    datos = {
+        "z": z, "paso": paso, "radio_cuerda": rc,
+        "fisica": {"masa_kg_m": 0.03, "rigidez_N_m": 4000.0, "amortiguacion": 0.08, "estiramiento_max": 0.15},
+        "panos": [{"x0": round(x0, 4), "x1": round(x1, 4), "y0": round(y0, 4), "y1": round(y1, 4),
+                   "bordes": b_, "agujeros": [[round(v, 4) for v in a_] for a_ in ag_]}
+                  for (x0, x1, y0, y1, b_, ag_) in panos],
+        "tirantes": tirantes, "z_techo": zt,
+    }
+    ruta = bpy.path.abspath("//cafeteria_redes.json")
+    with open(ruta, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(datos, f, ensure_ascii=False, indent=1)
+    o["deformable"] = 1
+    o["datos_red"] = "cafeteria_redes.json"
+
+
 def pasamanos():
     """Pasamanos para ir a las salidas si falla la gravedad: postes del suelo al techo cada 3 m con dos barras
     de goma por encima de la cabeza (a 2,2 y 3,0 m, para pasar por debajo). Bajan por el pasillo central (x = +-1,5) de la entrada al fondo y cruzan por
@@ -1286,6 +1452,7 @@ def pasamanos():
         choque("pasamanos_%d_%d" % (round(x * 10), round(y * 10)), (x - 0.09, y - 0.09, 0), (x + 0.09, y + 0.09, zt))
     for (x0, y0), (x1, y1) in tramos:
         choque("pasamanos_barra_%d_%d" % (round(x0 * 10), round(y0 * 10)), (min(x0, x1) - 0.04, min(y0, y1) - 0.04, 2.16), (max(x0, x1) + 0.04, max(y0, y1) + 0.04, 3.04))
+    redes_cuerda(tramos, postes, zt)
     pieza("pasamanos_postes", bp, M_("goma_calida"), bisel=0.004, seg=1)
     pieza("pasamanos_bridas", bf, M_("metal_calido"), bisel=0.008, seg=2)
     pieza("pasamanos_barras", bb, M_("goma_calida"))

@@ -373,6 +373,10 @@ static void TestGroundHeight() {
     CHECK(grid.Sample(c, h) && std::abs(h - (height(c) - static_cast<float>(meanRef))) < 3e-5f);
     const float behind[3] = {-c[0], -c[1], -c[2]};
     CHECK(!grid.Sample(behind, h));
+    // Una rejilla movida de altura vuelve a su sitio al ajustarla a la anterior.
+    eps::GroundGrid moved = grid;
+    for (float& v : moved.height) v += 0.5f;
+    CHECK(eps::AlignGroundGrid(moved, grid) && std::abs(moved.height[n * n / 2] - grid.height[n * n / 2]) < 1e-5f);
 }
 
 // La rejilla de las raices (RootGrid.h): todo tramo que pueda pintar un pixel tiene que estar en la lista de la
@@ -3101,10 +3105,6 @@ static void TestGpuProbe() {
     std::printf("  %s", FormatGpuReport(real).c_str());
 }
 
-int main() {
-    const struct { const char* name; void (*fn)(); } tests[] = {
-        {"Sonda de la tarjeta gráfica", TestGpuProbe},
-        {"Algebra de matrices", TestMatrixAlgebra},
 // --- Piel por huesos, animacion, IK, nombres de huesos y rig.bin (Skeleton.h) -----------------------------------
 
 // Un brazo de tres huesos a lo largo de +X (1 m cada tramo) con un hueso padre en el origen.
@@ -3407,6 +3407,10 @@ static void TestRigFile() {
     CHECK(!LoadRigFile(path, disk, &error));
 }
 
+int main() {
+    const struct { const char* name; void (*fn)(); } tests[] = {
+        {"Sonda de la tarjeta gráfica", TestGpuProbe},
+        {"Algebra de matrices", TestMatrixAlgebra},
         {"Legado: CalcularProyeccion", TestLegacyProjectionGolden},
         {"Legado: espacio de recorte", TestClipSpaceMatchesLegacy},
         {"Legado: tamano de sprites", TestLegacySpriteSize},
@@ -3448,15 +3452,15 @@ static void TestRigFile() {
         {"Choques en el mundo", TestCollisions},
         {"Seleccion de objetivo", TestPicking},
         {"Cielo procedural", TestSky},
-    };
-
-    for (const auto& t : tests) {
-        std::printf("[ %s ]\n", t.name);
         {"Piel por huesos", TestSkeleton},
         {"Animacion y mezcla de clips", TestAnimation},
         {"Cinematica inversa", TestIK},
         {"Tabla de nombres de huesos", TestBoneMap},
         {"Archivo rig.bin", TestRigFile},
+    };
+
+    for (const auto& t : tests) {
+        std::printf("[ %s ]\n", t.name);
         std::fflush(stdout);
         t.fn();
     }

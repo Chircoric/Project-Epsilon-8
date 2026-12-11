@@ -8,6 +8,7 @@
   - Género aparente: `femenino`, `masculino`.
   - Barras del editor: `<barra>_mas` y `<barra>_menos` para `profundidad`, `hombros`, `espalda`, `brazos`, `cuello`, `cintura`, `abdomen`, `cadera`, `gluteos`, `piernas`, `muslos`, `pantorrillas` y las de la columna (`lumbar`, `dorsal`, `cuello_avance`). `musculo`, `grasa` y `pecho` tienen una por género (`_f` y `_m`). (`esbelta`, `robusta`, `atletica` y `corpulenta` son las complexiones antiguas: ya no se exportan.)
   - Cara: `redonda`, `alargada`, `angulosa`, `cuadrada`, `corazon`.
+  - Rasgos de la cara (barras de la pestaña Cara, `construir_rasgos.py`, de los objetivos CC0 de MPFB): `rasgo_<barra>_mas` y `_menos` para frente, sienes, cejas, pómulos, mejillas, nariz, mandíbula, barbilla, labios, boca y orejas. Solo los heredan las piezas pegadas a la cara (ojos, pestañas y cejas), no la ropa.
   - Raza: `craneo_felino`, `craneo_canido` (lobo y zorro), `craneo_saurio`, `craneo_cervido`, `craneo_leporido`, `craneo_aviar`, y `orejas_ocultas` (recoge las orejas humanas bajo las de animal).
 - **Colecciones `orejas`, `colas`, `rostro`**: orejas de animal, colas, cuernas, cresta y pico, medidas sobre el cuerpo.
 - **Colección `equipo`**: ojos, cascos, pelo, sombreros, armaduras y prendas. Salvo los ojos, `ropa_interior` y los diez peinados de abajo, todavía son las piezas toscas del primer maniquí y hay que rehacerlas.
@@ -119,3 +120,37 @@ blender --background avatar.blend --python exportar_avatar.py
 - Los abdominales, los pezones y el relieve granuloso de las piernas se alisan (Laplace con peso que baja en los bordes). Se reduce de 299 mil a ~33 mil triángulos en dos pasadas sobre la misma malla (cara y manos protegidas): reducir por trozos dejaba grietas.
 - `exportar_avatar.py` lo parte en las mismas zonas que el humano (`cuerpo_<zona>_felino`, `cabeza_felino`) con el mismo desenfoque de cadera y pecho. Sin UV: color liso.
 - `GameModels.cpp` (`MakeOrganicAvatar`) lo usa en lugar del humano cuando la raza es felina y quita lo pegado a la cabeza humana (ojos, cejas, pestañas, pelo, orejas, sombreros). **Pendiente:** ojos, pelo y sombreros para esa cabeza, barras de complexión y género (es un cuerpo masculino fijo), piel con textura.
+
+### Formas del cuerpo de una raza (`formas_cuerpo_raza.py`, probado y descartado por ahora)
+
+**Estado (2026-12-03): el resultado se veía mal y se restauró el `avatar.blend` y el `avatar.bin` anteriores; el script queda sin aplicar hasta que esté la herramienta nueva.** Sin formas, el cuerpo de Tripo era una pieza fija y las barras (musculatura, grasa, cadera, pecho, columna...) solo lo ensanchaban. `blender --background avatar.blend --python formas_cuerpo_raza.py -- felino` le da las mismas formas que tiene el humano (género, `<barra>_mas`/`_menos`, `_f`/`_m`, columna), y después `exportar_avatar.py`:
+
+- Cada vértice toma el desplazamiento de la piel humana más cercana (punto más cercano de la superficie y pesos baricéntricos); lo que queda lejos (cola, orejas) se mueve cada vez menos (a 12 cm, nada), el campo se suaviza sobre la malla y de la cabeza hacia arriba todo se mueve igual.
+- El cuerpo de Tripo es macho: la `Basis` pasa a ser el neutro (macho menos lo que suma `masculino`), de modo que con género 100 sale el cuerpo de Tripo tal cual y con 0 uno femenino. Las posiciones originales quedan en la propiedad `pos_macho` del objeto; el script es repetible.
+- Cuando haya una hembra de Tripo, sus formas deben sustituir a las transferidas (`femenino`).
+- Cada raza nueva: `construir_cuerpo_raza.py`, luego este script, `construir_ojos_raza.py` y `exportar_avatar.py`.
+
+### Ojos de una raza (`construir_ojos_raza.py`)
+
+Tripo esculpe los párpados pero no trae globos oculares. `blender --background avatar.blend --python construir_ojos_raza.py -- felino avatar.blend` crea `globo_felino` (blanco), `retina_felino` (iris, del color de ojos del jugador) y `pupila_felino` (ranura vertical), colocados en las cuencas medidas con rayos (`RAZAS` en el script). Luego `exportar_avatar.py`. El juego los dibuja con `AvatarPieces` (`AvatarMesh.cpp`) y se los salta si faltan en el `avatar.bin`. Pendiente: pelo, cejas y pestañas para esa cabeza.
+
+### Pelaje por capas de los híbridos
+
+`uv_pelaje.py` da a `cuerpo_<raza>` (al construirlo), a `cola_*` y a `orejas_*` (al exportar) una UV de caja con baldosa de 10 cm. El juego (`GameModels.cpp`, `MakeOrganicAvatar`) pinta sobre lo que va del color de la piel copias de la malla hinchadas a lo largo de la normal, con las texturas de hebras de `MakeFurImages` (`AvatarMesh.cpp`, sin archivos). Opción gráfica «Pelaje de los híbridos» (`pelaje 0|1` en `ajustes.txt`): 0 texturizado (base con hebras + 3 capas), 1 semirrealista (12 capas; por defecto de Alta arriba). Largo por pieza en `furLength`. Pendiente: mechones con las mallas `pelo_*` (mejillas, gola, punta de la cola) y dirección de las hebras.
+
+## Los cuerpos de todas las razas (`construir_cuerpos_tripo.py`, 2026-12-08)
+
+Las 12 razas híbridas llevan cuerpo entero de Tripo3D, de macho (`cuerpo_<raza>`) y de hembra (`cuerpo_<raza>_h`); el cocodrilo, uno solo. El juego elige el de hembra con el género aparente por debajo de 50 (`AvatarBodyId`).
+
+```
+blender --background avatar.blend --python construir_cuerpos_tripo.py -- avatar.blend [cuerpo ...]
+blender --background avatar.blend --python exportar_avatar.py
+```
+
+- Escala por la altura de los ojos (1,685 m), no por la total: la liebre mide 2,1 m con orejas.
+- Alisa la ropa interior esculpida, abdomen, pecho, entrepierna y piernas; en la aviar, las plumas del cuello y el pecho. El pompón de la liebre hembra pasa a ser `cola_leporida`, que llevan los dos.
+- La zona de cada cara va en el atributo `zona`; los brazos se siguen desde los dedos, así que el ángulo del brazo da igual.
+- Ojos pegados a la cuenca (`globo_`, `retina_`, `pupila_`) y ropa interior propia (`interior_<cuerpo>`).
+- **El felino macho no se rehace** (lleva la UV única del pelaje); solo se le alisó la ropa interior sin tocar la topología. Sus mapas de cobertura y las tarjetas no se aplican a la hembra.
+- Sauria, aviar y cocodrilo no llevan pelaje por capas.
+- Siguen sin formas: las barras de complexión no cambian estos cuerpos. Sin pelo, sombreros ni cascos sobre sus cabezas.

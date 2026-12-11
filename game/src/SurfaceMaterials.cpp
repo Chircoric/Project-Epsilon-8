@@ -252,6 +252,41 @@ SurfaceImages Glass() {
     return Bake(kSize, t, 0.0f);
 }
 
+// Cuero: granos irregulares separados por surcos (celdas de Voronoi sin costura), pliegues largos y un
+// brillo que se gasta en lo alto del grano.
+SurfaceImages Leather() {
+    constexpr int kSize = 512;
+    // La distancia al borde de la celda: 0 en el surco.
+    const auto grain = [](float u, float v, int cells, std::uint32_t seed) {
+        const float x = u * static_cast<float>(cells), y = v * static_cast<float>(cells);
+        const int x0 = static_cast<int>(std::floor(x)), y0 = static_cast<int>(std::floor(y));
+        float first = 9.0f, second = 9.0f;
+        for (int j = y0 - 1; j <= y0 + 1; ++j)
+            for (int i = x0 - 1; i <= x0 + 1; ++i) {
+                const int a = (i + cells) % cells, b = (j + cells) % cells;
+                const float d = std::hypot(static_cast<float>(i) + Lattice(a, b, seed) - x, static_cast<float>(j) + Lattice(a, b, seed + 1u) - y);
+                if (d < first) second = first, first = d;
+                else second = std::min(second, d);
+            }
+        return second - first;
+    };
+    const std::vector<Texel> t = Each(kSize, [&](float u, float v) {
+        Texel e;
+        // Las celdas se deforman con ruido: sin eso se ven como un panal.
+        const float wu = u + 0.025f * (Fbm(u, v, 8, 8, 3, 61) - 0.5f), wv = v + 0.025f * (Fbm(u, v, 8, 8, 3, 62) - 0.5f);
+        const float big = SmoothStep(0.0f, 0.35f, grain(wu - std::floor(wu), wv - std::floor(wv), 13, 63));
+        const float small = SmoothStep(0.0f, 0.30f, grain(wu - std::floor(wu), wv - std::floor(wv), 36, 65));
+        const float crease = 1.0f - SmoothStep(0.0f, 0.09f, std::abs(Fbm(u, v, 2, 4, 3, 67) - 0.5f));
+        const float mottle = Fbm(u, v, 4, 4, 4, 68);
+        e.height = 0.65f * big + 0.35f * small - 0.7f * crease;
+        e.color = 0.68f + 0.18f * big + 0.04f * small + 0.12f * mottle - 0.22f * crease;
+        e.rough = 0.34f - 0.12f * big * mottle + 0.16f * crease;
+        e.metal = 0.0f;
+        return e;
+    });
+    return Bake(kSize, t, 3.0f);
+}
+
 std::string Base(const std::string& name) {
     // Blender numera los repetidos ("panel.001"): cuenta el nombre de antes del punto.
     const std::size_t dot = name.find('.');
@@ -288,6 +323,7 @@ SurfaceImages MakeSurfaceImages(Surface surface) {
         case Surface::Fabric: return Fabric();
         case Surface::Glass: return Glass();
         case Surface::Powder: return Powder();
+        case Surface::Leather: return Leather();
         default: return {};
     }
 }

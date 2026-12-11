@@ -376,6 +376,9 @@ pared_y("fondo_galeria", 30, 0, 10, 0, H, huecos=[(8.85, 9.85)])   # puerta de e
 caja("puerta_entrada", 8.85, 9.85, 29.9, 30.1, ALTA, ALTA + 2.1, PUERTA)
 # la puerta de la galeria esta en la planta alta: tapiamos su parte baja
 caja("fondo_tapia_baja", 8.85, 9.85, 29.94, 30.06, 0, ALTA, PARED)
+# y el dintel va sobre la puerta de arriba, no desde 2,1 m (taparia el vano: da al vestibulo del anillo)
+bpy.data.objects.remove(bpy.data.objects["fondo_galeria_dintel"])
+caja("fondo_galeria_dintel", 8.85, 9.85, 29.94, 30.06, ALTA + 2.1, H, PARED)
 
 # --- entreplanta (Y 8-30) con baranda de vidrio sobre la sala ---
 caja("entreplanta", 0, 8.8, 8, 30, ALTA - LOSA, ALTA, FORJADO)
