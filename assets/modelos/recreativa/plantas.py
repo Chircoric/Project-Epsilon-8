@@ -324,7 +324,7 @@ def piedra(mats, sem, sub=4, planos=11, aplastada=0.75):
     cortes = []
     for _ in range(planos):
         v = Vector((r.gauss(0, 1), r.gauss(0, 1), r.gauss(0, 0.8))).normalized()
-        cortes.append((v, r.uniform(0.62, 0.86)))
+        cortes.append((v, r.uniform(0.5, 0.84)))
     off = Vector((sem * 7.13, sem * 3.7, sem * 1.9))
     for v in bm.verts:
         p = v.co.copy()

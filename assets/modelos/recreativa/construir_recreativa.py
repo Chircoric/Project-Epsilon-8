@@ -368,6 +368,13 @@ def m_bordillo():
 BORDE = m_bordillo()
 
 
+def suave(n, x, a, b):
+    r = n.nodo("ShaderNodeMapRange", interpolation_type="SMOOTHSTEP", clamp=True)
+    r.inputs["From Min"].default_value, r.inputs["From Max"].default_value = a, b
+    n.une(x, r.inputs["Value"])
+    return r.outputs["Result"]
+
+
 def m_roca():
     """Roca con vetas, musgo en lo que mira hacia arriba y pie humedo."""
     m = mat("roca_musgo", (0.2, 0.18, 0.16), 0.8)
@@ -388,9 +395,17 @@ def m_roca():
     # y en el cauce de la cascada, que va por el centro
     eje = n.mates("SUBTRACT", 1.0, n.mates("MULTIPLY", n.mates("ABSOLUTE", pos.outputs["X"]), 0.5), True)
     moja = n.mates("MAXIMUM", moja, eje)
-    seco = n.mezcla(ms, grano, musgo)
-    n.color(n.mezcla(n.mates("MULTIPLY", moja, 0.6), seco, (0.02, 0.02, 0.018)))
-    n.une(n.mates("SUBTRACT", 0.82, n.mates("MULTIPLY", moja, 0.6)), n.b.inputs["Roughness"])
+    seco = n.mezcla(n.mates("MULTIPLY", ms, n.mates("SUBTRACT", 1.0, suave(n, moja, 0.15, 0.5))), grano, musgo)   # musgo solo en lo seco
+    col = n.mezcla(n.mates("MULTIPLY", moja, 0.6), seco, (0.02, 0.02, 0.018))
+    # escorrentia: regueros oscuros verticales bajo el agua y a sus lados
+    lado = n.mates("SUBTRACT", 1.0, n.mates("MULTIPLY", n.mates("ABSOLUTE", pos.outputs["X"]), 0.3), True)
+    regu = n.mates("MULTIPLY", suave(n, n.ruido(1.0, n.vec("MULTIPLY", mundo, (6, 6, 0.35)), 4), 0.53, 0.64), lado)
+    col = n.mezcla(n.mates("MULTIPLY", regu, 0.55), col, (0.028, 0.026, 0.022))
+    # algas: verde oscuro y resbaladizo, a manchas, donde siempre esta mojado
+    algas = n.mates("MULTIPLY", suave(n, n.ruido(3.5, mundo, 6), 0.45, 0.62), suave(n, moja, 0.45, 0.85))
+    col = n.mezcla(n.mates("MULTIPLY", algas, 0.85), col, (0.02, 0.042, 0.012))
+    n.color(col)
+    n.une(n.mates("SUBTRACT", n.mates("SUBTRACT", 0.82, n.mates("MULTIPLY", moja, 0.55)), n.mates("MULTIPLY", algas, 0.12)), n.b.inputs["Roughness"])
     n.relieve(n.mates("ADD", n.ruido(9, o, 12), n.mates("MULTIPLY", n.ruido(60, mundo, 4), 0.3)), 0.8, 0.06)
     return m
 
@@ -496,7 +511,11 @@ PETALOS = [mat("petalo_" + k, c, 0.5) for k, c in (("rosa", (0.75, 0.1, 0.25)), 
 CENTRO = mat("centro_flor", (0.8, 0.5, 0.05), 0.7)
 
 
-def m_agua(nombre, color, escala, fuerza, rough=0.04):
+# x del chorro principal en cada cara (y > 0 es la cara 1): la cascada no esta centrada, y cada cara es distinta
+PRINCIPAL = {1: -0.2, -1: 0.25}
+
+
+def m_agua(nombre, color, escala, fuerza, rough=0.04, anillos=()):
     m = mat(nombre, color, rough)
     b = bsdf(m)
     b.inputs["Transmission Weight"].default_value = 0.95
@@ -506,41 +525,121 @@ def m_agua(nombre, color, escala, fuerza, rough=0.04):
     p = n.coord()
     g = n.ruido4(escala, n.vec("ADD", p, n.xyz(n.mates("MULTIPLY", t, 0.05), n.mates("MULTIPLY", t, 0.03))), n.mates("MULTIPLY", t, 0.35), 3)
     f = n.ruido4(escala * 3.1, n.vec("SUBTRACT", p, n.xyz(0, n.mates("MULTIPLY", t, 0.09))), n.mates("MULTIPLY", t, 0.9), 2)
-    n.relieve(n.mates("ADD", g, n.mates("MULTIPLY", f, 0.35)), fuerza, 0.06)
+    h = n.mates("ADD", g, n.mates("MULTIPLY", f, 0.35))
+    pos = n.nodo("ShaderNodeNewGeometry").outputs["Position"]
+    for cx, cy in anillos:                      # ondas que salen de donde rompe el chorro y se apagan al alejarse
+        lg = n.nodo("ShaderNodeVectorMath", operation="LENGTH")
+        n.une(n.vec("MULTIPLY", n.vec("SUBTRACT", pos, (cx, cy, 0)), (0.8, 1.0, 0)), lg.inputs[0])
+        d = lg.outputs["Value"]
+        ola = n.mates("SINE", n.mates("SUBTRACT", n.mates("MULTIPLY", d, 9.0), n.mates("MULTIPLY", t, 6.5)))
+        ola = n.mates("ADD", ola, n.mates("MULTIPLY", n.ruido4(3, pos, t, 3), 1.2))
+        apaga = n.mates("POWER", n.mates("SUBTRACT", 1.0, n.mates("MULTIPLY", d, 0.3), True), 2.0)
+        h = n.mates("ADD", h, n.mates("MULTIPLY", ola, n.mates("MULTIPLY", apaga, 0.45)))
+    n.relieve(h, fuerza, 0.06)
     return m
 
 
-AGUA = m_agua("agua_estanque", (0.62, 0.88, 0.84), 2.6, 0.35)
+AGUA = m_agua("agua_estanque", (0.62, 0.88, 0.84), 2.6, 0.35, anillos=((PRINCIPAL[1], 4.45), (PRINCIPAL[-1], -4.45)))
 AGUA_P = m_agua("agua_piscina", (0.6, 0.92, 1.0), 2.2, 0.3)
 
 
 def m_cascada():
-    """Agua que cae: hilos a lo largo de la caida (V de la UV), unos opacos y blancos, otros casi transparentes."""
-    m = mat("agua_cascada", (0.86, 0.95, 0.97), 0.12)
+    """Agua que cae, por tramos. La UV va a lo ancho (U) y a lo largo de la caida (V); la segunda UV («caida»)
+    lleva en X la velocidad: 0 en el borde del salto, 1 tras metro y medio de caida.
+    - En el borde el agua es una lamina lisa y transparente que solo refleja.
+    - Al coger velocidad, las vetas se alargan, aparecen grumos de espuma blanca y luego huecos.
+    - Los cantos se deshilachan en chorros sueltos."""
+    m = mat("agua_cascada", (0.86, 0.92, 0.93), 0.45)
     n = N(m)
     t = n.tiempo()
     uv = n.nodo("ShaderNodeTexCoord").outputs["UV"]
-    corre = n.vec("SUBTRACT", uv, n.xyz(0, n.mates("MULTIPLY", t, 2.6)))            # V crece hacia abajo: 2,6 m/s
-    lento = n.vec("SUBTRACT", uv, n.xyz(0, n.mates("MULTIPLY", t, 1.7)))
-    hilo = n.ruido4(1.0, n.vec("MULTIPLY", lento, (26, 1.1, 1)), n.mates("MULTIPLY", t, 0.25), 5)
-    fino = n.ruido4(1.0, n.vec("MULTIPLY", corre, (90, 4, 1)), n.mates("MULTIPLY", t, 0.6), 4)
-    f = n.mates("ADD", n.mates("MULTIPLY", hilo, 0.62), n.mates("MULTIPLY", fino, 0.38))
     sep = n.nodo("ShaderNodeSeparateXYZ")
     n.une(uv, sep.inputs["Vector"])
     u = sep.outputs["X"]
-    borde = n.mates("MULTIPLY", n.mates("MINIMUM", u, n.mates("SUBTRACT", 1.0, u)), 2.0)          # 0 en el canto, 1 en el centro
-    borde = n.mates("SUBTRACT", borde, n.mates("MULTIPLY", n.ruido4(1.0, n.vec("MULTIPLY", corre, (8, 1.5, 1)), t, 3), 0.35))
-    borde = n.mates("MULTIPLY", borde, 5.0, True)
-    a = n.rampa(f, (0.4, (0.08, 0.08, 0.08)), (0.66, (0.93, 0.93, 0.93)))
-    n.une(n.mates("MULTIPLY", n.nodo_sal(a), borde), n.b.inputs["Alpha"])
-    n.relieve(f, 0.6, 0.05)
-    n.b.inputs["Subsurface Weight"].default_value = 0.2
-    n.b.inputs["Emission Color"].default_value = (0.7, 0.9, 1.0, 1)
-    n.b.inputs["Emission Strength"].default_value = 0.06
+    ca = n.nodo("ShaderNodeUVMap")
+    ca.uv_map = "caida"
+    sr = n.nodo("ShaderNodeSeparateXYZ")
+    n.une(ca.outputs["UV"], sr.inputs["Vector"])
+    r = sr.outputs["X"]
+    corre = n.vec("SUBTRACT", uv, n.xyz(0, n.mates("MULTIPLY", t, 2.8)))
+    # dos capas de vetas que corren a la vez: cortas donde el agua va lenta, largas donde va rapida (sin deformarse)
+    corta = n.ruido4(1.0, n.vec("MULTIPLY", corre, (24, 3.4, 1)), n.mates("MULTIPLY", t, 0.5), 4)
+    larga = n.ruido4(1.0, n.vec("MULTIPLY", corre, (16, 0.8, 1)), n.mates("MULTIPLY", t, 0.35), 5)
+    veta = n.mates("ADD", corta, n.mates("MULTIPLY", n.mates("SUBTRACT", larga, corta), r))
+    fino = n.ruido4(1.0, n.vec("MULTIPLY", corre, (55, 2.2, 1)), n.mates("MULTIPLY", t, 0.9), 3)
+    f = n.mates("ADD", n.mates("MULTIPLY", veta, 0.7), n.mates("MULTIPLY", fino, 0.3))
+    grumo = n.ruido4(1.0, n.vec("MULTIPLY", corre, (6, 1.4, 1)), n.mates("MULTIPLY", t, 0.8), 6)
+    # aire: casi nada en el borde, mucho abajo, siempre a manchas
+    puntua = n.mates("ADD", n.mates("MULTIPLY", r, 0.55), n.mates("MULTIPLY", n.mates("SUBTRACT", grumo, 0.5), 2.0))
+    puntua = n.mates("ADD", puntua, n.mates("MULTIPLY", n.mates("SUBTRACT", f, 0.5), 0.7))
+    aire = suave(n, puntua, 0.28, 0.62)
+    aire = n.mates("MULTIPLY", aire, n.mates("ADD", 0.08, n.mates("MULTIPLY", suave(n, r, 0.08, 0.45), 0.92)))  # agua lenta: casi sin espuma
+    # huecos: el agua rapida se abre y deja ver la roca
+    hueco = n.mates("MULTIPLY", suave(n, r, 0.35, 0.85), n.mates("SUBTRACT", 1.0, suave(n, grumo, 0.38, 0.47)))
+    borde = n.mates("MULTIPLY", n.mates("MINIMUM", u, n.mates("SUBTRACT", 1.0, u)), 2.0)
+    borde = n.mates("SUBTRACT", borde, n.mates("MULTIPLY", n.ruido4(1.0, n.vec("MULTIPLY", corre, (9, 1.2, 1)), t, 4),
+                                             n.mates("ADD", 0.3, n.mates("MULTIPLY", r, 0.3))))
+    borde = n.mates("MULTIPLY", borde, 4.0, True)
+    alfa = n.mates("MULTIPLY", borde, n.mates("SUBTRACT", 1.0, hueco))
+    # agua clara: transparente con reflejo; el relieve de las vetas tuerce los reflejos
+    bump = n.nodo("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 0.35
+    bump.inputs["Distance"].default_value = 0.02
+    n.une(f, bump.inputs["Height"])
+    tr = n.nodo("ShaderNodeBsdfTransparent")
+    tr.inputs["Color"].default_value = (0.74, 0.84, 0.82, 1)
+    gl = n.nodo("ShaderNodeBsdfGlossy")
+    gl.inputs["Roughness"].default_value = 0.1
+    n.une(bump.outputs["Normal"], gl.inputs["Normal"])
+    lw = n.nodo("ShaderNodeLayerWeight")
+    lw.inputs["Blend"].default_value = 0.12
+    n.une(bump.outputs["Normal"], lw.inputs["Normal"])
+    clara = n.nodo("ShaderNodeMixShader")
+    n.une(n.mates("ADD", n.mates("MULTIPLY", lw.outputs["Fresnel"], n.mates("ADD", 0.15, n.mates("MULTIPLY", f, 0.5))), 0.04), clara.inputs[0])   # reflejo a trozos
+    n.une(tr.outputs[0], clara.inputs[1])
+    n.une(gl.outputs[0], clara.inputs[2])
+    # espuma: el principled del material, blanco roto y algo traslucido
+    n.b.inputs["Subsurface Weight"].default_value = 0.25
+    n.b.inputs["Subsurface Radius"].default_value = (0.02, 0.03, 0.04)
+    n.une(bump.outputs["Normal"], n.b.inputs["Normal"])
+    mz = n.nodo("ShaderNodeMixShader")
+    n.une(aire, mz.inputs[0])
+    n.une(clara.outputs[0], mz.inputs[1])
+    n.une(n.b.outputs[0], mz.inputs[2])
+    tr2 = n.nodo("ShaderNodeBsdfTransparent")
+    fin = n.nodo("ShaderNodeMixShader")
+    n.une(alfa, fin.inputs[0])
+    n.une(tr2.outputs[0], fin.inputs[1])
+    n.une(mz.outputs[0], fin.inputs[2])
+    sal = next(x for x in n.t.nodes if x.type == "OUTPUT_MATERIAL")
+    n.une(fin.outputs[0], sal.inputs["Surface"])
+    return m
+
+
+def m_niebla():
+    """Neblina donde rompe el agua: volumen con ruido que se mueve, apagado hacia los bordes del cubo."""
+    m = mat("niebla_cascada", (0.85, 0.92, 0.95), 0.5)
+    n = N(m)
+    t_ = m.node_tree
+    t_.nodes.remove(n.b)                                # solo volumen, sin superficie
+    t = n.tiempo()
+    o = n.nodo("ShaderNodeTexCoord").outputs["Object"]
+    sube = n.vec("SUBTRACT", o, n.xyz(0, 0, n.mates("MULTIPLY", t, 0.25)))
+    ru = n.ruido4(2.2, sube, n.mates("MULTIPLY", t, 0.3), 5)
+    lg = n.nodo("ShaderNodeVectorMath", operation="LENGTH")
+    n.une(o, lg.inputs[0])
+    cae = n.mates("POWER", n.mates("SUBTRACT", 1.0, lg.outputs["Value"], True), 1.6)
+    dens = n.mates("MULTIPLY", n.mates("MULTIPLY", suave(n, ru, 0.32, 0.68), cae), 3.0)
+    vol = n.nodo("ShaderNodeVolumePrincipled")
+    vol.inputs["Color"].default_value = (0.85, 0.92, 0.95, 1)
+    n.une(dens, vol.inputs["Density"])
+    sal = next(x for x in t_.nodes if x.type == "OUTPUT_MATERIAL")
+    n.une(vol.outputs[0], sal.inputs["Volume"])
     return m
 
 
 CASCADA = m_cascada()
+NIEBLA = m_niebla()
 
 
 def m_espuma():
@@ -1039,37 +1138,50 @@ def suave_y(t):
     return t * t * (3 - 2 * t)
 
 
-def lamina_agua(nombre, s, ancho_k, dz, sem, u0=0.0):
-    """Una lamina de agua por el perfil CAIDA: rueda por los rellanos y cae en parabola entre ellos."""
-    linea = []
-    for (y0, z0), (y1, z1), a0, a1 in zip(CAIDA[:-1], CAIDA[1:], ANCHOS[:-1], ANCHOS[1:]):
+def lamina_agua(nombre, s, ancho_k, dz, sem, u0=0.0, desde=0, hasta=None, deriva=0.0):
+    """Un chorro por el perfil CAIDA, de un punto (desde) a otro (hasta): rueda por los rellanos y cae en parabola.
+    Al caer se ensancha, ondula mas y lleva su velocidad en la UV «caida»; deriva lo aparta de lado (los dedos)."""
+    hasta = len(CAIDA) - 1 if hasta is None else hasta
+    rn = random.Random(sem)
+    linea, rel = [], 0.0
+    for idx in range(desde, hasta):
+        (y0, z0), (y1, z1) = CAIDA[idx], CAIDA[idx + 1]
+        a0, a1 = ANCHOS[idx], ANCHOS[idx + 1]
         cae = z0 - z1 > 0.5
-        m = 26 if cae else 8
+        m = 34 if cae else 10
         for k in range(m):
             t = k / m
             if cae:
-                linea.append((y0 + (y1 - y0) * t ** 0.6, z0 + (z1 - z0) * t ** 1.7, a0 + (a1 - a0) * t, cae))
+                y, z = y0 + (y1 - y0) * t ** 0.6, z0 + (z1 - z0) * t ** 1.7
+                r = min(1.0, math.sqrt(max(0.0, z0 - z) / 1.5))
             else:
-                linea.append((y0 + (y1 - y0) * t, z0 + (z1 - z0) * t, a0 + (a1 - a0) * t, cae))
-    linea.append((*CAIDA[-1], ANCHOS[-1], True))
+                y, z = y0 + (y1 - y0) * t, z0 + (z1 - z0) * t
+                r = rel * max(0.0, 1 - t * 4.0) * 0.3       # al caer al rellano bulle y luego se calma
+            linea.append((y, z, a0 + (a1 - a0) * t, cae, r))
+        if cae:
+            rel = min(1.0, math.sqrt((z0 - z1) / 1.5))
+    linea.append((*CAIDA[hasta], ANCHOS[hasta], True, 1.0))
     bm = bmesh.new()
     uv = bm.loops.layers.uv.verify()
-    nu = 40
-    filas, v = [], 0.0
-    prev = None
-    for y, z, a, cae in linea:
+    uv2 = bm.loops.layers.uv.new("caida")
+    nu = max(6, int(40 * min(1.0, ancho_k * 1.4)))
+    filas, v, prev = [], 0.0, None
+    tira = rn.uniform(0.6, 1.4)                          # cada chorro abre su lamina a su manera
+    for j, (y, z, a, cae, r) in enumerate(linea):
         if prev:
             v += math.hypot(y - prev[0], z - prev[1])
         prev = (y, z)
+        dx = deriva * (j / (len(linea) - 1)) ** 1.4
         fila = []
         for i in range(nu + 1):
             u = i / nu * 2 - 1
-            borde = 1 + 0.16 * noise.noise(Vector((v * 1.3, sem, 5 * (u > 0))))
-            x = u0 + u * a * 0.5 * ancho_k * borde
-            on = noise.noise(Vector((x * 2.2, v * 0.6, sem))) * 0.16 + noise.noise(Vector((x * 7, v * 1.2, sem + 3))) * 0.05
-            yy = y - dz - (on if cae else on * 0.2)
-            zz = z + dz * 0.5 + (0 if cae else on * 0.35) - 0.05 * u * u
-            fila.append((bm.verts.new((x * s, yy * s, zz)), (i / nu, v)))
+            borde = 1 + (0.12 + 0.2 * r) * noise.noise(Vector((v * 1.6 * tira, sem, 5 * (u > 0))))
+            x = u0 + dx + u * a * 0.5 * ancho_k * (1 + 0.32 * r) * borde
+            on = noise.noise(Vector((x * 2.2, v * 0.6, sem))) * (0.08 + 0.16 * r) + noise.noise(Vector((x * 7, v * 1.4, sem + 3))) * (0.02 + 0.05 * r)
+            labio = noise.noise(Vector((x * 1.4, 7.7, s))) * 0.16 + noise.noise(Vector((x * 4.5, 3.1, s))) * 0.04   # el borde no es recto
+            yy = y - dz - (on if cae else on * 0.2) - labio
+            zz = z + dz * 0.5 + (0 if cae else on * 0.35) - 0.05 * u * u + labio * (0.25 if cae else 0.9)
+            fila.append((bm.verts.new((x, yy * s, zz)), (i / nu, v), (r, 0.0)))
         filas.append(fila)
     for f0, f1 in zip(filas[:-1], filas[1:]):
         for i in range(nu):
@@ -1078,14 +1190,17 @@ def lamina_agua(nombre, s, ancho_k, dz, sem, u0=0.0):
             f.smooth = True
             for lp, p in zip(f.loops, q):
                 lp[uv].uv = p[1]
+                lp[uv2].uv = p[2]
     ob = bpy.data.objects.new(nombre, bpy.data.meshes.new(nombre))
     bm.to_mesh(ob.data)
     bm.free()
+    ob.data.uv_layers.active_index = 0
+    ob.data.uv_layers[0].active_render = True
     ob.data.materials.append(CASCADA)
     scene.collection.objects.link(ob)
 
 
-def mancha_espuma(c, rx, ry, z):
+def mancha_espuma(c, rx, ry, z, alto=0.0, sem=0):
     bm = bmesh.new()
     col = bm.loops.layers.float_color.new("densidad")
     g = 24
@@ -1093,7 +1208,9 @@ def mancha_espuma(c, rx, ry, z):
     for i in range(g + 1):
         for k in range(48):
             r_, a = i / g, 2 * math.pi * k / 48
-            V[i, k] = bm.verts.new((c[0] + rx * r_ * math.cos(a), c[1] + ry * r_ * math.sin(a), z))
+            px, py = c[0] + rx * r_ * math.cos(a), c[1] + ry * r_ * math.sin(a)
+            bulto = alto * (1 - r_) ** 1.5 * (0.55 + 0.9 * max(0.0, noise.noise(Vector((px * 2.5, py * 2.5, sem)))))
+            V[i, k] = bm.verts.new((px, py, z + bulto))
             D[V[i, k]] = 0.78 * (1 - r_) ** 0.8
     for i in range(g):
         for k in range(48):
@@ -1116,7 +1233,7 @@ def cascada():
 
     def pon(x, y, z, e, me=None, giro=None):
         copia("cas_piedra", me or r.choice(piedras), (x, y, z), r.uniform(0, 6.28) if giro is None else giro,
-              e if isinstance(e, tuple) else (e * r.uniform(0.85, 1.2), e * r.uniform(0.85, 1.2), e * r.uniform(0.85, 1.15)),
+              e if isinstance(e, tuple) else (e * r.uniform(0.75, 1.3), e * r.uniform(0.75, 1.3), e * r.uniform(0.6, 1.2)),
               (r.uniform(-0.25, 0.25), r.uniform(-0.25, 0.25)))
     # nucleo: lo que se ve entre piedra y piedra
     for z, e in ((0.4, 2.7), (2.2, 2.2), (3.9, 1.6), (5.2, 1.0)):
@@ -1130,7 +1247,7 @@ def cascada():
             lim = 1.15 + 0.17 * max(0.0, 5.5 - z) + e * 0.45
             if abs(x) < lim and abs(y) > 0.4:
                 x = math.copysign(lim + r.uniform(0, 0.2), x)
-            pon(x, y, z, e * r.uniform(0.8, 1.15))
+            pon(x, y, z, e * r.choice((0.6, 0.8, 1.0, 1.0, 1.25, 1.45)))
     # rellanos del cauce: lajas bajo el agua, y pared de roca detras de cada salto
     for s in (-1, 1):
         for (y0, z0), (y1, z1), a, L in ((CAIDA[0], CAIDA[1], 1.5, 0), (CAIDA[2], CAIDA[3], 2.1, 1), (CAIDA[4], CAIDA[5], 2.8, 2)):
@@ -1142,22 +1259,48 @@ def cascada():
         # cantos sueltos donde rompe el agua
         for _ in range(9):
             pon(r.uniform(-2.6, 2.6), -s * r.uniform(-5.6, -4.5), AGUA_Z - 0.12, r.uniform(0.16, 0.42))
-    # agua: tres laminas por cara
+    # agua: cada cara con sus chorros, nada centrado ni repetido
+    #   (ancho, separacion de la roca, x, desde, hasta): principal, capa de detras, hilillo y chorro secundario
+    CHORROS = {1: ((0.72, 0.0, PRINCIPAL[1], 0, None), (0.5, 0.07, PRINCIPAL[1] + 0.12, 0, None), (0.12, 0.02, 0.62, 0, None),
+                   (0.3, 0.03, 0.98, 2, None)),
+               -1: ((0.64, 0.0, PRINCIPAL[-1], 0, None), (0.46, 0.07, PRINCIPAL[-1] - 0.1, 0, None), (0.1, 0.02, -0.6, 0, None),
+                    (0.3, 0.03, -1.0, 4, None))}
     for s in (1, -1):
-        for k, (an, dz, u0) in enumerate(((1.0, 0.0, 0.0), (0.82, 0.07, 0.08), (0.5, 0.13, -0.2))):
-            lamina_agua("cas_lamina", s, an, dz, 11.0 * k + s, u0)
-        mancha_espuma((0, -4.45 * s), 2.6, 1.7, AGUA_Z + 0.012)
-        mancha_espuma((0, -2.15 * s), 1.2, 0.5, 4.36)
-        mancha_espuma((0, -3.4 * s), 1.6, 0.5, 2.48)
-    # gotas donde rompe
+        for k, (an, dz, u0, de, ha) in enumerate(CHORROS[s]):
+            lamina_agua("cas_lamina", s, an, dz, 11.0 * k + 3 * s, u0, de, ha)
+        # dedos: hilos sueltos que se escapan por los cantos del chorro principal en cada caida
+        an, _dz, u0, _de, _ha = CHORROS[s][0]
+        for idx in (1, 3, 5):
+            mitad = ANCHOS[idx] * 0.5 * an
+            for lado in (-1, 1):
+                for _ in range(r.randint(1, 3)):
+                    lamina_agua("cas_dedo", s, r.uniform(0.03, 0.08), r.uniform(0.0, 0.05), r.uniform(0, 99),
+                                u0 + lado * (mitad - r.uniform(0.0, 0.15)), idx, idx + 1, lado * r.uniform(0.08, 0.3))
+        px = PRINCIPAL[s]
+        mancha_espuma((px, -4.45 * s), 2.4, 1.6, AGUA_Z + 0.012, 0.22, 1 + s)
+        mancha_espuma((px + 0.1, -2.0 * s), 0.75, 0.3, 4.36, 0.06, 2 + s)     # en el rellano, sin asomar por el borde
+        mancha_espuma((px - 0.1, -3.25 * s), 1.0, 0.3, 2.48, 0.07, 3 + s)
+        for (cx, cy, cz), esc in (((px, -4.5 * s, AGUA_Z + 0.5), (2.6, 1.5, 0.9)), ((px, -3.45 * s, 2.8), (1.6, 0.8, 0.6)),
+                                  ((px, -2.2 * s, 4.6), (1.2, 0.6, 0.5))):
+            bpy.ops.mesh.primitive_cube_add(location=(cx, cy, cz))
+            ni = bpy.context.active_object
+            ni.name = "cas_niebla"
+            ni.scale = esc
+            ni.data.materials.append(NIEBLA)
+            ni.visible_shadow = False
+    # gotas: trazos finos (la gota se ve estirada por su velocidad), muchos y pequenos; tres tandas que se alternan
     for tanda in range(3):
         go = bmesh.new()
         for s in (1, -1):
-            for (yb, zb, w, n) in ((-4.3, AGUA_Z, 1.6, 420), (-3.1, 2.42, 1.2, 160), (-1.85, 4.32, 0.9, 130)):
+            px = PRINCIPAL[s]
+            for (yb, zb, w, n) in ((-4.3, AGUA_Z, 1.5, 900), (-3.1, 2.42, 1.1, 340), (-1.85, 4.32, 0.8, 260)):
                 for _ in range(n):
-                    d = abs(r.gauss(0, 0.28))
-                    bmesh.ops.create_icosphere(go, subdivisions=1, radius=r.uniform(0.006, 0.02), matrix=Matrix.Translation(
-                        (r.uniform(-w, w), s * (yb + r.gauss(-0.05, 0.22)), zb + d)))
+                    d = abs(r.gauss(0, 0.32))
+                    rad = r.uniform(0.002, 0.007)
+                    largo = r.uniform(3.0, 9.0)
+                    gira = Matrix.Rotation(r.uniform(-0.5, 0.5), 4, "X") @ Matrix.Rotation(r.uniform(-0.5, 0.5), 4, "Y")
+                    bmesh.ops.create_icosphere(go, subdivisions=1, radius=rad, matrix=Matrix.Translation(
+                        (px + r.gauss(0, w * 0.5), s * (yb + r.gauss(-0.05, 0.25)), zb + d)) @ gira @ Matrix.Diagonal((1, 1, largo, 1)))
         me = bpy.data.meshes.new("cas_gotas_%d" % tanda)
         go.to_mesh(me)
         go.free()
@@ -1168,6 +1311,19 @@ def cascada():
             ob.hide_render = ob.hide_viewport = (fr % 3) != tanda
             ob.keyframe_insert("hide_render", frame=fr)
             ob.keyframe_insert("hide_viewport", frame=fr)
+    # burbujas bajo el agua donde rompe el chorro
+    bu = bmesh.new()
+    for s in (1, -1):
+        for _ in range(500):
+            a, q = r.uniform(0, 6.28), abs(r.gauss(0, 0.8))
+            bmesh.ops.create_icosphere(bu, subdivisions=1, radius=r.uniform(0.004, 0.018), matrix=Matrix.Translation(
+                (PRINCIPAL[s] + q * 1.4 * math.cos(a), s * (-4.45 + q * 0.8 * math.sin(a)), AGUA_Z - r.uniform(0.02, 0.35))))
+    me = bpy.data.meshes.new("cas_burbujas")
+    bu.to_mesh(me)
+    bu.free()
+    me.materials.append(ESPUMA_GOTA)
+    ob = bpy.data.objects.new("cas_burbujas", me)
+    scene.collection.objects.link(ob)
     # lo sintetico: canal de acero con vertedero y luz en lo alto, tubos con abrazaderas y focos bajo el agua
     mt, lz, ng = Malla(), Malla(), Malla()
     mt.caja_c((0, 0, 6.05), (1.7, 0.95, 0.2))
@@ -1209,7 +1365,7 @@ def cascada():
         pon(x, y, altura(x, y), r.uniform(0.08, 0.22), piedras[r.randint(3, 7)])
 
 
-ESPUMA_GOTA = mat("gotas", (0.9, 0.96, 1.0), 0.1, alfa=0.75)
+ESPUMA_GOTA = mat("gotas", (0.82, 0.9, 0.94), 0.1, alfa=0.45)
 
 
 def mobiliario_jardin():
@@ -1893,7 +2049,7 @@ def choques_y_sitios():
 TOMAS = {   # nombre: (variante, ojo, mira, lente)
     "planta_A": ("A", None, None, 0), "planta_B": ("B", None, None, 0), "planta_C": ("C", None, None, 0), "planta_D": ("D", None, None, 0),
     "general": ("A", (46.4, -25.4, 6.6), (4, 2, 0.5), 16), "aerea": ("A", (0, -26.3, 12.4), (0, -3, 0), 15),
-    "cascada": ("A", (0.6, -15.2, 1.75), (0, 0, 2.7), 24), "cascada_cerca": ("A", (3.4, -7.0, 2.3), (-0.3, -1.5, 2.6), 24),
+    "cascada": ("A", (0.6, -15.2, 1.75), (0, 0, 2.7), 24), "cascada_cerca": ("A", (3.4, -7.0, 2.3), (-0.3, -1.5, 2.6), 24), "cascada_base": ("A", (2.6, -9.6, 0.9), (0.0, -4.4, 0.6), 28),
     "entrada": ("A", (-0.4, -26.2, 1.7), (0, 0, 3.0), 18), "paseo": ("A", (8.1, -5.2, 1.7), (3.0, 7.5, 1.6), 20),
     "puente": ("A", (-8.0, -9.6, 2.0), (1.5, -3.0, 1.7), 20), "cruce": ("A", (-9.0, 16.0, 1.7), (24, 9, 1.2), 18),
     "anillo_fuera": ("A", (41.6, -20.7, 1.7), (41.6, 8, 1.2), 18), "anillo_dentro": ("A", (-15.7, -20.9, 1.7), (-15.7, 8, 1.2), 18),
@@ -1928,6 +2084,9 @@ def vistas(solo, dejar=False):
     scene.view_settings.exposure = 0.3
     cy = scene.cycles
     cy.samples = 40 if RAPIDO else (56 if "--animacion" in ARGV else 96)
+    scene.render.use_motion_blur = True
+    scene.render.motion_blur_shutter = 0.5
+    cy.volume_step_rate = 2.0
     cy.use_denoising = True
     cy.transparent_max_bounces = 16
     cy.max_bounces = 8
