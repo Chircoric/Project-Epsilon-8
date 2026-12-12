@@ -24,6 +24,7 @@ Los modelos, texturas y sonidos son obra original, hecha para el juego, salvo lo
 - **Cuerpos de las razas híbridas** (`assets/modelos/avatar/referencias/*.glb`, y de ellos `avatar.blend` y `avatar.bin`): generados por el autor con Tripo3D en un plan de pago; propios, CC BY-SA 4.0 (2026-12-08).
 - **Peinados de prueba** de `assets/modelos/avatar/referencias/peinados/`: generados a partir de descripciones propias con Tripo3D, en un plan de pago (2026-12-01).
 - **Armaduras, trajes, rig y pruebas** de `assets/modelos/avatar/referencias/armaduras/` y `rig_tripo/`: modelos generados por el autor con Tripo3D en un plan de pago, y capturas y guiones propios; CC BY-SA 4.0. `referencias/muestra-piel-foto/` es un prototipo propio sobre las pieles, ojos y pestañas CC0 de MakeHuman de la tabla de abajo.
+- **Humanos y lote de ropa originales** de `assets/modelos/avatar/referencias/humanos/`: modelos detallados generados por el autor con Tripo3D en un plan de pago; propios, CC BY-SA 4.0.
 
 Para reutilizarlos hay que dar crédito, indicar los cambios y compartir lo derivado con la misma licencia. Crédito sugerido:
 
