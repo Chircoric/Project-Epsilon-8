@@ -121,6 +121,11 @@ struct ModelPart {
     bool furCover = false;  // piel censurada que ya tapa el pelaje: quien la dibuje con sus capas pone MeshInstance::furCovered
     bool soft = false;      // se funde por el alfa de su textura (MeshInstance::soft)
     bool blink = false;     // lleva el cierre de los parpados en v2 (MeshInstance::blinkSeed)
+    bool livingEye = false; // el ojo vivo: se mueve solo (MeshInstance::eyeSeed)
+    // Del ojo vivo (mesh.hlsl, ShadeLivingEye): pupila (0 redonda, 1 ranura, 2 barra), tamano del iris y tapetum, que van a
+    // MeshInstance::surfaceC.yzw; y el tono del blanco, a surfaceA.yzw.
+    Color eyeShape{0, 1, 0, 0};
+    Color eyeSclera{1, 1, 1, 1};
     // Pelaje de un hibrido (mesh.hlsl): x = 1 capa de hebras, 2 capa con mapa de color (en bake, sobre la UV), 3 tira de pelo
     // (solo la humedad); y = altura de la capa (0 la base, 1 la punta); z = repeticiones de la hebra por unidad de UV;
     // w = humedad (0 seco, 1 empapado), que pone quien dibuja. Va a MeshInstance::surfaceC. x = 0: nada.

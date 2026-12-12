@@ -441,6 +441,11 @@ int Run(Options options) {
                     }
                 const TextureId eye = load("ojos/ojo.png");
                 if (eye != kNoTexture) backend.SetTextureMaps(eye, kNoTexture, load("ojos/ojo_orm.png"));  // el brillo: el ojo esta mojado
+                // El ojo vivo: la esclerotica, el iris en el hueco del relieve y el ORM que marca el material (mesh.hlsl).
+                if (const TextureId sclera = load("ojos/ojo_esclerotica.png"); sclera != kNoTexture) {
+                    backend.SetTextureMaps(sclera, load("ojos/ojo_iris.png"), load("ojos/ojo_vivo_orm.png"));
+                    SetAvatarLivingEyeTexture(sclera);
+                }
                 SetAvatarEyeTextures(eye, {load("ojos/pestanas_1.png"), load("ojos/pestanas_2.png"), load("ojos/pestanas_3.png"), load("ojos/pestanas_4.png")});
                 std::array<TextureId, kAvatarBrowStyles> brows{};
                 for (int i = 0; i < kAvatarBrowStyles; ++i) brows[static_cast<std::size_t>(i)] = load("ojos/cejas_" + std::to_string(i + 1) + ".png");
@@ -648,6 +653,8 @@ int Run(Options options) {
             ModelRef swatchModel;
             std::uint64_t swatchKey = 0;
             std::optional<float> avatarTurn;  // pruebas ("sinropa ... grados"): giro fijo de la figura del editor, rad
+            std::string avatarPosture;  // pruebas ("postura"): el tripulante del editor, posado
+            float avatarPostureDegrees = 0.0f;
             float avatarZoom = 1.0f, avatarFocus = 0.0f;  // pruebas ("enfoque"): acercar la vista del editor
             // El editor de tarjetas de pelo (FurCards.h): la camara de la vista del editor la ultima vez que se pinto, para apuntar.
             Vec3f pickFeet{0, 0, 1};
@@ -1291,6 +1298,11 @@ int Run(Options options) {
                 applyLook(look);
                 return "Aspecto: " + EncodeLook(ui.settings.look);
             });
+            engine.Commands().Add("postura", "pruebas: postura <rodillas | sentado | agachado | zancada | cadera | brazos | codos | cintura | cabeza | no> [grados]: posa al tripulante del editor", [&](const CommandRegistry::Args& args) -> std::string {
+                avatarPosture = args.empty() || args[0] == "no" ? "" : args[0];
+                avatarPostureDegrees = args.size() > 1 ? static_cast<float>(std::atof(args[1].c_str())) : 0.0f;
+                return avatarPosture.empty() ? "Postura: de pie" : "Postura: " + avatarPosture;
+            });
             engine.Commands().Add("raza", "raza de tu aspecto: raza <0-12> [genero 0-100] [ropa 0-6] (0 humana; las demas, en el orden del editor)", [&](const CommandRegistry::Args& args) -> std::string {
                 AvatarLook look = ui.settings.look;
                 if (!args.empty()) look.race = static_cast<AvatarRace>(std::clamp(std::atoi(args[0].c_str()), 0, static_cast<int>(AvatarRace::Count) - 1));
@@ -1338,6 +1350,25 @@ int Run(Options options) {
                 const bool fixed = !args.empty() && args[0] != "no";
                 ForceBlink(fixed ? std::clamp(static_cast<float>(std::atof(args[0].c_str())), 0.0f, 1.0f) : -1.0f);
                 return fixed ? "Parpados fijos" : "Parpadeo normal";
+            });
+            engine.Commands().Add("mirada", "pruebas: mirada <grados a los lados> <grados arriba> | camara | no: fija la mirada del ojo vivo de todos (+ hacia +X de la malla); camara, a quien mira; no, sola", [&](const CommandRegistry::Args& args) -> std::string {
+                constexpr float kDeg = 0.0174533f;
+                if (args.empty() || args[0] == "no") {
+                    ForceGaze(true, false, 0.0f, 0.0f);
+                    return "Mirada sola";
+                }
+                if (args[0] == "camara") {
+                    ForceGaze(false, true, 0.0f, 0.0f);
+                    return "Mirada a la camara";
+                }
+                const float yaw = static_cast<float>(std::atof(args[0].c_str())), pitch = args.size() > 1 ? static_cast<float>(std::atof(args[1].c_str())) : 0.0f;
+                ForceGaze(false, false, std::clamp(yaw, -40.0f, 40.0f) * kDeg, std::clamp(pitch, -30.0f, 30.0f) * kDeg);
+                return "Mirada fija";
+            });
+            engine.Commands().Add("pupila", "pruebas: pupila <0-1 | no>: fija la pupila del ojo vivo de todos (0 cerrada, 1 abierta); no, la pone la luz", [&](const CommandRegistry::Args& args) -> std::string {
+                const bool fixed = !args.empty() && args[0] != "no";
+                ForcePupil(fixed ? std::clamp(static_cast<float>(std::atof(args[0].c_str())), 0.0f, 1.0f) : -1.0f);
+                return fixed ? "Pupila fija" : "Pupila con la luz";
             });
             engine.Commands().Add("humedad", "pelaje de los hibridos: humedad <0-1> [ya] (0 seco, 1 empapado; llega poco a poco, o de golpe con ya)", [&](const CommandRegistry::Args& args) -> std::string {
                 if (!args.empty()) SetAvatarWetness(static_cast<float>(std::atof(args[0].c_str())), args.size() > 1 && args[1] == "ya");
@@ -2765,6 +2796,10 @@ int Run(Options options) {
                                                         card.id == FurCardEdit().selected});
                         }
                     }
+                    a.bones.clear();
+                    if (!avatarPosture.empty()) {
+                        if (const auto rig = CurrentAvatarRig(); rig && rig->hasMotion) a.bones = AvatarTestPalette(rig->motion.skeleton, avatarPosture, avatarPostureDegrees);
+                    }
                     std::uint32_t id = 1;
                     // De cerca van todas las capas de pelaje (salvo que la orden «capaspelo» diga otra cosa); con mechones, la mitad.
                     const bool tufted = std::any_of(shown->parts.begin(), shown->parts.end(), [](const ModelPart& p) { return IsFurTuftCoat(p.coat) && p.coatMix.b < 63.5f; });  // el de textura, siempre con todas
@@ -2793,12 +2828,18 @@ int Run(Options options) {
                             // Opaco: el modo glow suma luz pero no deja alfa, y la vista se pega sobre la interfaz.
                             // La transparencia del holograma la pone el panel al pegar la imagen.
                         }
+                        mi.boneCount = static_cast<std::uint32_t>(a.bones.size());  // todas las piezas comparten la paleta (boneFirst 0)
                         mi.id = id++;
                         mi.mesh = part.mesh;
                         mi.texture = part.texture;
                         mi.soft = part.soft;
                         mi.furCovered = part.furCover && FurLayersFor(1.0e4f) >= kFurLayers / 2;
                         mi.blinkSeed = part.blink ? 1.0f : 0.0f;
+                        mi.eyeSeed = part.livingEye ? 1.0f : 0.0f;
+                        if (part.livingEye) {
+                            mi.surfaceA = {0.0f, part.eyeSclera.r, part.eyeSclera.g, part.eyeSclera.b};
+                            mi.surfaceC = {0.0f, part.eyeShape.r, part.eyeShape.g, part.eyeShape.b};
+                        }
                         if (part.coat.r > 0.0f) {
                             // Pelaje: su mapa de color va en el hueco del horneado, y la humedad de ahora.
                             mi.bake = part.bake;

@@ -459,6 +459,11 @@ void GameLayer::DrawModel(const FrameContext& c, FramePacket& out, const ModelAs
         // El pelaje tapa la censura mientras se ve al menos la mitad de sus capas; de lejos, el desenfoque.
         m.furCovered = p.furCover && FurLayersFor(c.camera.FocalPx() / std::max(Length(at) / kMetre, 0.05f)) >= kFurLayers / 2;
         m.blinkSeed = p.blink ? static_cast<float>(id) : 0.0f;  // cada persona, su parpadeo
+        m.eyeSeed = p.livingEye ? static_cast<float>(id) : 0.0f;  // y su mirada, con la misma semilla
+        if (p.livingEye) {
+            m.surfaceA = {0.0f, p.eyeSclera.r, p.eyeSclera.g, p.eyeSclera.b};
+            m.surfaceC = {0.0f, p.eyeShape.r, p.eyeShape.g, p.eyeShape.b};
+        }
         m.bake = surfaceDetail_ ? p.bake : 0;
         if (p.coat.r > 0.0f) {
             // Pelaje: el hueco del horneado lleva el mapa de color de la raza (con cualquier calidad), y la humedad de ahora.

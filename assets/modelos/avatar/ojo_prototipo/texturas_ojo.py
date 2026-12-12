@@ -204,5 +204,23 @@ def escribir(carpeta=AQUI):
     print("texturas del ojo escritas en", carpeta)
 
 
+def juego(carpeta):
+    """Las del juego (game/assets/modelos/ojos; mesh.hlsl, material «ojo vivo»):
+    ojo_iris.png: R gris del iris, G zona central, B altura, A fibras claras (la mascara de iris()).
+    ojo_esclerotica.png: la esclerotica equirrectangular, a 2048 x 1024.
+    ojo_vivo_orm.png: liso; su alfa (0,60) es lo que marca el material en mesh.hlsl."""
+    g, m = iris()
+    png(os.path.join(carpeta, "ojo_iris.png"), np.concatenate([g[..., None], m], axis=2))
+    png(os.path.join(carpeta, "ojo_esclerotica.png"), esclerotica())
+    orm = np.zeros((4, 4, 4))
+    orm[..., 0], orm[..., 1], orm[..., 3] = 1.0, 0.05, 0.60
+    png(os.path.join(carpeta, "ojo_vivo_orm.png"), orm)
+    print("texturas del juego escritas en", carpeta)
+
+
 if __name__ == "__main__":
-    escribir()
+    import sys
+    if "--juego" in sys.argv:
+        juego(sys.argv[sys.argv.index("--juego") + 1])
+    else:
+        escribir()

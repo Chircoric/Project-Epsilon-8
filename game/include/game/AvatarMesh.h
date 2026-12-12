@@ -60,6 +60,10 @@ bool ParseAvatarRig(const std::string& bytes, AvatarRig& out, std::string* error
 // Pone en cada pieza los pesos de rig (por nombre). Una pieza cuyos vertices no coinciden se deja sin piel y se cuenta en error.
 // Devuelve cuantas piezas recibieron piel.
 int AttachAvatarMotion(AvatarRig& avatar, eps::RigFile rig, std::string* error = nullptr);
+// Pruebas (orden «postura»): la paleta de piel de una postura fija del avatar, para ver como se dobla en el juego. posture:
+// rodillas, sentado, agachado, zancada, cadera, brazos, codos, cintura o cabeza; degrees, el angulo principal (0: el suyo).
+// Vacia si no la conoce.
+std::vector<eps::BoneMatrix> AvatarTestPalette(const eps::Skeleton& skeleton, const std::string& posture, float degrees);
 
 // El que usan los modelos del juego; nulo = los tripulantes se dibujan con cajas.
 void SetAvatarRig(std::shared_ptr<const AvatarRig> rig);
@@ -240,6 +244,23 @@ std::vector<std::uint8_t> MakeFurGrooveImage();
 inline constexpr float kEyeTextureMean = 0.72f;
 void SetAvatarEyeTextures(eps::TextureId eye, const std::array<eps::TextureId, 4>& lashes);
 eps::TextureId AvatarEyeTexture();
+// El ojo vivo (docs/diseno-ojos.md): la esclerotica (ojo_esclerotica.png) con el iris en el hueco del relieve (ojo_iris.png) y
+// el alfa 0,60 en el del ORM (ojo_vivo_orm.png), que mesh.hlsl toma por este material. 0: sin el, el ojo de MakeHuman.
+void SetAvatarLivingEyeTexture(eps::TextureId eye);
+eps::TextureId AvatarLivingEyeTexture();
+// El globo del ojo vivo, uno por lado, ajustado a una malla con los dos globos ya mezclada (GameModels.cpp: «ojos» de MakeHuman
+// o «globo_<raza>»): con la cornea abombada y, en sus coordenadas, el marco del ojo que lee mesh.hlsl (ShadeLivingEye). Los
+// huesos, del vertice mas cercano de la malla vieja. restAxis (la retina vieja de la raza): hacia su centro mira cada ojo en
+// reposo; sin ella, de frente. irisScale: el iris y la cornea, mas grandes (los animales apenas ensenan blanco). Vacio si la
+// malla no da dos esferas.
+eps::MeshData BuildLivingEyes(const eps::MeshData& eyes, const eps::MeshData* restAxis = nullptr, float irisScale = 1.0f);
+// Lo propio del ojo vivo de cada raza (docs/diseno-ojos.md, §8). pupil: 0 redonda, 1 ranura vertical, 2 barra horizontal;
+// tapetum (el brillo de los ojos a contraluz): 0 sin, 1 verde dorado, 2 azul verdoso, 3 rojizo. sclera: el tono del blanco.
+struct LivingEyeLook {
+    float pupil = 0.0f, irisScale = 1.0f, tapetum = 0.0f;
+    eps::Color sclera{1.0f, 1.0f, 1.0f, 1.0f};
+};
+LivingEyeLook LivingEyeFor(AvatarRace race);
 eps::TextureId AvatarLashTexture(int lashes);  // 1..4
 inline constexpr int kAvatarBrowStyles = static_cast<int>(AvatarBrows::Count) - 1;
 void SetAvatarBrowTextures(const std::array<eps::TextureId, kAvatarBrowStyles>& brows);

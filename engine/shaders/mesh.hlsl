@@ -57,6 +57,9 @@ struct VsOut {
     nointerpolation float censorScale : TEXCOORD24;  // radio del desenfoque x distancia, en alturas de imagen
     float backFur : TEXCOORD26;                   // pelaje de textura: 1 en la espalda, con el pelo como el de las mejillas
     float strandLength : TEXCOORD25;              // en una capa de pelaje, el largo de la hebra (m de la malla); si no, 0
+    // Los ejes X y Z de la malla en la vista, con los huesos: el ojo vivo (ShadeLivingEye) los usa como su marco.
+    float3 axisX : TEXCOORD27;
+    float3 axisZ : TEXCOORD28;
 };
 
 // Hundimiento de un crater en un punto: un cuenco hondo y un labio levantado alrededor, como el de
@@ -126,9 +129,10 @@ VsOut VSMesh(VsIn i) {
     // Es la media de las matrices de los huesos del vertice, ponderada: mueve el punto y la normal. En reposo todas son la identidad.
     const float block = asfloat(gInstances.Load(base + 92));
     const float field = asfloat(gInstances.Load(base + 124));
+    float3 axisX = float3(1, 0, 0), axisZ = float3(0, 0, 1);
     if (field < 0.0 && dot(i.weights, float4(1, 1, 1, 1)) > 0.0) {
         const uint at = (uint)block * kStride;
-        float3 skinned = float3(0, 0, 0), skinnedNormal = float3(0, 0, 0);
+        float3 skinned = float3(0, 0, 0), skinnedNormal = float3(0, 0, 0), skinnedX = float3(0, 0, 0), skinnedZ = float3(0, 0, 0);
         [unroll] for (uint k = 0; k < 4; ++k) {
             const float w = i.weights[k];
             if (w <= 0.0) continue;
@@ -138,9 +142,13 @@ VsOut VSMesh(VsIn i) {
             const float4 r2 = asfloat(gInstances.Load4(o + 32));
             skinned += w * float3(dot(r0.xyz, local) + r0.w, dot(r1.xyz, local) + r1.w, dot(r2.xyz, local) + r2.w);
             skinnedNormal += w * float3(dot(r0.xyz, i.normal), dot(r1.xyz, i.normal), dot(r2.xyz, i.normal));
+            skinnedX += w * float3(r0.x, r1.x, r2.x);
+            skinnedZ += w * float3(r0.z, r1.z, r2.z);
         }
         local = skinned;
         i.normal = normalize(skinnedNormal);
+        axisX = skinnedX;
+        axisZ = skinnedZ;
     }
     const uint craters = field > 0.0 ? (uint)field : 0;
     float4 c[4] = {float4(0, 0, 0, 0), float4(0, 0, 0, 0), float4(0, 0, 0, 0), float4(0, 0, 0, 0)};
@@ -182,6 +190,8 @@ VsOut VSMesh(VsIn i) {
     o.craterInfo3 = ci[3];
     o.position = mul(uProjection, float4(viewPosition, 1.0));
     o.normal = RotateByQuat(rotation, normal);
+    o.axisX = RotateByQuat(rotation, axisX);
+    o.axisZ = RotateByQuat(rotation, axisZ);
     o.viewPosition = viewPosition;
     o.uv = i.uv;
     o.uv2 = uv2;
@@ -541,6 +551,174 @@ float CellHash(float2 cell) { return frac(sin(dot(cell, float2(127.1, 311.7))) *
 // textura (AvatarMesh.h, kStrandsPerTile). En la cabeza el atlas es mas denso y la hebra algo mas fina: da igual aqui.
 static const float kStrandKm = 0.10 / 72.0 * 0.001;
 
+// Ojo vivo (GameModels.cpp, BuildLivingEyes; docs/diseno-ojos.md). La malla es el globo con la cornea abombada y trae su
+// propio marco: uv = (x, y) y uv2.x = z del punto en radios del globo (x hacia la nariz, y arriba, z delante); el signo de
+// uv2.y dice de que lado es (+1, la nariz hacia +X de la malla). Las medidas, en radios del globo, son las del prototipo de
+// Blender (ojo_prototipo/prototipo_ojo.py, globo de 15,8 mm).
+static const float kEyeIris = 0.4172;     // radio del iris
+static const float kEyeLimbus = 0.4362;   // donde la cornea se junta con la esclerotica
+static const float kEyeCorneaR = 0.5689;  // radio de la esfera de la cornea
+static const float kEyeIrisRoot = 0.8835; // z de la raiz del iris (el iris es un cono bajo: la pupila va mas adelante)
+static const float kEyeIrisRise = 0.0284; // lo que sube el iris de la raiz a la pupila
+static const float kEyePupilTex = 0.30;   // radio de la pupila en ojo_iris.png (texturas_ojo.py, PUPILA)
+static const float kEyeTextureMean = 0.72;
+
+// Color de la esclerotica (ojo_esclerotica.png, equirrectangular: u, el angulo alrededor desde la sien; v, desde el frente).
+float3 EyeSclera(float3 d) {
+    d = normalize(d);
+    const float u = frac(atan2(d.y, -d.x) / 6.2831853), v = acos(clamp(d.z, -1.0, 1.0)) / 3.1415927;
+    float2 du = float2(ddx(u), ddy(u));
+    du -= round(du);  // la costura de la sien
+    return gTexture.SampleGrad(gSampler, float2(u, v), float2(du.x, ddx(v)), float2(du.y, ddy(v))).rgb;
+}
+
+// Primer corte de la recta o + t d (d unitario) con una esfera; 1e9 si no la toca. t puede ser negativo (hacia la camara).
+float EyeHit(float3 o, float3 d, float3 centre, float radius) {
+    const float3 oc = o - centre;
+    const float b = dot(oc, d), c = dot(oc, oc) - radius * radius, disc = b * b - c;
+    return disc < 0.0 ? 1e9 : -b - sqrt(disc);
+}
+
+// La luz que llega al ojo (estrella, ambiente y lamparas cercanas), para la pupila.
+float EyeIlluminance(VsOut i, float3 F) {
+    const float3 luma = float3(0.2126, 0.7152, 0.0722);
+    float e = dot(i.ambientColor, luma) * 2.0 + dot(i.lightColor, luma) * saturate(dot(F, i.light) + 0.3);
+    const uint lamps = (uint)uLampInfo.x;
+    for (uint k = 0; k < lamps && k < kMaxPointLights; ++k) {
+        const float3 toLamp = uLampPosition[k].xyz - i.viewPosition;
+        const float d = length(toLamp), reach = uLampPosition[k].w;
+        if (d >= reach) continue;
+        const float edge = 1.0 - d / reach, closeness = d / (reach * 0.18);
+        e += dot(uLampColor[k].rgb, luma) * edge * edge / (1.0 + closeness * closeness) * saturate(dot(F, toLamp / max(d, 1e-9)) + 0.3);
+    }
+    return e;
+}
+
+// Lo que se ve en un pixel del ojo: el color de debajo de la cornea (con la refraccion hasta el iris), la normal de la superficie
+// (cornea lisa o esclerotica mojada), su rugosidad y la oclusion de los parpados. irisTone: el color del iris del aspecto.
+// La vida (fase 3; EyeGaze en Models.cpp, por surfaceB): el ojo gira en su cuenca. La malla no se mueve: el globo es una esfera y
+// solo la cornea cambia de sitio, asi que el ojo girado se traza a lo largo del rayo de la vista que pasa por este pixel (esfera y
+// cornea en el marco del ojo girado). La pupila se cierra con la luz.
+void ShadeLivingEye(VsOut i, float3 toEye, float3 irisTone, out float3 albedo, inout float3 n, out float rough, out float occlusion) {
+    const float3 L = float3(i.uv.x, i.uv.y, i.uv2.x);
+    const float side = i.uv2.y < 0.0 ? -1.0 : 1.0;
+    // Hacia donde mira en reposo (BuildLivingEyes): |v2| = 1 + a + 128 b, con a y b los grados de giro hacia la nariz e
+    // inclinacion mas 64. Las razas con los ojos a los lados miran algo hacia fuera.
+    const float packed = round(abs(i.uv2.y)) - 1.0;
+    const float restYaw = (packed - 128.0 * floor(packed / 128.0) - 64.0) * 0.0174533, restPitch = (floor(packed / 128.0) - 64.0) * 0.0174533;
+    const float3 rest = packed < 0.5 ? float3(0.0, 0.0, 1.0) : float3(sin(restYaw) * cos(restPitch), sin(restPitch), cos(restYaw) * cos(restPitch));
+    // Lo propio de la raza (LivingEyeFor): pupila (surfC.y: 0 redonda, 1 ranura, 2 barra), tamano del iris (surfC.z, 1 el
+    // humano), tapetum (surfC.w) y tono del blanco (surfA.yzw; todo 0, sin datos: blanco).
+    const float irisScale = i.surfC.z >= 0.5 ? i.surfC.z : 1.0;
+    const float kIris = kEyeIris * irisScale, kLimbus = kEyeLimbus * irisScale, kCorneaR = kEyeCorneaR * irisScale;
+    const float kIrisRoot = sqrt(1.0 - kIris * kIris) - (sqrt(1.0 - kEyeIris * kEyeIris) - kEyeIrisRoot);
+    const float pupilShape = i.surfC.y, tapetum = i.surfC.w;
+    const float3 scleraTint = dot(i.surfA.yzw, float3(1.0, 1.0, 1.0)) > 0.0 ? i.surfA.yzw : float3(1.0, 1.0, 1.0);
+    const float3 F = normalize(i.axisZ);
+    const float3 Xm = normalize(i.axisX - F * dot(i.axisX, F));
+    const float3 X = Xm * side, Y = cross(Xm, F);  // y local = arriba (la malla tiene -Y arriba)
+    const float3 V = -toEye;
+    const float3 Vl = float3(dot(V, X), dot(V, Y), dot(V, F));
+    // Hacia donde mira: la camara (attention, surfB.w; la direccion desde este pixel vale para todo el ojo, y cada ojo la suya,
+    // asi que convergen solos), hasta 30 grados de su reposo, o su reposo; y encima el desvio de la sacada (surfB.xy; el giro va
+    // hacia +X de la malla, que en este ojo es la x local por side).
+    float3 toCam = -Vl;
+    const float limit = 0.866;  // cos 30
+    const float towardCam = dot(toCam, rest);
+    if (towardCam < limit) {
+        const float3 lateral = toCam - rest * towardCam;
+        toCam = rest * limit + (dot(lateral, lateral) > 1e-10 ? normalize(lateral) : float3(0.0, 0.0, 0.0)) * 0.5;
+    }
+    const float3 base = normalize(lerp(rest, normalize(toCam), saturate(i.surfB.w)));
+    const float yaw = atan2(base.x, base.z) + i.surfB.x * side, pitch = asin(clamp(base.y, -1.0, 1.0)) + i.surfB.y;
+    const float3 Zg = float3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch));
+    const float3 Xg = normalize(cross(float3(0.0, 1.0, 0.0), Zg)), Yg = cross(Zg, Xg);
+    // Al marco del ojo girado: el punto de la malla, el rayo y la luz.
+    const float3 Lg = float3(dot(L, Xg), dot(L, Yg), dot(L, Zg));
+    const float3 Vg = normalize(float3(dot(Vl, Xg), dot(Vl, Yg), dot(Vl, Zg)));
+    // La superficie de verdad: el primer corte del rayo con el globo o, por delante del limbo, con la cornea.
+    const float corneaZ0 = sqrt(1.0 - kLimbus * kLimbus) - sqrt(kCorneaR * kCorneaR - kLimbus * kLimbus);
+    const float limbusZ = sqrt(1.0 - kLimbus * kLimbus);
+    const float tSphere = EyeHit(Lg, Vg, float3(0.0, 0.0, 0.0), 1.0);
+    const float tCornea = EyeHit(Lg, Vg, float3(0.0, 0.0, corneaZ0), kCorneaR);
+    float t = tSphere < 1e8 ? tSphere : 0.0;
+    if (tCornea < 1e8 && (Lg + Vg * tCornea).z > limbusZ - 0.01) t = min(t, tCornea);
+    const float3 P = Lg + Vg * clamp(t, -0.3, 1.0);  // en las ventanas de las razas (BuildLivingEyes), el globo va hasta medio radio detras
+    const float rho = length(P.xy);
+    const bool front = P.z > 0.0;
+    const float cornea = front ? 1.0 - smoothstep(kLimbus - 0.03, kLimbus + 0.01, rho) : 0.0;
+    const float3 nSphere = normalize(P), nCornea = normalize(P - float3(0.0, 0.0, corneaZ0));
+    const float3 ng = normalize(lerp(nSphere, nCornea, cornea));
+    const float3 nl = Xg * ng.x + Yg * ng.y + Zg * ng.z;
+    n = normalize(X * nl.x + Y * nl.y + F * nl.z);
+    float3 under = EyeSclera(P) * scleraTint;
+    if (front && rho < kLimbus + 0.02) {
+        // El rayo de la vista se dobla en la cornea (indice 1,376) y baja hasta el iris: el iris se ve hundido y, de lado, la
+        // pupila ovalada y corrida. Dos pasos: al plano de la raiz y, desde ahi, a la altura del cono en ese radio.
+        const float3 Rl = refract(Vg, nCornea, 1.0 / 1.376);
+        const float down = min(Rl.z, -0.05);
+        float s = max((kIrisRoot + 0.5 * kEyeIrisRise - P.z) / down, 0.0);
+        float2 hit = P.xy + Rl.xy * s;
+        // La pupila (radio en el iris): fijada por la orden «pupila» (surfB.z = 1 + 0..1) o por la luz que le llega, de
+        // 0,46 a oscuras a 0,20 a pleno sol (sin adaptacion: cambia al momento).
+        const float lux = EyeIlluminance(i, normalize(X * Zg.x + Y * Zg.y + F * Zg.z));
+        const float pupil = i.surfB.z >= 1.0 ? lerp(0.18, 0.50, saturate(i.surfB.z - 1.0)) : lerp(0.46, 0.20, smoothstep(0.05, 1.6, lux));
+        float r = length(hit) / kIris;
+        s = max((kIrisRoot + kEyeIrisRise * saturate((1.0 - r) / (1.0 - pupil)) - P.z) / down, 0.0);
+        hit = P.xy + Rl.xy * s;
+        r = length(hit) / kIris;
+        // La imagen del iris: su borde es la raiz (r = 1); la pupila de la imagen se estira a la de ahora. Con una pupila que no es
+        // redonda, la imagen entera va de la pupila de la imagen hacia fuera (su pupila redonda no asoma) y la forma se dibuja aparte.
+        const bool roundPupil = pupilShape < 0.5;
+        const float rTex = !roundPupil ? kEyePupilTex + r * (1.0 - kEyePupilTex)
+                         : r < pupil ? r * kEyePupilTex / pupil : kEyePupilTex + (r - pupil) / (1.0 - pupil) * (1.0 - kEyePupilTex);
+        const float2 dir = r > 1e-5 ? hit / (r * kIris) : float2(0.0, 0.0);
+        const float2 tuv = float2(0.5 + 0.5 * dir.x * rTex, 0.5 - 0.5 * dir.y * rTex);
+        const float4 m = gNormalMap.SampleGrad(gNormalSampler, tuv, ddx(tuv), ddy(tuv));
+        // Dos tonos: el de fuera es el del aspecto; el collar de dentro, mas calido y claro (como en el prototipo).
+        const float3 inner = irisTone * float3(1.28, 1.08, 0.82) + float3(0.030, 0.018, 0.002);
+        float3 iris = lerp(irisTone, inner, m.g) * (m.r / kEyeTextureMean);
+        iris = iris / max(1.0 - 0.40 * m.a, 0.2);                 // las fibras claras
+        iris *= 0.72 + 0.28 * m.b;                                // lo hondo de las criptas, en sombra
+        // Caustica: la cornea junta la luz en el lado del iris contrario a la estrella.
+        const float3 Lv = float3(dot(i.light, X), dot(i.light, Y), dot(i.light, F));
+        const float3 Ll = float3(dot(Lv, Xg), dot(Lv, Yg), dot(Lv, Zg));
+        const float2 away = length(Ll.xy) > 1e-4 ? -normalize(Ll.xy) : float2(0.0, 0.0);
+        iris *= 0.85 + 0.55 * saturate(dot(away, dir * r)) * saturate(Ll.z + 0.3);
+        // La pupila: redonda; en ranura vertical (gato, zorro, reptiles), que de noche se abre casi a un circulo; o en barra
+        // horizontal (ciervo). open: de 0 (cerrada) a 1 (abierta), de la misma pupila redonda.
+        float pupilMask;
+        if (roundPupil) pupilMask = 1.0 - smoothstep(pupil - 0.025, pupil + 0.01, r);
+        else {
+            const float open = saturate((pupil - 0.18) / 0.32);
+            const float2 halfAxes = pupilShape < 1.5 ? float2(lerp(0.05, 0.55, open * open), lerp(0.88, 0.62, open))
+                                                 : float2(lerp(0.70, 0.62, open), lerp(0.10, 0.45, open));
+            const float e = length((dir * r) / halfAxes);
+            const float w = 0.03 / min(halfAxes.x, halfAxes.y);
+            pupilMask = 1.0 - smoothstep(1.0 - w, 1.0 + w, e);
+        }
+        // Lo de dentro: negro o, con tapetum, el brillo de la retina devuelto hacia la luz cuando la luz llega de cerca de quien
+        // mira (como al mirar a un gato con una linterna).
+        float3 inside = float3(0.006, 0.004, 0.004);
+        if (tapetum > 0.5) {
+            const float3 shine = tapetum < 1.5 ? float3(0.55, 0.75, 0.25) : tapetum < 2.5 ? float3(0.25, 0.65, 0.70) : float3(0.85, 0.30, 0.12);
+            const float retro = pow(saturate(dot(i.light, toEye)), 8.0);
+            inside += shine * (0.06 + 0.9 * retro);
+        }
+        iris = lerp(iris, inside, pupilMask);
+        // El limbo: el iris se funde en la esclerotica en una franja corta (la sombra la trae la imagen).
+        const float irisAmt = 1.0 - smoothstep(0.97, 1.05, r);
+        under = lerp(under, iris, irisAmt);
+    }
+    albedo = under;
+    rough = lerp(0.12, 0.035, cornea);  // la esclerotica tambien va mojada, pero no tan lisa
+    // Los parpados (quietos con la cabeza: en el marco sin girar): el de arriba tapa la luz de la parte alta (sombra ancha), los
+    // lagrimales y el de abajo, menos.
+    occlusion = 1.0 - 0.60 * smoothstep(0.02, 0.50, L.y) - 0.50 * smoothstep(0.35, 0.80, abs(L.x)) - 0.22 * smoothstep(0.35, 0.75, -L.y);
+    occlusion = max(occlusion, 0.2);
+    albedo *= lerp(0.55, 1.0, occlusion);  // las lamparas del interior no hacen sombra: el contacto, aqui
+}
+
 // cut: el alfa por debajo del cual el pixel no se pinta. soft: devuelve el alfa de la textura para fundirse.
 float4 ShadeMesh(VsOut i, bool front, float cut, bool soft) {
     // Pelaje (ModelPart::coat): la textura es la de hebras, repetida z veces por unidad de UV. Mojado, las hebras se juntan
@@ -833,10 +1011,10 @@ float4 ShadeMesh(VsOut i, bool front, float cut, bool soft) {
     const float3 orm = ormTexel.rgb;
     // El alfa del mapa ORM marca dos materiales del tripulante. Por debajo de 0,25, piel: sin desgaste de
     // chapa, sin pasar de un albedo creible y con la luz que se cuela bajo ella en el borde de la sombra.
-    // De 0,25 a 0,75, ojo mojado: sin desgaste y con su reflejo propio (abajo).
+    // De 0,25 a 0,75, ojo mojado: sin desgaste y con su reflejo propio (abajo); de 0,55 a 0,75, el ojo vivo (ShadeLivingEye; ojo_orm.png, el de MakeHuman, lleva 0,50).
     // De 0,75 a 0,88, pelaje por capas (la hebra sigue la gravedad sobre la piel); de 0,88 a 0,97, tira de pelo
     // (la hebra va a lo largo de la V de su imagen). Las dos con brillo de hebra (HairShine), sin desgaste de chapa.
-    const bool skin = ormTexel.a < 0.25, wet = ormTexel.a >= 0.25 && ormTexel.a < 0.75;
+    const bool skin = ormTexel.a < 0.25, wet = ormTexel.a >= 0.25 && ormTexel.a < 0.75, livingEye = ormTexel.a >= 0.55 && ormTexel.a < 0.75;
     const bool cardHair = ormTexel.a >= 0.88 && ormTexel.a < 0.97, hair = ormTexel.a >= 0.75 && ormTexel.a < 0.97;
     const float3 dp1 = ddx(i.viewPosition), dp2 = ddy(i.viewPosition);
     const float2 duv1 = ddx(i.uv), duv2 = ddy(i.uv);
@@ -937,6 +1115,10 @@ float4 ShadeMesh(VsOut i, bool front, float cut, bool soft) {
     rough = lerp(rough, 0.32, chips);
     metal = lerp(metal, 1.0, chips);
     albedo *= lerp(0.78, 1.0, baked.z);
+    if (livingEye) {
+        ShadeLivingEye(i, toEye, i.color.rgb, albedo, n, rough, occlusion);
+        metal = 0.0;
+    }
     if (i.surfA.x > 0.5) AsteroidSurface(i.metres, i.surfA, i.surfB, i.surfC, albedo, rough, metal);
     // Las lamparas del interior no hacen sombra: la oclusion pone el contacto que les falta.
     const float contact = 0.4 + 0.6 * baked.z;

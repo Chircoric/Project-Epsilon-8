@@ -69,6 +69,13 @@ public:
     void Soften() { model_->parts.back().soft = true; }  // la ultima pieza se funde por su alfa
     void FurCover() { model_->parts.back().furCover = true; }  // ModelPart::furCover
     void Blinks() { model_->parts.back().blink = true; }  // la ultima pieza lleva el cierre de los parpados
+    // La ultima pieza es el ojo vivo (ModelPart::livingEye), con lo propio de la raza.
+    void LivingEye(const LivingEyeLook& eye) {
+        ModelPart& p = model_->parts.back();
+        p.livingEye = true;
+        p.eyeShape = Color{eye.pupil, eye.irisScale, eye.tapetum, 0.0f};
+        p.eyeSclera = eye.sclera;
+    }
     // El pelaje de la ultima pieza (ModelPart::coat) y su mapa de color, que va en el hueco del horneado.
     void Coat(const Color& coat, TextureId color, const Color& mix = {}, const Color& mark = {}) {
         model_->parts.back().coat = coat;
@@ -1414,7 +1421,10 @@ ModelRef MakeOrganicAvatar(const MeshUpload& upload, const AvatarRig& rig, const
     }
     const bool ownCards = rig.Find("cards_gola") || rig.Find("cards_mejillas") || rig.Find("cards_cola");
     for (const AvatarPiece& p : pieces) underwear = underwear || p.part.rfind("interior_", 0) == 0 || p.part == "ropa_interior";
+    bool livingEyes = false;  // el ojo vivo ya va en «ojos»: el iris de MakeHuman sobra
     for (const AvatarPiece& piece : pieces) {
+        // El ojo vivo ya va en «ojos» o «globo_<raza>»: el iris de MakeHuman, la retina y la pupila de la raza sobran.
+        if (livingEyes && (piece.part == "iris" || piece.part.rfind("retina_", 0) == 0 || piece.part.rfind("pupila_", 0) == 0)) continue;
         const AvatarRigPart* part = rig.Find(piece.part);
         if (!part || part->indices.empty()) continue;
         // Lo que trae sus formas ya sigue al cuerpo; lo demas se ensancha o se mueve entero.
@@ -1464,6 +1474,20 @@ ModelRef MakeOrganicAvatar(const MeshUpload& upload, const AvatarRig& rig, const
         }
         const Vec3f by = follows ? Vec3f{0, 0, 0} : piece.anchor == AvatarPiece::Anchor::Head ? headShift : piece.anchor == AvatarPiece::Anchor::Hips ? hipShift : Vec3f{0, 0, 0};
         for (MeshVertex& v : mesh.vertices) v.position = v.position + by;
+        if ((piece.part == "ojos" || piece.part.rfind("globo_", 0) == 0) && AvatarLivingEyeTexture()) {
+            // El ojo vivo (docs/diseno-ojos.md): un globo con cornea por lado, ajustado a los de MakeHuman o a los globos de la raza,
+            // con la esclerotica, el iris y la refraccion en mesh.hlsl. Su color es el del iris del aspecto; sin brillo propio. En
+            // las razas, la retina vieja dice hacia donde mira cada ojo y LivingEyeFor, el tamano del iris.
+            MeshData retina;
+            if (piece.part != "ojos")
+                if (const AvatarRigPart* r = rig.Find("retina_" + piece.part.substr(6)); r && !r->indices.empty()) retina = BlendAvatarPart(*r, weights, scale, 1.0f);
+            if (MeshData living = BuildLivingEyes(mesh, retina.vertices.empty() ? nullptr : &retina, LivingEyeFor(look.race).irisScale); !living.vertices.empty()) {
+                const Rgb iris = PaletteColor(AvatarPaint::Eyes, look.eyeColor);
+                pending.push_back({piece.part, std::move(living), Color{iris[0] / 255.0f, iris[1] / 255.0f, iris[2] / 255.0f, 1.0f}, 0.0f, AvatarLivingEyeTexture(), false, 0.0f});
+                livingEyes = true;
+                continue;
+            }
+        }
         if (piece.bareSkin) {
             // Piel a la vista: el backend desenfoca lo que diga el peso de cada vertice (en u2). Las piezas
             // sin pesos (cabeza, manos) tambien se marcan: su color cuenta en la media.
@@ -1529,6 +1553,20 @@ ModelRef MakeOrganicAvatar(const MeshUpload& upload, const AvatarRig& rig, const
         const bool furCover = piece.bareSkin && !underwear && furLength > 0.0f && AvatarFurQuality() == FurQuality::Detailed;
         pending.push_back({piece.part, std::move(mesh), color, emissive, texture, blink, furLength, coat, coatColor, atlas});
         pending.back().furCover = furCover;
+    }
+    // Lo de la cabeza que no trae pesos en rig.bin (ojos, pelo, orejas, sombreros) va entero con el hueso de la cabeza; en
+    // reposo no cambia nada.
+    if (const int head = rig.hasMotion ? rig.motion.skeleton.Find("head") : -1; head >= 0) {
+        eps::VertexSkin rigid;
+        rigid.bone[0] = static_cast<std::uint8_t>(head), rigid.weight[0] = 255;
+        for (Pending& p : pending) {
+            if (p.mesh.vertices.empty()) continue;
+            float height = 0.0f;
+            bool skinned = false;
+            for (const MeshVertex& v : p.mesh.vertices) height -= v.position.y, skinned = skinned || v.boneWeights != 0;
+            if (skinned || height / static_cast<float>(p.mesh.vertices.size()) < 1.55f * scale) continue;
+            for (MeshVertex& v : p.mesh.vertices) v.boneIndices = eps::PackBones(rigid), v.boneWeights = eps::PackWeights(rigid);
+        }
     }
     // El cuerpo sale en piezas (cabeza, cuello, torso...) y cada una parte sus vertices en las costuras de la
     // UV; al mezclar las formas, cada copia calcula su normal solo con sus triangulos y la luz cambia de golpe
@@ -2166,6 +2204,7 @@ ModelRef MakeOrganicAvatar(const MeshUpload& upload, const AvatarRig& rig, const
         if (furCover) b.FurCover();
         if (p.texture) b.Paint(p.texture);
         if (p.blink) b.Blinks();
+        if ((p.part == "ojos" || p.part.rfind("globo_", 0) == 0) && p.texture != 0 && p.texture == AvatarLivingEyeTexture()) b.LivingEye(LivingEyeFor(look.race));
         // Las tiras de pelo no llevan capas, pero se mojan como el resto del pelaje (tipo 3).
         const bool cardHair = p.part.rfind("cards_", 0) == 0 || p.part == "pelaje_cards" || p.part.rfind("pelaje_mechones", 0) == 0;
         // Las tiras generadas aqui llevan en la segunda UV la de su raiz: con mapa de zonas, toman su color (tipo 4).

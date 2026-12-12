@@ -6,11 +6,13 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <mutex>
 #include <sstream>
 
@@ -28,6 +30,7 @@ std::shared_ptr<const AvatarRig> currentRig;
 std::atomic<bool> bareTest{false};
 std::atomic<eps::TextureId> skinTextures[kSkinPhotos][static_cast<int>(AvatarWrinkles::Count)]{};
 std::atomic<eps::TextureId> eyeTexture{0};
+std::atomic<eps::TextureId> livingEyeTexture{0};
 std::atomic<int> furQuality{0};
 std::atomic<eps::TextureId> furTexture{0};
 std::atomic<eps::TextureId> leatherTexture{0};
@@ -223,6 +226,8 @@ void SetAvatarEyeTextures(eps::TextureId eye, const std::array<eps::TextureId, 4
     for (int i = 0; i < 4; ++i) lashTextures[i] = lashes[static_cast<std::size_t>(i)];
 }
 eps::TextureId AvatarEyeTexture() { return eyeTexture; }
+void SetAvatarLivingEyeTexture(eps::TextureId eye) { livingEyeTexture = eye; }
+eps::TextureId AvatarLivingEyeTexture() { return livingEyeTexture; }
 eps::TextureId AvatarLashTexture(int lashes) { return lashes >= 1 && lashes <= 4 ? lashTextures[lashes - 1].load() : 0; }
 void SetAvatarBrowTextures(const std::array<eps::TextureId, kAvatarBrowStyles>& brows) {
     for (int i = 0; i < kAvatarBrowStyles; ++i) browTextures[i] = brows[static_cast<std::size_t>(i)];
@@ -306,6 +311,55 @@ MeshData BlendAvatarPart(const AvatarRigPart& part, const std::vector<std::pair<
     }
     mesh.indices = part.indices;
     return mesh;
+}
+
+std::vector<eps::BoneMatrix> AvatarTestPalette(const eps::Skeleton& skeleton, const std::string& posture, float degrees) {
+    using eps::Quatf;
+    using eps::Vec3f;
+    // Giros en ejes de la malla (-Y arriba, mira a +Z), en orden: cada uno sobre el hueso ya movido por los anteriores.
+    struct Turn {
+        std::string bone;
+        Vec3f axis;
+        float degrees;
+    };
+    const Vec3f x{1, 0, 0}, y{0, 1, 0}, z{0, 0, 1};
+    const auto g = [&](float fallback) { return degrees != 0.0f ? degrees : fallback; };
+    std::vector<Turn> turns;
+    const auto leg = [&](const char* side, float thigh, float calf) {
+        turns.push_back({std::string("thigh_") + side, x, thigh});
+        turns.push_back({std::string("calf_") + side, x, -calf});
+    };
+    if (posture == "rodillas") leg("l", 0, g(90)), leg("r", 0, g(90));
+    else if (posture == "sentado") leg("l", g(90), g(90)), leg("r", g(90), g(90));
+    else if (posture == "agachado") turns.push_back({"spine_01", x, -30}), leg("l", 90, g(115)), leg("r", 90, g(115));
+    else if (posture == "zancada") leg("l", g(50), 60), leg("r", -30, 10);
+    else if (posture == "cadera") leg("l", g(90), 90);
+    else if (posture == "brazos" || posture == "codos") {
+        for (const char* side : {"l", "r"}) {
+            const int upper = skeleton.Find(std::string("upperarm_") + side);
+            const float s = upper >= 0 && skeleton.RestWorld()[static_cast<std::size_t>(upper)].Translation().x < 0.0f ? -1.0f : 1.0f;
+            // Como en un cuerpo real, la clavicula sube una sexta parte del giro (el brazo, el resto): el hombro no se aplasta.
+            if (posture == "brazos") turns.push_back({std::string("clavicle_") + side, z, -s * g(120) / 6}), turns.push_back({std::string("upperarm_") + side, z, -s * g(120) * 5 / 6});
+            else turns.push_back({std::string("lowerarm_") + side, x, g(100)});
+        }
+    } else if (posture == "cintura") turns = {{"spine_01", x, -g(45) * 0.5f}, {"spine_03", x, -g(45) * 0.5f}};
+    else if (posture == "cabeza") turns = {{"neck_01", y, g(70) * 0.5f}, {"head", y, g(70) * 0.5f}, {"head", x, -20}};
+    else return {};
+
+    eps::Pose pose = skeleton.RestPose();
+    for (const Turn& t : turns) {
+        const int bone = skeleton.Find(t.bone);
+        if (bone < 0) continue;
+        Quatf parent{};  // giro del padre en la malla, con la pose de ahora
+        for (int p = skeleton.bones[static_cast<std::size_t>(bone)].parent; p >= 0; p = skeleton.bones[static_cast<std::size_t>(p)].parent)
+            parent = pose[static_cast<std::size_t>(p)].rotation * parent;
+        const Quatf turn = Quatf::FromAxisAngle(t.axis, t.degrees * 0.0174532925f);
+        Quatf& local = pose[static_cast<std::size_t>(bone)].rotation;
+        local = parent.Conjugate() * turn * parent * local;
+    }
+    std::vector<eps::BoneMatrix> palette;
+    eps::SkinPalette(skeleton, pose, palette);
+    return palette;
 }
 
 int ApplyHairLocks(MeshData& mesh, const AvatarLook& raw, float scale) {
@@ -1543,6 +1597,205 @@ std::vector<AvatarPiece> AvatarPieces(const AvatarLook& raw) {
     if (look.pack == AvatarPack::Backpack) add("mochila", Of(102, 107, 117), 0.35f, true);
     if (look.pack == AvatarPack::Tanks) add("tanques", trim, 0.35f, true);
     return out;
+}
+
+// El ojo vivo. Las medidas, en radios del globo, las del prototipo de Blender (ojo_prototipo/prototipo_ojo.py) y las mismas que
+// usa mesh.hlsl (kEye*): si se cambian, alli tambien. irisScale agranda el iris y la cornea con el (mesh.hlsl lo lee en surfaceC.z).
+MeshData BuildLivingEyes(const MeshData& old, const MeshData* restAxis, float irisScale) {
+    const double scale = std::clamp(static_cast<double>(irisScale), 0.5, 1.7);
+    const double kLimbus = 0.4362 * scale, kCorneaR = 0.5689 * scale;
+    const double corneaZ0 = std::sqrt(1.0 - kLimbus * kLimbus) - std::sqrt(kCorneaR * kCorneaR - kLimbus * kLimbus);
+    constexpr int kRings = 44, kSegments = 56;
+    // El eje de reposo viaja en v2, junto al lado: |v2| = 1 + a + 128 b, con a y b los grados de giro (hacia la nariz) e
+    // inclinacion (arriba) mas 64. mesh.hlsl lo deshace.
+    const auto pack = [](const Vec3f& rest) {
+        const float yawDeg = std::atan2(rest.x, rest.z) * 57.29578f, pitchDeg = std::asin(std::clamp(rest.y, -1.0f, 1.0f)) * 57.29578f;
+        return 1.0f + std::clamp(std::round(yawDeg + 64.0f), 0.0f, 127.0f) + 128.0f * std::clamp(std::round(pitchDeg + 64.0f), 0.0f, 127.0f);
+    };
+    MeshData out;
+    for (int side = 0; side < 2; ++side) {
+        std::vector<std::uint32_t> mine;
+        for (std::uint32_t i = 0; i < old.vertices.size(); ++i)
+            if ((old.vertices[i].position.x < 0.0f) == (side == 0)) mine.push_back(i);
+        if (mine.size() < 8) return {};
+        // ¿Un globo o una ventana? Los ojos de las razas de Tripo (construir_cuerpos_tripo.py, ojos) no son globos: son casquetes
+        // pegados a la cabeza esculpida, que no tiene cuencas. En un globo todos los puntos quedan lejos de su centro de masas; en
+        // un casquete, no. La ventana se queda como esta y detras va un globo virtual, que mesh.hlsl traza a lo largo del rayo de
+        // la vista (como el ojo girado): el casquete hace de abertura de los parpados.
+        Vec3f centroid{0, 0, 0}, normalSum{0, 0, 0};
+        for (const std::uint32_t i : mine) centroid += old.vertices[i].position, normalSum += old.vertices[i].normal;
+        centroid = centroid * (1.0f / static_cast<float>(mine.size()));
+        float nearest = std::numeric_limits<float>::max(), farthest = 0.0f;
+        for (const std::uint32_t i : mine) {
+            const float d = Length(old.vertices[i].position - centroid);
+            nearest = std::min(nearest, d), farthest = std::max(farthest, d);
+        }
+        if (nearest < 0.6f * farthest) {
+            // Algunos puntos del casquete caen lejos (en el conejo, los rayos del guion dan en la cara o las orejas): se mide con
+            // los que quedan a menos de 2,5 veces la mediana y su anchura sale de la mediana (anillos iguales: la mitad de los
+            // puntos queda dentro de 0,58 del borde).
+            const auto median = [](std::vector<float> v) {
+                std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(v.size() / 2), v.end());
+                return v[v.size() / 2];
+            };
+            std::vector<float> dist;
+            for (const std::uint32_t i : mine) dist.push_back(Length(old.vertices[i].position - centroid));
+            const float cut = 2.5f * median(dist);
+            Vec3f inCentroid{0, 0, 0};
+            normalSum = Vec3f{0, 0, 0};
+            int inliers = 0;
+            for (const std::uint32_t i : mine)
+                if (Length(old.vertices[i].position - centroid) < cut) inCentroid += old.vertices[i].position, normalSum += old.vertices[i].normal, ++inliers;
+            if (inliers > 0) centroid = inCentroid * (1.0f / static_cast<float>(inliers));
+            Vec3f facing = Dot(normalSum, normalSum) > 1e-12f ? Normalize(normalSum) : Vec3f{0.0f, 0.0f, 1.0f};
+            if (facing.z < 0.0f) facing = -facing;  // mira hacia delante (+Z)
+            std::vector<float> planar;
+            for (const std::uint32_t i : mine) {
+                Vec3f v = old.vertices[i].position - centroid;
+                if (Length(v) >= cut) continue;
+                v = v - facing * Dot(v, facing);
+                planar.push_back(Length(v));
+            }
+            const float halfWidth = planar.empty() ? 0.01f : median(planar) / 0.58f;
+            // El globo, algo mas ancho que la ventana y con su frente justo detras de ella.
+            const float radius = 1.1f * halfWidth;
+            const Vec3f centre = centroid - facing * (0.97f * radius);
+            const float nose = centre.x < 0.0f ? 1.0f : -1.0f;
+            const float packed = pack(Normalize(Vec3f{nose * facing.x, -facing.y, facing.z}));
+            if (std::getenv("EPS_OJO_DEPURA")) std::fprintf(stderr, "ventana %d: centro %.4f %.4f %.4f radio %.4f mira %.3f %.3f %.3f\n", side, centre.x, centre.y, centre.z, radius, facing.x, facing.y, facing.z);  // DEPURA
+            std::vector<std::int64_t> remap(old.vertices.size(), -1);
+            for (const std::uint32_t i : mine) {
+                MeshVertex v = old.vertices[i];
+                const Vec3f l = (v.position - centre) * (1.0f / radius);
+                v.u = nose * l.x, v.v = -l.y, v.u2 = l.z, v.v2 = nose * packed;
+                remap[i] = static_cast<std::int64_t>(out.vertices.size());
+                out.vertices.push_back(v);
+            }
+            for (std::size_t t = 0; t + 2 < old.indices.size(); t += 3) {
+                const std::int64_t a = remap[old.indices[t]], b = remap[old.indices[t + 1]], c = remap[old.indices[t + 2]];
+                if (a >= 0 && b >= 0 && c >= 0) out.indices.insert(out.indices.end(), {static_cast<std::uint32_t>(a), static_cast<std::uint32_t>(b), static_cast<std::uint32_t>(c)});
+            }
+            continue;
+        }
+        // La esfera que mejor se ajusta a ese lado (minimos cuadrados: x^2+y^2+z^2 + a x + b y + c z + d = 0).
+        double A[4][5] = {};
+        for (const std::uint32_t i : mine) {
+            const Vec3f& p = old.vertices[i].position;
+            const double row[4] = {p.x, p.y, p.z, 1.0}, rhs = -(double(p.x) * p.x + double(p.y) * p.y + double(p.z) * p.z);
+            for (int r = 0; r < 4; ++r) {
+                for (int c = 0; c < 4; ++c) A[r][c] += row[r] * row[c];
+                A[r][4] += row[r] * rhs;
+            }
+        }
+        for (int c = 0; c < 4; ++c) {
+            int pivot = c;
+            for (int r = c + 1; r < 4; ++r)
+                if (std::abs(A[r][c]) > std::abs(A[pivot][c])) pivot = r;
+            if (std::abs(A[pivot][c]) < 1e-18) return {};
+            for (int k = 0; k < 5; ++k) std::swap(A[c][k], A[pivot][k]);
+            for (int r = 0; r < 4; ++r) {
+                if (r == c) continue;
+                const double f = A[r][c] / A[c][c];
+                for (int k = c; k < 5; ++k) A[r][k] -= f * A[c][k];
+            }
+        }
+        const double a = A[0][4] / A[0][0], b = A[1][4] / A[1][1], c = A[2][4] / A[2][2], d = A[3][4] / A[3][3];
+        const Vec3f centre{static_cast<float>(-a / 2), static_cast<float>(-b / 2), static_cast<float>(-c / 2)};
+        const double r2 = (a * a + b * b + c * c) / 4 - d;
+        if (r2 <= 0.0) return {};
+        const float radius = static_cast<float>(std::sqrt(r2));
+        // x local hacia la nariz (el centro de la cara, x = 0), y arriba (-Y de la malla), z delante (+Z).
+        const float nose = centre.x < 0.0f ? 1.0f : -1.0f;
+        const auto toMesh = [&](const Vec3f& l) { return Vec3f{nose * l.x, -l.y, l.z}; };
+        // Hacia donde mira en reposo: hacia el centro de la retina vieja de ese lado (las razas con los ojos a los lados miran
+        // algo hacia fuera); sin ella, de frente. El ojo se hace en su propio marco (cornea hacia +z) y se gira a ese eje.
+        Vec3f rest{0.0f, 0.0f, 1.0f};
+        if (restAxis) {
+            Vec3f sum{0, 0, 0};
+            int count = 0;
+            for (const MeshVertex& v : restAxis->vertices)
+                if ((v.position.x < 0.0f) == (side == 0)) sum += v.position, ++count;
+            if (count > 0) {
+                const Vec3f a = sum * (1.0f / static_cast<float>(count)) - centre;
+                const Vec3f l{nose * a.x, -a.y, a.z};
+                if (Length(l) > 1e-6f && l.z > 0.3f * Length(l)) rest = Normalize(l);
+            }
+        }
+        const Vec3f ze = rest, xe = Normalize(Cross(Vec3f{0.0f, 1.0f, 0.0f}, ze)), ye = Cross(ze, xe);
+        const auto toLocal = [&](double x, double y, double z) { return xe * static_cast<float>(x) + ye * static_cast<float>(y) + ze * static_cast<float>(z); };
+        const float packed = pack(rest);
+        // La rejilla: anillos desde el frente (mas juntos en la cornea) hasta la nuca del globo.
+        const auto first = static_cast<std::uint32_t>(out.vertices.size());
+        std::vector<Vec3f> local;
+        for (int k = 0; k <= kRings; ++k) {
+            const double theta = 3.14159265358979 * std::pow(static_cast<double>(k) / kRings, 1.6);
+            const double rho = std::sin(theta), zs = std::cos(theta);
+            double z = zs;
+            if (zs > 0.0 && rho < kCorneaR) {
+                // La cornea, sobre su esfera, y un empalme suave con el globo en el limbo.
+                const double zc = corneaZ0 + std::sqrt(kCorneaR * kCorneaR - rho * rho), blend = 0.015;
+                const double h = std::max(blend - std::abs(zs - zc), 0.0) / blend;
+                z = std::max(zs, zc) + h * h * blend * 0.25;
+            }
+            for (int s = 0; s <= kSegments; ++s) {
+                const double phi = 6.28318530717959 * s / kSegments;
+                local.push_back(toLocal(rho * std::cos(phi), rho * std::sin(phi), z));
+            }
+        }
+        const auto row = static_cast<std::uint32_t>(kSegments + 1);
+        const auto tri = [&](std::uint32_t i0, std::uint32_t i1, std::uint32_t i2) {
+            const Vec3f n = Cross(local[i1] - local[i0], local[i2] - local[i0]);
+            if (Dot(n, n) < 1e-14f) return;  // el polo
+            // toMesh refleja la y (arriba es -Y) y, con nose < 0, tambien la x: con una sola reflexion (nose > 0) el giro de la normal
+            // hacia fuera se invierte en la malla, con dos se conserva.
+            if ((Dot(n, local[i0] + local[i1] + local[i2]) < 0.0f) != (nose > 0.0f)) std::swap(i1, i2);
+            out.indices.insert(out.indices.end(), {first + i0, first + i1, first + i2});
+        };
+        for (std::uint32_t k = 0; k < static_cast<std::uint32_t>(kRings); ++k)
+            for (std::uint32_t s = 0; s < static_cast<std::uint32_t>(kSegments); ++s) {
+                const std::uint32_t i = k * row + s;
+                tri(i, i + row, i + row + 1);
+                tri(i, i + row + 1, i + 1);
+            }
+        for (std::size_t i = 0; i < local.size(); ++i) {
+            MeshVertex v;
+            // La normal, de la esfera que toque (globo o cornea): lisa tambien en la costura y el polo.
+            const Vec3f cornea = local[i] - ze * static_cast<float>(corneaZ0);
+            const bool onCornea = Dot(local[i], ze) > 0.0f && Length(cornea) > kCorneaR - 1e-3 && Length(local[i]) > 1.0f + 1e-4f;
+            const Vec3f n = Normalize(onCornea ? cornea : local[i]);
+            v.position = centre + toMesh(local[i]) * radius;
+            v.normal = toMesh(n);
+            v.u = local[i].x, v.v = local[i].y, v.u2 = local[i].z, v.v2 = nose * packed;
+            // Los huesos, del vertice mas cercano de la malla vieja (todos siguen a la cabeza).
+            float best = std::numeric_limits<float>::max();
+            for (const std::uint32_t j : mine) {
+                const Vec3f e = old.vertices[j].position - v.position;
+                if (const float d2 = Dot(e, e); d2 < best) best = d2, v.boneIndices = old.vertices[j].boneIndices, v.boneWeights = old.vertices[j].boneWeights;
+            }
+            out.vertices.push_back(v);
+        }
+    }
+    return out;
+}
+
+LivingEyeLook LivingEyeFor(AvatarRace race) {
+    // Cifras iniciales para probar (docs/diseno-ojos.md, §8): la pupila de cada animal, cuanto iris ensena (1 = el humano) y su
+    // tapetum. Los grandes felinos y el lobo tienen la pupila redonda; el gato, el zorro y los reptiles, en ranura; el ciervo, en barra.
+    switch (race) {
+    case AvatarRace::Feline: return {1.0f, 1.55f, 1.0f, Color{0.80f, 0.72f, 0.48f, 1.0f}};
+    case AvatarRace::Tiger:
+    case AvatarRace::Lion: return {0.0f, 1.45f, 1.0f, Color{0.76f, 0.66f, 0.46f, 1.0f}};
+    case AvatarRace::Lupine: return {0.0f, 1.45f, 1.0f, Color{0.72f, 0.62f, 0.46f, 1.0f}};
+    case AvatarRace::Vulpine: return {1.0f, 1.45f, 1.0f, Color{0.74f, 0.62f, 0.46f, 1.0f}};
+    case AvatarRace::Leporid: return {0.0f, 1.60f, 0.0f, Color{0.45f, 0.30f, 0.22f, 1.0f}};
+    case AvatarRace::Saurian: return {1.0f, 1.65f, 0.0f, Color{0.58f, 0.52f, 0.32f, 1.0f}};
+    case AvatarRace::Crocodile: return {1.0f, 1.65f, 3.0f, Color{0.58f, 0.52f, 0.32f, 1.0f}};
+    case AvatarRace::Avian: return {0.0f, 1.55f, 0.0f, Color{0.62f, 0.56f, 0.46f, 1.0f}};
+    case AvatarRace::Cervid: return {2.0f, 1.60f, 2.0f, Color{0.45f, 0.32f, 0.25f, 1.0f}};
+    case AvatarRace::Ursine: return {0.0f, 1.45f, 1.0f, Color{0.56f, 0.45f, 0.35f, 1.0f}};
+    case AvatarRace::Rodent: return {0.0f, 1.65f, 0.0f, Color{0.30f, 0.22f, 0.18f, 1.0f}};
+    default: return {};
+    }
 }
 
 }  // namespace game
