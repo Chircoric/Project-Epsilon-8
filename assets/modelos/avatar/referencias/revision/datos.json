@@ -1,0 +1,508 @@
+{
+ "felino_M": {
+  "tris": 299122,
+  "verts": 149563,
+  "islas": 1,
+  "islas_chicas": 0,
+  "abiertas": 0,
+  "multiples": 0,
+  "dim": [
+   0.704,
+   0.203,
+   1.0
+  ],
+  "sim_media": 1.06,
+  "sim_p95": 1.95,
+  "mallas": 1,
+  "texturas": [
+   [
+    2048,
+    2048
+   ]
+  ]
+ },
+ "felino_H": {
+  "tris": 971546,
+  "verts": 485769,
+  "islas": 1,
+  "islas_chicas": 0,
+  "abiertas": 0,
+  "multiples": 0,
+  "dim": [
+   0.66,
+   0.193,
+   1.0
+  ],
+  "sim_media": 1.67,
+  "sim_p95": 3.47,
+  "mallas": 1,
+  "texturas": [
+   [
+    2048,
+    2048
+   ]
+  ]
+ },
+ "canino_M": {
+  "tris": 973686,
+  "verts": 486843,
+  "islas": 1,
+  "islas_chicas": 0,
+  "abiertas": 0,
+  "multiples": 0,
+  "dim": [
+   0.669,
+   0.214,
+   1.0
+  ],
+  "sim_media": 0.21,
+  "sim_p95": 0.35,
+  "mallas": 1,
+  "texturas": [
+   [
+    2048,
+    2048
+   ]
+  ]
+ },
+ "canino_H": {
+  "tris": 999834,
+  "verts": 499903,
+  "islas": 1,
+  "islas_chicas": 0,
+  "abiertas": 0,
+  "multiples": 0,
+  "dim": [
+   0.67,
+   0.19,
+   1.0
+  ],
+  "sim_media": 0.73,
+  "sim_p95": 1.46,
+  "mallas": 1,
+  "texturas": [
+   [
+    2048,
+    2048
+   ]
+  ]
+ },
+ "vulpino_M": {
+  "tris": 978076,
+  "verts": 489024,
+  "islas": 1,
+  "islas_chicas": 0,
+  "abiertas": 0,
+  "multiples": 0,
+  "dim": [
+   0.532,
+   0.209,
+   1.0
+  ],
+  "sim_media": 0.33,
+  "sim_p95": 0.59,
+  "mallas": 1,
+  "texturas": [
+   [
+    2048,
+    2048
+   ]
+  ]
+ },
+ "vulpino_H": {
+  "tris": 999864,
+  "verts": 499934,
+  "islas": 1,
+  "islas_chicas": 0,
+  "abiertas": 0,
+  "multiples": 0,
+  "dim": [
+   0.536,
+   0.217,
+   1.0
+  ],
+  "sim_media": 0.32,
+  "sim_p95": 0.74,
+  "mallas": 1,
+  "texturas": [
+   [
+    2048,
+    2048
+   ]
+  ]
+ },
+ "leporido_M": {
+  "tris": 980396,
+  "verts": 490196,
+  "islas": 1,
+  "islas_chicas": 0,
+  "abiertas": 0,
+  "multiples": 0,
+  "dim": [
+   0.536,
+   0.165,
+   1.0
+  ],
+  "sim_media": 0.06,
+  "sim_p95": 0.11,
+  "mallas": 1,
+  "texturas": [
+   [
+    2048,
+    2048
+   ]
+  ]
+ },
+ "leporido_H": {
+  "tris": 999368,
+  "verts": 499686,
+  "islas": 1,
+  "islas_chicas": 0,
+  "abiertas": 0,
+  "multiples": 0,
+  "dim": [
+   0.535,
+   0.189,
+   1.0
+  ],
+  "sim_media": 0.28,
+  "sim_p95": 0.57,
+  "mallas": 1,
+  "texturas": [
+   [
+    2048,
+    2048
+   ]
+  ]
+ },
+ "cervido_M": {
+  "tris": 999964,
+  "verts": 499970,
+  "islas": 1,
+  "islas_chicas": 0,
+  "abiertas": 0,
+  "multiples": 0,
+  "dim": [
+   0.743,
+   0.212,
+   1.0
+  ],
+  "sim_media": 0.26,
+  "sim_p95": 0.48,
+  "mallas": 1,
+  "texturas": [
+   [
+    2048,
+    2048
+   ]
+  ]
+ },
+ "cervido_H": {
+  "tris": 986796,
+  "verts": 493398,
+  "islas": 1,
+  "islas_chicas": 0,
+  "abiertas": 0,
+  "multiples": 0,
+  "dim": [
+   0.734,
+   0.241,
+   1.0
+  ],
+  "sim_media": 0.65,
+  "sim_p95": 1.23,
+  "mallas": 1,
+  "texturas": [
+   [
+    2048,
+    2048
+   ]
+  ]
+ },
+ "ursido_M": {
+  "tris": 964284,
+  "verts": 482138,
+  "islas": 1,
+  "islas_chicas": 0,
+  "abiertas": 0,
+  "multiples": 0,
+  "dim": [
+   0.741,
+   0.262,
+   1.0
+  ],
+  "sim_media": 1.28,
+  "sim_p95": 2.39,
+  "mallas": 1,
+  "texturas": [
+   [
+    2048,
+    2048
+   ]
+  ]
+ },
+ "ursido_H": {
+  "tris": 993086,
+  "verts": 496545,
+  "islas": 1,
+  "islas_chicas": 0,
+  "abiertas": 0,
+  "multiples": 0,
+  "dim": [
+   0.664,
+   0.227,
+   1.0
+  ],
+  "sim_media": 1.61,
+  "sim_p95": 3.15,
+  "mallas": 1,
+  "texturas": [
+   [
+    2048,
+    2048
+   ]
+  ]
+ },
+ "aviar_M": {
+  "tris": 971616,
+  "verts": 485808,
+  "islas": 1,
+  "islas_chicas": 0,
+  "abiertas": 0,
+  "multiples": 0,
+  "dim": [
+   0.539,
+   0.213,
+   1.0
+  ],
+  "sim_media": 0.13,
+  "sim_p95": 0.24,
+  "mallas": 1,
+  "texturas": [
+   [
+    2048,
+    2048
+   ]
+  ]
+ },
+ "aviar_H": {
+  "tris": 968616,
+  "verts": 484296,
+  "islas": 1,
+  "islas_chicas": 0,
+  "abiertas": 0,
+  "multiples": 0,
+  "dim": [
+   0.392,
+   0.189,
+   1.0
+  ],
+  "sim_media": 0.19,
+  "sim_p95": 0.35,
+  "mallas": 1,
+  "texturas": [
+   [
+    2048,
+    2048
+   ]
+  ]
+ },
+ "sauria_M": {
+  "tris": 996118,
+  "verts": 498055,
+  "islas": 1,
+  "islas_chicas": 0,
+  "abiertas": 0,
+  "multiples": 0,
+  "dim": [
+   0.608,
+   0.293,
+   1.0
+  ],
+  "sim_media": 1.53,
+  "sim_p95": 2.88,
+  "mallas": 1,
+  "texturas": [
+   [
+    2048,
+    2048
+   ]
+  ]
+ },
+ "sauria_H": {
+  "tris": 999756,
+  "verts": 499880,
+  "islas": 1,
+  "islas_chicas": 0,
+  "abiertas": 0,
+  "multiples": 0,
+  "dim": [
+   0.538,
+   0.242,
+   1.0
+  ],
+  "sim_media": 0.34,
+  "sim_p95": 0.81,
+  "mallas": 1,
+  "texturas": [
+   [
+    2048,
+    2048
+   ]
+  ]
+ },
+ "roedor_grande_M": {
+  "tris": 979088,
+  "verts": 489542,
+  "islas": 1,
+  "islas_chicas": 0,
+  "abiertas": 0,
+  "multiples": 0,
+  "dim": [
+   0.681,
+   0.263,
+   1.0
+  ],
+  "sim_media": 0.85,
+  "sim_p95": 1.58,
+  "mallas": 1,
+  "texturas": [
+   [
+    2048,
+    2048
+   ]
+  ]
+ },
+ "roedor_grande_H": {
+  "tris": 960954,
+  "verts": 480479,
+  "islas": 1,
+  "islas_chicas": 0,
+  "abiertas": 0,
+  "multiples": 0,
+  "dim": [
+   0.678,
+   0.232,
+   1.0
+  ],
+  "sim_media": 1.73,
+  "sim_p95": 3.36,
+  "mallas": 1,
+  "texturas": [
+   [
+    2048,
+    2048
+   ]
+  ]
+ },
+ "tigre_M": {
+  "tris": 994464,
+  "verts": 497234,
+  "islas": 1,
+  "islas_chicas": 0,
+  "abiertas": 0,
+  "multiples": 0,
+  "dim": [
+   0.668,
+   0.238,
+   1.0
+  ],
+  "sim_media": 0.45,
+  "sim_p95": 0.83,
+  "mallas": 1,
+  "texturas": [
+   [
+    2048,
+    2048
+   ]
+  ]
+ },
+ "tigre_H": {
+  "tris": 975956,
+  "verts": 487970,
+  "islas": 1,
+  "islas_chicas": 0,
+  "abiertas": 0,
+  "multiples": 0,
+  "dim": [
+   0.596,
+   0.187,
+   1.0
+  ],
+  "sim_media": 1.28,
+  "sim_p95": 2.43,
+  "mallas": 1,
+  "texturas": [
+   [
+    2048,
+    2048
+   ]
+  ]
+ },
+ "leon_M": {
+  "tris": 978654,
+  "verts": 489287,
+  "islas": 1,
+  "islas_chicas": 0,
+  "abiertas": 0,
+  "multiples": 0,
+  "dim": [
+   0.732,
+   0.244,
+   1.0
+  ],
+  "sim_media": 2.36,
+  "sim_p95": 4.72,
+  "mallas": 1,
+  "texturas": [
+   [
+    2048,
+    2048
+   ]
+  ]
+ },
+ "leon_H": {
+  "tris": 975424,
+  "verts": 487714,
+  "islas": 1,
+  "islas_chicas": 0,
+  "abiertas": 0,
+  "multiples": 0,
+  "dim": [
+   0.705,
+   0.204,
+   1.0
+  ],
+  "sim_media": 3.41,
+  "sim_p95": 7.14,
+  "mallas": 1,
+  "texturas": [
+   [
+    2048,
+    2048
+   ]
+  ]
+ },
+ "cocodrilo_U": {
+  "tris": 999918,
+  "verts": 499961,
+  "islas": 1,
+  "islas_chicas": 0,
+  "abiertas": 0,
+  "multiples": 0,
+  "dim": [
+   0.762,
+   0.384,
+   1.0
+  ],
+  "sim_media": 1.87,
+  "sim_p95": 3.32,
+  "mallas": 1,
+  "texturas": [
+   [
+    2048,
+    2048
+   ]
+  ]
+ }
+}

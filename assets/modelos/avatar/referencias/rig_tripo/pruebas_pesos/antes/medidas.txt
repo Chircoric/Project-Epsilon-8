@@ -1,0 +1,3 @@
+cuerpo        brazos90 388 aristas fuera de +-25%, media|log| 0.0176 | brazos150 659 / 0.0332 | codo100 247 / 0.0117 (peor 2.58)
+cuerpo_felino brazos90 1242 / 0.0243 | brazos150 2100 / 0.0378 | codo100 845 / 0.0184
+cuerpo_felino_h brazos90 946 / 0.0234 | brazos150 1632 / 0.0372 | codo100 522 / 0.0175

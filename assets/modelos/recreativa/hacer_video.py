@@ -13,7 +13,7 @@ fotos = sorted(f for f in os.listdir(CARPETA) if f.endswith(".png"))
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 se = scene.sequence_editor_create()
-coleccion = getattr(se, "strips", None) or se.sequences
+coleccion = se.strips if hasattr(se, "strips") else se.sequences
 tira = coleccion.new_image("anim", os.path.join(CARPETA, fotos[0]), 1, 1)
 for f in fotos[1:]:
     tira.elements.append(f)

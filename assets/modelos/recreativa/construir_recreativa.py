@@ -244,7 +244,10 @@ DATOS = mat("marcador_led", (1.0, 0.35, 0.08), emit=5.0)
 TIERRA = mat("tierra_jardin", (0.07, 0.04, 0.022), 0.95)
 n_ = N(TIERRA)
 n_.color(n_.rampa(n_.ruido(5, n_.coord()), (0.3, (0.025, 0.014, 0.008)), (0.55, (0.075, 0.045, 0.022)), (0.75, (0.045, 0.075, 0.016))))
-n_.relieve(n_.ruido(28, n_.coord()), 0.9, 0.05)
+_vt = n_.nodo("ShaderNodeTexVoronoi")
+_vt.inputs["Scale"].default_value = 9.0
+n_.une(n_.coord(), _vt.inputs["Vector"])
+n_.relieve(n_.mates("ADD", n_.mates("MULTIPLY", _vt.outputs["Distance"], 0.8), n_.mates("ADD", n_.ruido(28, n_.coord()), n_.mates("MULTIPLY", n_.ruido(90, n_.coord(), 3), 0.4))), 1.0, 0.04)
 
 
 def m_pista(nombre, rgb):
@@ -296,18 +299,73 @@ def m_losas():
     v2 = n.nodo("ShaderNodeTexVoronoi")
     v2.inputs["Scale"].default_value = 1.5
     n.une(n.coord(), v2.inputs["Vector"])
-    junta = n.mates("MULTIPLY", v.outputs["Distance"], 22.0, True)
+    p = n.coord()
+    roto = n.mates("MULTIPLY", n.mates("SUBTRACT", n.ruido(26, p, 6), 0.5), 0.032)       # desportillado del canto
+    d = n.mates("ADD", v.outputs["Distance"], roto)
+
+    def suave(x, a, b):
+        r = n.nodo("ShaderNodeMapRange", interpolation_type="SMOOTHSTEP", clamp=True)
+        r.inputs["From Min"].default_value, r.inputs["From Max"].default_value = a, b
+        n.une(x, r.inputs["Value"])
+        return r.outputs["Result"]
+    junta = suave(d, 0.022, 0.034)                       # 0 en la junta, 1 en la piedra
+    canto = suave(d, 0.03, 0.13)                         # el borde baja redondeado hacia la junta
     sep = n.nodo("ShaderNodeSeparateColor")
     n.une(v2.outputs["Color"], sep.inputs["Color"])
     tono = n.rampa(sep.outputs["Red"], (0.0, (0.2, 0.17, 0.14)), (0.5, (0.3, 0.26, 0.21)), (1.0, (0.38, 0.34, 0.29)))
-    manc = n.mezcla(n.ruido(14, n.coord()), tono, (0.16, 0.14, 0.12))
-    n.color(n.mezcla(junta, (0.05, 0.075, 0.02), manc))
-    h = n.mates("ADD", junta, n.mates("MULTIPLY", n.ruido(40, n.coord()), 0.25))
-    n.relieve(h, 0.6, 0.02)
+    manc = n.mezcla(n.ruido(14, p), tono, (0.16, 0.14, 0.12))
+    gastado = n.mezcla(n.mates("MULTIPLY", n.mates("SUBTRACT", 1.0, canto), 0.5), manc, (0.42, 0.38, 0.33))   # canto mas claro, pulido
+    sucio = n.mezcla(n.mates("MULTIPLY", n.mates("SUBTRACT", 1.0, suave(d, 0.03, 0.06)), 0.6), gastado, (0.09, 0.08, 0.06))
+    n.color(n.mezcla(junta, (0.04, 0.06, 0.018), sucio))
+    alto = n.mates("MULTIPLY", sep.outputs["Green"], 0.25)                               # cada piedra a su altura
+    h = n.mates("ADD", n.mates("MULTIPLY", canto, n.mates("ADD", 0.75, alto)), n.mates("MULTIPLY", n.ruido(40, p, 8), 0.12))
+    h = n.mates("ADD", h, n.mates("MULTIPLY", n.ruido(140, p, 3), 0.04))
+    n.relieve(h, 1.0, 0.03)
     return m
 
 
 LOSA = m_losas()
+
+
+def m_bordillo():
+    m = mat("bordillo_gastado", (0.25, 0.14, 0.09), 0.55)
+    n = N(m)
+    gn = n.nodo("ShaderNodeNewGeometry")
+    nz = n.nodo("ShaderNodeSeparateXYZ")
+    n.une(gn.outputs["Normal"], nz.inputs["Vector"])
+    z = n.mates("ABSOLUTE", nz.outputs["Z"])
+
+    def suave(x, a, b):
+        r = n.nodo("ShaderNodeMapRange", interpolation_type="SMOOTHSTEP", clamp=True)
+        r.inputs["From Min"].default_value, r.inputs["From Max"].default_value = a, b
+        n.une(x, r.inputs["Value"])
+        return r.outputs["Result"]
+    canto = n.mates("MULTIPLY", suave(z, 0.08, 0.3), n.mates("SUBTRACT", 1.0, suave(z, 0.88, 0.99)))   # la curva del canto
+    p = n.coord()
+    # el ruido de Blender se queda casi siempre entre 0,35 y 0,65: se estira antes de usarlo
+    trozos = suave(n.ruido(7, p, 8), 0.4, 0.62)
+    corte = suave(n.mates("ADD", n.mates("MULTIPLY", canto, 0.7), n.mates("MULTIPLY", trozos, 0.6)), 0.85, 0.93)   # desconchones en el canto
+    picado = suave(n.ruido(30, p, 4), 0.66, 0.7)                                              # golpecitos sueltos en las caras
+    corte = n.mates("MAXIMUM", corte, n.mates("MULTIPLY", picado, 0.8))
+    roce = suave(n.ruido(2.5, p, 6), 0.45, 0.65)                                               # zonas rozadas en las caras                       # el canto siempre algo gastado
+    base = n.mezcla(n.mates("MULTIPLY", n.ruido(6, p, 5), 0.5), (0.25, 0.14, 0.09), (0.2, 0.11, 0.07))
+    rayas = suave(n.ruido(1.0, n.coord("Object", (60, 2, 60)), 2), 0.56, 0.66)
+    base = n.mezcla(n.mates("MULTIPLY", rayas, 0.6), base, (0.36, 0.24, 0.16))
+    base = n.mezcla(n.mates("MULTIPLY", roce, 0.35), base, (0.33, 0.21, 0.14))
+    col = n.mezcla(corte, base, (0.55, 0.43, 0.31))                                            # se ve el material de debajo
+    geo = n.nodo("ShaderNodeNewGeometry")
+    sz = n.nodo("ShaderNodeSeparateXYZ")
+    n.une(geo.outputs["Position"], sz.inputs["Vector"])
+    suelo = n.mates("SUBTRACT", 1.0, n.mates("MULTIPLY", n.mates("SUBTRACT", sz.outputs["Z"], 0.03), 8.0, True))
+    suelo = n.mates("MULTIPLY", suelo, n.mates("ADD", 0.4, n.mates("MULTIPLY", n.ruido(9, p, 6), 0.8)))
+    col = n.mezcla(n.mates("MINIMUM", suelo, 0.85), col, (0.07, 0.045, 0.025))               # tierra pegada abajo
+    n.color(col)
+    n.une(n.mates("ADD", 0.5, n.mates("MULTIPLY", corte, 0.3)), n.b.inputs["Roughness"])
+    n.relieve(n.mates("ADD", n.mates("MULTIPLY", corte, -0.6), n.mates("MULTIPLY", n.ruido(50, p, 4), 0.2)), 0.7, 0.01)
+    return m
+
+
+BORDE = m_bordillo()
 
 
 def m_roca():
@@ -341,33 +399,97 @@ ROCA = m_roca()
 GRAVA = mat("grava", (0.2, 0.18, 0.15), 0.8)
 
 
-def m_hoja(nombre, c0, c1, rough=0.45):
-    m = mat(nombre, c0, rough)
+def m_hoja(nombre, c0, c1, rough=0.45, tipo="pinnada", venas=8, sesgo=1.0, vena=(0.32, 0.45, 0.1), raya=None, brillo=None):
+    """Hoja con la UV de plantas.hoja: nervio central, nervios (pinnados, paralelos o en raya), manchas de clorofila,
+    borde mas oscuro, base amarillenta, envés mas claro, brillo de cera y, en la monstera, agujeros."""
+    m = mat(nombre, c0, rough if brillo is None else brillo)
     n = N(m)
+    uv = n.nodo("ShaderNodeTexCoord").outputs["UV"]
+    sep = n.nodo("ShaderNodeSeparateXYZ")
+    n.une(uv, sep.inputs["Vector"])
+    u, v = sep.outputs["X"], sep.outputs["Y"]
+    du = n.mates("MULTIPLY", n.mates("ABSOLUTE", n.mates("SUBTRACT", u, 0.5)), 2.0)        # 0 en el nervio, 1 en el canto
+
+    def suave(x, a, b):
+        r = n.nodo("ShaderNodeMapRange", interpolation_type="SMOOTHSTEP", clamp=True)
+        r.inputs["From Min"].default_value, r.inputs["From Max"].default_value = a, b
+        n.une(x, r.inputs["Value"])
+        return r.outputs["Result"]
+
+    def linea(fase, ancho):
+        """1 sobre cada entero de fase, 0 entre medias."""
+        tri = n.mates("MULTIPLY", n.mates("ABSOLUTE", n.mates("SUBTRACT", n.mates("FRACT", fase), 0.5)), 2.0)
+        return suave(tri, 1.0 - ancho, 1.0)
+    ancho_nervio = n.mates("MULTIPLY", n.mates("SUBTRACT", 1.0, n.mates("MULTIPLY", v, 0.75)), 0.07)
+    nervio = n.mates("SUBTRACT", 1.0, suave(n.mates("DIVIDE", du, ancho_nervio), 0.4, 1.0))
+    if tipo == "paralela":
+        fase = n.mates("MULTIPLY", du, venas)
+    else:
+        fase = n.mates("SUBTRACT", n.mates("MULTIPLY", v, venas), n.mates("MULTIPLY", du, venas * 0.08 * sesgo))
+    laterales = n.mates("MULTIPLY", linea(fase, 0.16), n.mates("MULTIPLY", suave(du, 0.05, 0.14), n.mates("SUBTRACT", 1.0, suave(du, 0.86, 1.0))))
+    venas_m = n.mates("MAXIMUM", nervio, n.mates("MULTIPLY", laterales, 0.7))
+    # clorofila: manchas grandes y poro fino, cada planta un poco distinta
     inf = n.nodo("ShaderNodeObjectInfo")
-    f = n.mates("ADD", n.mates("MULTIPLY", inf.outputs["Random"], 0.5), n.mates("MULTIPLY", n.ruido(3, n.coord()), 0.5))
+    obj = n.nodo("ShaderNodeTexCoord").outputs["Object"]
+    manchas = n.ruido(4.5, obj, 4)
+    f = n.mates("ADD", n.mates("MULTIPLY", inf.outputs["Random"], 0.45), n.mates("MULTIPLY", manchas, 0.55))
     col = n.mezcla(f, c0, c1)
+    col = n.mezcla(n.mates("MULTIPLY", n.mates("POWER", du, 3.0), 0.45), col, tuple(c * 0.55 for c in c0))       # canto mas oscuro
+    col = n.mezcla(n.mates("MULTIPLY", n.mates("SUBTRACT", 1.0, suave(v, 0.0, 0.22)), 0.4), col, (0.16, 0.2, 0.03))  # base amarillenta
+    if raya:
+        franja = n.mates("MULTIPLY", linea(fase, 0.55), suave(du, 0.1, 0.25))
+        franja = n.mates("MULTIPLY", franja, n.mates("SUBTRACT", 1.0, suave(du, 0.7, 0.8)))
+        col = n.mezcla(n.mates("MULTIPLY", franja, 0.85), col, raya)
+    col = n.mezcla(venas_m, col, vena)
+    geo = n.nodo("ShaderNodeNewGeometry")
+    col = n.mezcla(n.mates("MULTIPLY", geo.outputs["Backfacing"], 0.35), col, (0.07, 0.15, 0.03))                 # envés
     n.color(col)
+    n.b.inputs["Coat Weight"].default_value = 0.1
+    n.b.inputs["Coat Roughness"].default_value = 0.3
+    n.b.inputs["Specular IOR Level"].default_value = 0.32
+    n.relieve(n.mates("SUBTRACT", n.mates("MULTIPLY", n.ruido(60, obj, 2), 0.15), venas_m), 0.6, 0.006)
     tr = n.nodo("ShaderNodeBsdfTranslucent")
-    n.une(n.mezcla(0.5, col, (0.2, 0.35, 0.03)), tr.inputs["Color"])
+    n.une(n.mezcla(0.5, col, (0.25, 0.45, 0.05)), tr.inputs["Color"])
     mx = n.nodo("ShaderNodeMixShader")
     mx.inputs[0].default_value = 0.3
     n.une(n.b.outputs[0], mx.inputs[1])
     n.une(tr.outputs[0], mx.inputs[2])
     sal = next(x for x in n.t.nodes if x.type == "OUTPUT_MATERIAL")
-    n.une(mx.outputs[0], sal.inputs["Surface"])
+    final = mx.outputs[0]
+    if tipo == "monstera":
+        # agujeros alargados entre nervio y nervio, a media distancia del nervio central
+        hueco = n.mates("SUBTRACT", 1.0, linea(n.mates("ADD", fase, 0.5), 0.5))
+        hueco = n.mates("SUBTRACT", 1.0, suave(hueco, 0.0, 0.5))
+        banda = n.mates("MULTIPLY", suave(du, 0.3, 0.36), n.mates("SUBTRACT", 1.0, suave(du, 0.52, 0.58)))
+        banda = n.mates("MULTIPLY", banda, suave(v, 0.12, 0.25))
+        agujero = n.mates("MULTIPLY", hueco, banda)
+        ts = n.nodo("ShaderNodeBsdfTransparent")
+        mz = n.nodo("ShaderNodeMixShader")
+        n.une(agujero, mz.inputs[0])
+        n.une(final, mz.inputs[1])
+        n.une(ts.outputs[0], mz.inputs[2])
+        final = mz.outputs[0]
+    n.une(final, sal.inputs["Surface"])
     return m
 
 
-H_OSC = m_hoja("hoja_verde", (0.012, 0.055, 0.012), (0.035, 0.12, 0.02))
-H_MED = m_hoja("hoja_media", (0.03, 0.1, 0.012), (0.085, 0.2, 0.025))
-H_CLARA = m_hoja("hoja_verde_clara", (0.09, 0.2, 0.02), (0.2, 0.32, 0.05))
-H_HIERBA = m_hoja("hoja_hierba", (0.04, 0.11, 0.012), (0.12, 0.22, 0.03), 0.6)
+H_OSC = m_hoja("hoja_verde", (0.012, 0.055, 0.012), (0.035, 0.12, 0.02), tipo="pinnada", venas=9, sesgo=1.4, vena=(0.1, 0.2, 0.04), brillo=0.35)
+H_MED = m_hoja("hoja_media", (0.03, 0.1, 0.012), (0.085, 0.2, 0.025), tipo="pinnada", venas=7, sesgo=1.2)
+H_CLARA = m_hoja("hoja_verde_clara", (0.09, 0.2, 0.02), (0.2, 0.32, 0.05), tipo="paralela", venas=5, vena=(0.35, 0.45, 0.12))
+H_HIERBA = m_hoja("hoja_hierba", (0.04, 0.11, 0.012), (0.12, 0.22, 0.03), 0.6, tipo="paralela", venas=3)
+H_MONSTERA = m_hoja("hoja_monstera", (0.008, 0.045, 0.01), (0.025, 0.1, 0.018), tipo="monstera", venas=7, sesgo=0.9, vena=(0.07, 0.16, 0.03), brillo=0.22)
+H_PALMA = m_hoja("hoja_palma", (0.04, 0.12, 0.015), (0.11, 0.22, 0.035), tipo="paralela", venas=6, vena=(0.2, 0.32, 0.06))
+H_PLATANO = m_hoja("hoja_platano", (0.025, 0.1, 0.012), (0.07, 0.19, 0.02), tipo="pinnada", venas=38, sesgo=0.25, vena=(0.14, 0.26, 0.04), brillo=0.3)
+H_RAYADA = m_hoja("hoja_rayada", (0.02, 0.07, 0.012), (0.04, 0.12, 0.02), tipo="pinnada", venas=13, sesgo=1.1, vena=(0.3, 0.42, 0.12), raya=(0.32, 0.45, 0.14), brillo=0.3)
 TALLO = mat("tallo_planta", (0.07, 0.1, 0.025), 0.6)
 CORTEZA = mat("corteza", (0.13, 0.085, 0.05), 0.9)
 n_ = N(CORTEZA)
 n_.color(n_.rampa(n_.ruido(10, n_.coord("Object", (3, 3, 0.8))), (0.3, (0.04, 0.026, 0.016)), (0.7, (0.2, 0.14, 0.09))))
 n_.relieve(n_.ruido(14, n_.coord("Object", (4, 4, 0.8))), 1.0, 0.04)
+CORTE_PALMA = mat("corte_palma", (0.42, 0.3, 0.17), 0.85)
+n_ = N(CORTE_PALMA)
+n_.color(n_.rampa(n_.ruido(40, n_.coord("Object", (1, 1, 1)), 6), (0.3, (0.25, 0.16, 0.08)), (0.7, (0.5, 0.37, 0.22))))
+n_.relieve(n_.ruido(90, n_.coord("Object", (1, 1, 1)), 3), 0.8, 0.01)
 CANA = mat("cana_bambu", (0.2, 0.26, 0.05), 0.35)
 PETALOS = [mat("petalo_" + k, c, 0.5) for k, c in (("rosa", (0.75, 0.1, 0.25)), ("blanco", (0.85, 0.83, 0.75)), ("violeta", (0.3, 0.08, 0.55)),
                                                   ("naranja", (0.9, 0.28, 0.03)))]
@@ -577,13 +699,13 @@ def sala():
     # sol artificial sobre el jardin: difusor oval con celosia y dos anillos
     so, sl = Malla(), Malla()
     pts = [(6.2 * math.cos(a), 9.5 * math.sin(a)) for a in (2 * math.pi * i / 64 for i in range(64))]
-    sl.prisma(pts, 12.9, 12.95)
+    sl.prisma(pts, 12.3, 12.35)
     for k, r_ in ((1.0, 0.35), (0.62, 0.16)):
-        so.barrido([(x * k, y * k, 12.8) for x, y in pts], rect(r_, 0.35, 0.1, 5), closed=True)
+        so.barrido([(x * k, y * k, 12.2) for x, y in pts], rect(r_, 0.35, 0.1, 5), closed=True)
     for i in range(16):
         a = 2 * math.pi * i / 16
-        so.barrido([(6.2 * 0.1 * math.cos(a), 9.5 * 0.1 * math.sin(a), 12.8), (6.2 * math.cos(a), 9.5 * math.sin(a), 12.8)], rect(0.08, 0.25, 0.035, 4))
-        so.cilindro((6.2 * math.cos(a), 9.5 * math.sin(a), 12.9), (6.2 * math.cos(a), 9.5 * math.sin(a), techo_z(6.2 * math.cos(a))), 0.04, 8)
+        so.barrido([(6.2 * 0.1 * math.cos(a), 9.5 * 0.1 * math.sin(a), 12.2), (6.2 * math.cos(a), 9.5 * math.sin(a), 12.2)], rect(0.08, 0.25, 0.035, 4))
+        so.cilindro((6.2 * math.cos(a), 9.5 * math.sin(a), 12.3), (6.2 * math.cos(a), 9.5 * math.sin(a), techo_z(6.2 * math.cos(a))), 0.04, 8)
     so.objeto("rec_sol_marco", [ESTR], 0.03, 2)
     sl.objeto("rec_sol_luz", [LUZ_SOL])
     muros()
@@ -810,7 +932,8 @@ def altura(x, y):
         return 0.0
     # cerca del paseo, suave; luego, lomas
     d = min(dist_borde(x, y), 3.0)
-    return 0.14 + min(1.0, d / 1.5) * (0.22 + 0.25 * noise.noise(Vector((x * 0.3, y * 0.3, 0)))) + 0.03 * noise.noise(Vector((x * 2, y * 2, 4)))
+    terron = min(1.0, d / 0.3) * (0.04 * noise.noise(Vector((x * 1.7, y * 1.7, 7))) + 0.022 * noise.noise(Vector((x * 3.4, y * 3.4, 9))))
+    return 0.14 + min(1.0, d / 1.5) * (0.22 + 0.25 * noise.noise(Vector((x * 0.3, y * 0.3, 0)))) + 0.03 * noise.noise(Vector((x * 2, y * 2, 4))) + terron
 
 
 def copia(nombre, me, pos, giro=0.0, esc=1.0, inc=(0, 0)):
@@ -880,12 +1003,12 @@ def terreno():
                 if ok:
                     tramo.append((px + nx_ * 0.08, py + ny_ * 0.08, 0.1))
                 if (not ok or i == m) and len(tramo) > 1:
-                    bo.barrido([tramo[0], tramo[-1]], rect(0.16, 0.24))
+                    bo.barrido([tramo[0], tramo[-1]], rect(0.16, 0.24, 0.05, 4))
                 if not ok:
                     tramo = []
     for lado in ([p for p in A if p[1] > -5.35], [p for p in A if p[1] < -7.45]):      # cortado donde apoya el puente
         k0 = max(range(len(lado)), key=lambda k: math.dist(lado[k], lado[k - 1]))      # que el corte quede en los extremos
-        bo.barrido([(x, y, 0.07) for x, y in lado[k0:] + lado[:k0]], rect(0.16, 0.16))
+        bo.barrido([(x, y, 0.07) for x, y in lado[k0:] + lado[:k0]], rect(0.16, 0.16, 0.05, 4))
 
     def fuera(x, y):
         return not any(en_rect(x, y, r) for r in CAMINOS)
@@ -896,10 +1019,10 @@ def terreno():
         if fuera(*p):
             tramo.append((p[0], p[1], 0.1))
         elif tramo:
-            bo.barrido(tramo, rect(0.16, 0.24))
+            bo.barrido(tramo, rect(0.16, 0.24, 0.05, 4))
             tramo = []
     lo.objeto("jar_paseo", [LOSA])
-    bo.objeto("jar_bordillo", [VIVO], 0.03, 3)
+    bo.objeto("jar_bordillo", [BORDE], 0.008, 2)
     # agua
     ag = Malla()
     ag.prisma([(x / 1.16 * 1.03, y / 1.16 * 1.03) for x, y in A], AGUA_Z - 0.02, AGUA_Z)
@@ -1151,11 +1274,11 @@ def mobiliario_jardin():
 def vegetacion():
     r = random.Random(11)
     P = {
-        "palma": [palmera([H_MED, CORTEZA, TALLO], s, a) for s, a in ((1, 4.6), (2, 5.8))],
+        "palma": [palmera([H_PALMA, CORTEZA, TALLO, CORTE_PALMA], s, a) for s, a in ((1, 4.6), (2, 5.8))],
         "arbol": [arbol([H_OSC, CORTEZA], s, a) for s, a in ((3, 5.2), (8, 6.0))],
         "bambu": [bambu([H_CLARA, CANA], s) for s in (1, 2)],
-        "platanera": [platanera([H_MED, TALLO], s, a) for s, a in ((1, 1.5), (2, 1.0))],
-        "monstera": [monstera([H_OSC, TALLO], s) for s in (1, 2)],
+        "platanera": [platanera([H_PLATANO, TALLO], 1, 1.5), platanera([H_RAYADA, TALLO], 2, 1.0)],
+        "monstera": [monstera([H_MONSTERA, TALLO], s) for s in (1, 2)],
         "helecho": [helecho([H_MED, TALLO], s) for s in (1, 2)] + [helecho([H_CLARA, TALLO], 3)],
         "flores": [flores([H_MED, TALLO, p, CENTRO], s) for s, p in enumerate(PETALOS)],
         "hierba": [hierba([H_HIERBA], s) for s in (1, 2, 3)],
@@ -1232,7 +1355,7 @@ def vegetacion():
     for k in range(14):
         a = 2 * math.pi * (k + 0.5) / 14
         for _ in range(2):
-            copia("veg_colgante", r.choice(P["enredadera"]), (6.2 * math.cos(a), 9.5 * math.sin(a), 12.7), r.uniform(0, 6.28), r.uniform(1.0, 1.5))
+            copia("veg_colgante", r.choice(P["enredadera"]), (6.2 * math.cos(a), 9.5 * math.sin(a), 12.1), r.uniform(0, 6.28), r.uniform(1.0, 1.5))
 
 
 # === canchas: en coordenadas de su hueco (x +-10, y +-19), con x = +10 hacia el muro de fuera ==================
@@ -1778,7 +1901,9 @@ TOMAS = {   # nombre: (variante, ojo, mira, lente)
     "futbol": ("A", (-36.3, -17.5, 4.2), (-24.5, 3, 0.6), 18), "baloncesto": ("A", (36.1, -17.6, 3.6), (24.5, 3, 1.2), 18),
     "tenis": ("B", (-36.3, -17.5, 4.2), (-24.5, 3, 0.4), 18), "voley": ("B", (36.1, -14.5, 3.6), (24.5, 1, 1.0), 18),
     "piscina": ("C", (-36.3, -17.5, 4.0), (-24.5, 3, 0.2), 18), "gimnasio": ("C", (35.9, -17.2, 4.0), (24.5, 4, 1.2), 18),
-    "lampara": ("A", (21.0, -14.6, 7.2), (21.4, -12.0, 9.6), 30), "techo": ("A", (-5, -22, 5.5), (-20, -8, 10.5), 20),
+    "lampara": ("A", (21.0, -14.6, 7.2), (21.4, -12.0, 9.6), 30), "sol": ("A", (2.0, -14.0, 6.5), (0.5, -5.0, 12.6), 30), "losas": ("A", (-0.9, -22.6, 1.0), (1.3, -20.3, 0.0), 32), "bordillo": ("A", (-1.3, -23.2, 0.55), (2.4, -21.6, 0.1), 40), "techo": ("A", (-5, -22, 5.5), (-20, -8, 10.5), 20),
+    "hojas": ("A", (-11.9, -21.7, 1.1), (-12.6, -19.6, 0.55), 30), "hoja_cerca": ("A", None, None, 45), "hojas2": ("A", (-9.3, 16.0, 1.2), (-10.6, 18.0, 0.6), 30),
+    "palmera": ("A", (-4.0, -24.6, 1.5), (-6.5, -19.5, 4.2), 24),
     "multi": ("D", (36.1, -17.6, 4.6), (24.5, 3, 0.6), 18),
 }
 
@@ -1812,7 +1937,7 @@ def vistas(solo, dejar=False):
                                      [i.identifier for i in type(scene.view_settings).bl_rna.properties["look"].enum_items]), "None")
     scene.render.resolution_x, scene.render.resolution_y = (960, 540) if RAPIDO else (1280, 720)
     extra = []
-    luces = [(0, 0, 12.4, 9, 15, 3300, (1.0, 0.86, 0.68))]
+    luces = [(0, 0, 12.0, 9, 15, 3300, (1.0, 0.86, 0.68))]
     luces += [(s * x, y, techo_z(x) - 1.6, 1.5, 10, 420, (1.0, 0.9, 0.78)) for s in (-1, 1) for x in (CX - 5.5, CX + 5.5) for y in (-12, 0, 12)]
     luces += [(s * x, y, techo_z(x) - 1.0, 1.5, 8, 300, (1.0, 0.88, 0.72)) for s in (-1, 1) for x in (15.6, 45.0) for y in (-20, -10, 0, 10, 20)]
     luces += [(s * x, t * 24.3, techo_z(x) - 1.0, 8, 1.5, 300, (1.0, 0.88, 0.72)) for s in (-1, 1) for t in (-1, 1) for x in (21, 33)]
@@ -1841,6 +1966,16 @@ def vistas(solo, dejar=False):
             cam.location, cam.rotation_euler = (0, 0, 60), (0, 0, 0)
         else:
             cam_d.type, cam_d.lens, cam_d.clip_start = "PERSP", lente, 0.05
+            if nom == "hoja_cerca":                  # una platanera de cerca, para ver nervios y color
+                pl = min((o for o in scene.objects if o.name.startswith("veg_platanera")), key=lambda o: (o.location - Vector((-3, -22, 0))).length)
+                ojo, mira = pl.location + Vector((1.3, -1.3, 1.5)), pl.location + Vector((0, 0, 1.0))
+            if nom == "palmera":                     # la palmera mas cercana al paseo de proa, vista desde su pie
+                pa = min((o for o in scene.objects if o.name.startswith("veg_palma")), key=lambda o: (o.location - Vector((-3, -22, 0))).length)
+                ojo, mira = pa.location + Vector((2.6, -2.8, 1.5)), pa.location + Vector((0.0, 0.0, 3.4))
+                for o in scene.objects:                 # despeja lo que se cruza entre la camara y la palmera
+                    if o.name.startswith("veg_") and o is not pa and (o.location.xy - pa.location.xy).length < 3.6:
+                        o.hide_render = True
+                        techo.append(o)
             cam.location = ojo
             cam.rotation_euler = (Vector(mira) - Vector(ojo)).to_track_quat("-Z", "Y").to_euler()
         scene.render.filepath = os.path.join(carpeta, nom + ".png")

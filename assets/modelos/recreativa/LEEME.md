@@ -21,6 +21,8 @@ En el .blend todas están guardadas y se ve la A. La lista está en `VARIANTES`,
 - **Estanque** de 12 × 19 m con puente curvo de bambú, nenúfares y paseo de losas alrededor.
 - **Paseos**: el del estanque, uno de boca a boca a lo largo, un cruce de lado a lado del jardín central y el anillo de cada cancha, con pasos a las bocas de los costados y a los muros de los fondos. Están en `CAMINOS`: cada arriate se bordea solo donde da a un paseo.
 - **Plantas**: árboles, palmeras, bambú, plataneras, monsteras, helechos, flores, enredaderas y hierba. Son copias enlazadas de unas pocas mallas (`plantas.py`).
+- **Suelo**: las losas tienen el canto redondeado y desportillado, cada piedra a su altura y la junta hundida con musgo. La tierra tiene terrones en la malla y grava en el material. El bordillo de los arriates (`bordillo_gastado`) lleva desconchones en los cantos, golpes, rozaduras y tierra pegada abajo.
+- **Hojas**: cada hoja lleva UV (U de canto a canto, V de la base a la punta). El material dibuja con ella el nervio central y los laterales (pinnados, paralelos o en raya), las manchas de clorofila, el canto más oscuro, la base amarillenta, el envés más claro y el brillo de cera. La monstera lleva además sus agujeros, por transparencia. Las palmeras llevan en el tronco los muñones de las ramas cortadas, en espiral y más grandes arriba.
 
 ## Agua animada
 
