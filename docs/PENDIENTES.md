@@ -24,6 +24,7 @@ El 12 de diciembre, en `trabajo-pc2` y sin reconstruir desde cero: compila, las 
 
 ## Avatar
 
+- [ ] Cuerpo humano: el juego usa aún el de MakeHuman; los humanos detallados de Tripo (`assets/modelos/avatar/referencias/humanos/`) eran la referencia y solo se usaron para los pesos del esqueleto.
 - [ ] Rayas y manchas prehechas del pelaje (tigre, atigrado, leopardo, lince), aprobando cambio por cambio.
 - [ ] Después: cortes de pelo y melenas (el león no tiene melena). Placeholders Rapado, Cresta, Rastas y Moño; color libre.
 - [ ] Ropa: integrar el lote 1 (exportador, `AvatarOutfit`, tinte, pesos), lanzarlo por raza, y hacer prendas clásicas, calzado y guantes.
