@@ -216,6 +216,9 @@ struct MeshInstance {
     // mitades de 16 bits; ver PackBlink) y parpadea con esta semilla. Todas las piezas de un tripulante llevan la
     // misma, para que cierren a la vez. 0: nada.
     float blinkSeed = 0;
+    // Ojo vivo (mesh.hlsl, ShadeLivingEye): > 0, la semilla de su vida (EyeGaze), la misma que la del parpadeo de su
+    // tripulante. El backend pone cada fotograma la mirada en surfaceB. 0: nada.
+    float eyeSeed = 0;
     // Superficie propia de un asteroide con variante (PlanetColor.h, lote 4); x = 0 si no la tiene.
     // surfaceA: estilo (1 metal, 2 basalto, 3 sales) y color oscuro; surfaceB: color claro y parametro 0;
     // surfaceC: parametros 1 y 2, semilla y nada.

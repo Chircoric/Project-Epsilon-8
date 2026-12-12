@@ -1309,7 +1309,20 @@ void SdlGpuBackend::BuildGpuData(const FramePacket& f) {
         gpuMeshes_.back().lightColor.a = 0.0f;   // indice del bloque de crateres; 0 = ninguno
         gpuMeshes_.back().light2Color.a = 0.0f;  // cuantos
         // El parpadeo, en el hueco del color ambiente: 0 sin datos; 1 + cuanto cierra, si la malla los lleva.
-        gpuMeshes_.back().ambientColor.a = m.blinkSeed > 0.0f ? 1.0f + BlinkAmount(f.time, m.blinkSeed) : 0.0f;
+        // Con el parpadeo van el que acompana a las sacadas grandes y el parpado que baja al mirar abajo (EyeGaze).
+        if (m.blinkSeed > 0.0f) {
+            const EyeLife life = EyeGaze(f.time, m.blinkSeed);
+            const float blink = std::max(BlinkAmount(f.time, m.blinkSeed), life.blink);
+            gpuMeshes_.back().ambientColor.a = 1.0f + std::min(1.0f, blink + LidFollow(life) * (1.0f - blink));
+        } else
+            gpuMeshes_.back().ambientColor.a = 0.0f;
+        // El ojo vivo: la mirada de ahora en surfaceB (mesh.hlsl, ShadeLivingEye): giro, inclinacion, pupila fijada (1 + 0..1;
+        // 0, la pone la luz) y cuanto mira a la camara.
+        if (m.eyeSeed > 0.0f) {
+            const EyeLife life = EyeGaze(f.time, m.eyeSeed);
+            const float pupil = ForcedPupil();
+            gpuMeshes_.back().surfaceB = {life.yaw, life.pitch, pupil >= 0.0f ? 1.0f + std::min(pupil, 1.0f) : 0.0f, life.attention};
+        }
     }
     // Los crateres van detras de las instancias, en bloques del mismo tamano: cuatro por bloque.
     // mesh.hlsl los lee con el indice que lleva la instancia en el alfa de sus colores de luz.

@@ -105,6 +105,111 @@ Lecciones:
 
 Pendiente o flojo: el borde del iris contra la esclerótica aún se ve algo nítido de frente; la sombra del párpado superior sobre el globo es débil; el menisco apenas se aprecia a esta distancia.
 
+## 6. Fase 2 hecha (2026-12-12): el ojo vivo en el juego
+
+Solo en la raza humana. Comparación en `ojo_vivo_juego.png`. Arriba están las tres filas de antes y después, de frente, a 15° y a 345°. Abajo, el iris azul y el gris.
+
+**Malla** (`BuildLivingEyes`, en `game/src/AvatarMesh.cpp`). No hace falta rehacer `avatar.bin`:
+- Al montar el aspecto (`GameModels.cpp`), a cada lado de la malla «ojos» de MakeHuman, ya mezclada, se le ajusta una esfera por mínimos cuadrados.
+- En su lugar se genera un globo de 44 anillos y 56 segmentos con la córnea abombada. Las medidas, en radios del globo, son las del prototipo.
+- Los huesos se copian del vértice viejo más cercano y la pieza «iris» ya no se dibuja.
+- Las coordenadas llevan el marco del ojo: `uv` = (x, y) y `u2` = z, en radios. La x apunta a la nariz y la y hacia arriba. En `v2` va el lado: +1 si la nariz queda hacia +X de la malla.
+- Trampa: `toMesh` refleja la y y, en un lado, también la x. Por eso el giro de los triángulos depende del lado: con una reflexión se invierte y con dos se conserva. Si se equivoca, ese ojo se ve blanco, porque se dibuja por dentro.
+
+**Texturas** (`game/assets/modelos/ojos/`, generadas con `texturas_ojo.py --juego`, bajo CC BY-SA):
+- `ojo_esclerotica.png` va en el color.
+- `ojo_iris.png` va en el hueco del relieve: R gris, G collar, B altura, A fibras.
+- `ojo_vivo_orm.png` es un ORM liso con alfa 0,60. Es la marca del material en `mesh.hlsl`, en el rango de 0,55 a 0,75. El `ojo_orm.png` de MakeHuman lleva 0,50, y con el umbral en 0,50 el ojo viejo caía en este material y salía blanco.
+- Si falta `ojo_esclerotica.png`, el juego vuelve al ojo de MakeHuman. Así se sacan las capturas del «antes»: se aparta ese archivo de la carpeta de compilación.
+
+**Sombreado** (`ShadeLivingEye` en `engine/shaders/mesh.hlsl`):
+- El vertex shader pasa, con los huesos, los ejes X y Z de la malla (`axisX`, `axisZ`) y de ellos sale el marco del ojo en la vista.
+- En la córnea, el rayo de la vista se refracta con índice 1,376 y baja hasta el cono del iris en dos pasos. El iris se ve hundido y, de lado, la pupila sale ovalada.
+- Iris: el tono del aspecto fuera y un collar más cálido dentro, el gris dividido por 0,72, fibras claras, criptas en sombra y una cáustica en el lado contrario a la estrella.
+- Pupila analítica: su radio se estira sobre la imagen. En esta fase es fija (0,30 del iris).
+- La esclerótica es equirrectangular y la costura de la sien está corregida en las derivadas.
+- Normal de la córnea o del globo, lisa. Rugosidad 0,035 en la córnea y 0,12 en la esclerótica.
+- Oclusión analítica de los párpados: el superior, ancho; las comisuras y el inferior, menos. Lo demás (reflejo de entorno, luz de relleno del ojo mojado, lámparas) lo pone el camino común de `ShadeMesh`.
+
+Pendiente:
+- La oclusión es analítica y no sigue la forma de los párpados de cada aspecto. Si hace falta, se puede hornear por vértice.
+- No hay menisco: el borde del párpado lo dejan las pestañas.
+- Pupila y mirada fijas: es la fase 3.
+- Las razas siguen con su `globo_`/`retina_`/`pupila_`: es la fase 4.
+
+## 7. Fase 3 hecha (2026-12-12): la vida del ojo
+
+Montaje en `ojo_vivo_vida.png`: mirada fija a un lado y abajo (el párpado acompaña), la cabeza girada 20° mirando al frente y mirando a la cámara, y la pupila cerrada y abierta.
+
+**Mirada** (`EyeGaze` en `engine/src/Models.cpp`, por tripulante y sin red):
+- Cada tramo de 1,5 s trae una sacada en un momento al azar, así que salen de 0,5 a 2,5 s entre una y otra. Dura de 30 a 60 ms, según lo que salte.
+- Cada destino: el 60 % de las veces, a quien mira, con un desvío de hasta 1,5°. Si no, a otra parte: hasta 12° a los lados y 7° arriba o abajo, con algo de sesgo hacia abajo.
+- Siempre hay una deriva de un cuarto de grado.
+- La mitad de las sacadas grandes (más de 8°, o cambiar de a quién mira) traen un parpadeo.
+- La semilla es la del parpadeo (`blinkSeed`; `MeshInstance::eyeSeed` en el ojo), así que ojos y párpados de un tripulante van juntos.
+- El backend pone cada fotograma, en `surfaceB` del ojo: giro, inclinación, pupila fijada y cuánto mira a la cámara.
+
+**Ojo girado sin mover la malla** (`ShadeLivingEye`):
+- El globo es una esfera; al girar, solo cambia de sitio la córnea.
+- El shader traza el ojo girado a lo largo del rayo de la vista que pasa por el píxel: primer corte con la esfera o, por delante del limbo, con la esfera de la córnea, en el marco girado.
+- A partir de ese punto todo sale como en la fase 2: refracción, iris, esclerótica que gira con el ojo y normal. La sombra de los párpados se queda en el marco de la cabeza.
+- Mirar a la cámara: la dirección sale del rayo de vista de ese píxel, hasta 30° del frente. Cada ojo usa la suya, así que convergen solos.
+
+**Párpados:** al mirar abajo baja el de arriba, hasta un 30 % del cierre del parpadeo (`LidFollow` en `Mesh.h`). Va con la forma `parpados_cerrados` que ya existía.
+
+**Pupila:** sale de la luz que llega al ojo, la de la estrella y el ambiente más las lámparas cercanas, en la dirección de la mirada. Va de 0,46 del iris a oscuras a 0,20 a pleno sol. Cambia al momento, sin adaptación.
+
+**Órdenes:** `mirada <x> <y> | camara | no` y `pupila <0-1 | no>` (`docs/pruebas.md`).
+
+Pendiente:
+- La pupila no se adapta poco a poco (haría falta guardar estado por tripulante).
+- «A quien mira» es siempre la cámara: en partida no mira aún a la consola más cercana ni a otros tripulantes.
+- Al mirar arriba el párpado no se levanta.
+- Las razas siguen sin el ojo vivo: es la fase 4.
+
+## 8. Fase 4 EN CURSO (parada el 2026-12-12): el ojo vivo en las razas
+
+### Lo hecho, compilado y sin verificar del todo
+
+- **Tabla por raza:** `LivingEyeFor(race)` en `game/src/AvatarMesh.cpp`, con la estructura `LivingEyeLook` en `AvatarMesh.h`. Fija la pupila (0 redonda, 1 ranura, 2 barra), el tamaño del iris (`irisScale`, 1 = humano), el tapetum (0 sin, 1 verde dorado, 2 azul verdoso, 3 rojizo) y el tono del blanco. Son cifras iniciales para probar.
+- **Montaje** (`GameModels.cpp`):
+  - `globo_<raza>` se cambia por `BuildLivingEyes(globo, &retina, irisScale)` y ya no se dibujan `retina_` ni `pupila_`.
+  - `Builder::LivingEye(LivingEyeLook)` guarda en `ModelPart::eyeShape` y `ModelPart::eyeSclera` lo de la raza.
+  - `GameLayer.cpp` y `main.cpp` lo pasan a `surfaceC.yzw` (pupila, iris, tapetum) y a `surfaceA.yzw` (blanco). En los dos, el `.x` va a 0 para no activar ni pelaje ni asteroide.
+- **`BuildLivingEyes`, dos modos:**
+  - *Globo* (humano y felino, que sí tienen esferas): ajuste de esfera como en la fase 2. El eje de reposo va hacia el centro de la retina vieja y la córnea crece con `irisScale`.
+  - *Ventana* (las demás razas): sus ojos son casquetes pegados a la cabeza esculpida (`construir_cuerpos_tripo.py`, función `ojos`), no globos. Se distinguen porque en un casquete hay puntos cerca de su centro de masas y en un globo no. El casquete se queda como ventana y detrás va un globo virtual de 1,1 veces su semiancho, con el frente justo detrás de ella. El eje de reposo es la normal media del casquete.
+  - En los dos modos, el eje de reposo viaja en `v2`: |v2| = 1 + a + 128 b, con a y b los grados de giro e inclinación más 64.
+- **Shader** (`ShadeLivingEye`):
+  - Descodifica el eje de reposo, que sustituye al frente como base de la mirada, y limita la mirada a la cámara a 30° de ese eje.
+  - Escala iris, limbo, córnea y raíz con `irisScale`.
+  - Pupila en ranura vertical, que de noche se abre casi a un círculo, o en barra horizontal. Con esas formas, la imagen del iris se lleva fuera de su pupila redonda.
+  - Tapetum: brillo dentro de la pupila cuando la luz llega de cerca de quien mira.
+  - Tinte del blanco.
+  - El trazado admite el globo hasta un radio detrás del píxel (`clamp(t, -0.3, 1.0)`).
+
+### Dónde quedó
+
+1. **Probado y bien:** felino (globo, ranura) y vulpino (ranura) de frente, con `raza 1` y `raza 3`.
+2. **Fallo encontrado:** en el cánido y el leporino no se veía la pupila y el iris salía en vetas radiales; con `pupila 1`, toda la ventana negra. Causa: algunos puntos del casquete caen lejos (en el conejo, los rayos del guion de Blender dan en las orejas o la cara) y el radio del globo salía de 8 cm.
+3. **Arreglo aplicado y compilado, sin mirar en pantalla:** en el modo ventana se descartan los puntos a más de 2,5 veces la mediana de distancia y el semiancho sale de la mediana de las distancias en el plano dividida por 0,58 (los anillos son iguales). Los primeros números ya salen razonables: el cérvido (raza 8) da un radio de 1,19 cm y mira 26° hacia fuera.
+4. **Queda en el código una línea de depuración** (`EPS_OJO_DEPURA`, marcada con `// DEPURA` en `AvatarMesh.cpp`, junto con `#include <cstdio>`). Imprime centro, radio y eje de cada ventana. **Hay que quitarla** al cerrar la fase.
+
+### Plan para seguir
+
+1. Compilar limpio (`--clean-first`: se tocaron cabeceras) y pasar las pruebas. Antes de esta fase, `epsilon_game_tests` daba un solo fallo, ajeno a los ojos: «Puente modelado en Blender», en `game_tests.cpp:9004`.
+2. Sacar las 12 razas de frente y mirarlas, con `raza N`, `mirada camara`, `sinropa no 0` y `enfoque 11 1.69`. Con `EPS_OJO_DEPURA=1` en el entorno, el juego escribe en la salida de error el radio y el eje de cada ventana: deben salir entre 1 y 2 cm.
+3. Si alguna raza sigue mal (pupila invisible, vetas radiales), mirar su eje de reposo. Si queda casi de canto a la cámara, el iris se ve rasante: limitar la mirada a la cámara o mezclar el eje con el frente.
+4. **Pelo sobre el ojo:** en las razas de ventana, el casquete está 1,2 mm sobre la piel y el pelaje de la cara asoma por encima. La pupila vieja iba a 2,6 mm. Opción: subir la ventana un 8 % de su semiancho a lo largo de su normal, en `BuildLivingEyes`, modo ventana.
+5. Afinar `LivingEyeFor`: tamaño del iris, para que se vea poco blanco; tonos; y que la ranura cerrada de día no quede demasiado fina.
+6. Probar el tapetum: necesita una luz cerca de la cámara (en el editor, mirar con la estrella detrás de quien mira).
+7. Comparar antes y después: el «antes» sale apartando `out/build/x64-sdl-release/modelos/ojos/ojo_esclerotica.png`.
+8. Quitar la depuración, documentar aquí la fase cerrada (tabla final, capturas en `docs/`) y actualizar la memoria.
+
+**Herramientas de captura** (`assets/modelos/avatar/ojo_prototipo/capturas/`):
+- `captura_ojo.sh <nombre> <grados> [órdenes…]`, desde `EpsilonEngine`, con `CAPTURAS=<carpeta>`.
+- `montar.py`: recorta y junta capturas por parejas. Se lanza con `blender --background --factory-startup --python montar.py -- salida.png x0 y0 ancho alto escala a1 b1 [a2 b2 …]`. El recuadro del editor a 1600 × 900 es x 104, ancho 416; los ojos de cerca, y 395, alto 140.
+
 ## Fuentes
 
 - Unity HDRP, Eye Shader y Understand eyes: https://docs.unity3d.com/Packages/com.unity.render-pipelines.high-definition@14.0/manual/eye-shader.html y https://docs.unity3d.com/Packages/com.unity.render-pipelines.high-definition@17.0/manual/understand-eyes.html
