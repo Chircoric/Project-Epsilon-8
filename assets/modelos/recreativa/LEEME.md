@@ -28,10 +28,19 @@ En el .blend todas están guardadas y se ve la A. La lista está en `VARIANTES`,
 
 El agua se mueve con el fotograma: cada material de agua lleva un nodo de tiempo (driver `(frame - 1) / 24`, en segundos) que mueve ruido 4D.
 
-- **Cascada**: los hilos bajan a 2,6 m/s y los finos a 1,7 m/s. Los bordes de la lámina se deshilachan con ruido, en vez de cortar en seco.
-- **Espuma**: bulle en el sitio.
+- **Cascada**: no está centrada ni repetida. Cada cara lleva:
+  - un chorro principal desplazado (`PRINCIPAL`) con su capa de detrás;
+  - un hilillo;
+  - un chorro secundario que nace en otro salto;
+  - dedos sueltos que se escapan por los cantos en cada caída.
+
+  El borde de cada salto es irregular. La segunda UV, `caida`, lleva la velocidad del agua: 0 en el borde y 1 tras metro y medio de caída. Con ella el material pasa de una lámina lisa y transparente (solo transparencia y reflejo, sin emisión) a vetas cada vez más largas, grumos de espuma y huecos que dejan ver la roca. Dos capas de vetas a la misma velocidad, mezcladas por la velocidad del agua, evitan que la textura se deforme con el tiempo.
+- **Espuma**: bulle en el sitio. Donde rompe el chorro levanta una corona con bulto, y en el estanque salen ondas en círculo desde ese punto. Debajo hay burbujas.
+- **Niebla**: tres volúmenes por cara (`niebla_cascada`), con ruido que sube y se mueve.
 - **Estanque y piscina**: las ondas derivan despacio.
-- **Salpicaduras**: tres tandas de gotas que se turnan fotograma a fotograma.
+- **Salpicaduras**: muchas gotas pequeñas y estiradas, como se ven al caer rápido, en tres tandas que se turnan fotograma a fotograma.
+- **Rocas de la cascada**: cortes más hondos, tamaños variados, regueros de escorrentía, algas en lo que siempre está mojado y musgo solo en lo seco.
+- **Render**: con desenfoque de movimiento (obturador 0,5). Ojo: el desenfoque solo afecta a lo que se mueve de verdad, como la cámara; el agua se mueve en el material y no se emborrona.
 
 `--animacion` graba 120 fotogramas (5 s) de un acercamiento a la cascada en `vistas/anim/`, y `hacer_video.py` los junta en `vistas/cascada_animada.mp4`. Con `--rapido` saca solo tres fotogramas de prueba. En el juego habrá que hacer lo mismo en el shader, desplazando las UV con el tiempo.
 
