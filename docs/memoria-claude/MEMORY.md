@@ -1,0 +1,33 @@
+- [Medir FPS de planetas](medir-fps-planetas.md) — límite de tarjeta cerca de planetas; medir solo, sin vsync ni otras sesiones
+- [De cerca no es la superficie](fps-cerca-planeta-no-es-superficie.md) — de muy cerca no se usa el horneado (sharpEnough); en Europa las raíces son el coste
+- [Compilar Nebulosa](compilar-nebulosa.md) — orden de compilación, reconstruir limpio tras tocar cabeceras y capturas sin manos
+- [Python en este equipo](python-en-este-equipo.md) — solo hay el intérprete de Ansys, sin numpy ni Pillow
+- [Modelos glTF del juego](modelos-gltf-nebulosa.md) — carpeta, ejes, escala y prueba en el motor de los modelos de Blender
+- [Diseño economía y armamento](diseno-economia-armamento.md) — elementos raros, planos alienígenas, armas humanas y alienígenas acordadas
+- [Codificación en PowerShell 5](powershell-codificacion-utf8.md) — Get-Content -Raw | Set-Content estropea tildes y añade BOM; usar Edit o sed
+- [Bloqueos parciales en PowerShell](powershell-bloqueos-parciales.md) — una orden rechazada puede haberse aplicado a medias; revisar antes de repetir
+- [Interior de estilo humano](interior-estilo-humano.md) — el puente e interior actuales son el estilo humano; otros vendrán, por ahora solo esta nave
+- [Escape en cápsulas](escape-capsulas.md) — al 10 % de casco, huir con temporizador o hundirse; consecuencias por dificultad
+- [Cifras iniciales de balanceo](balance-cifras-iniciales.md) — el balance es empírico: proponer una cifra inicial para probar, no esperar cifras cerradas
+- [Antimateria y estación nivel 2](antimateria-estacion-nivel-2.md) — quitar centrales; generador de antimateria = módulo de estación principal nueva, fabricado por la origami
+- [Plan del interior de la cabina](interior-cabina-plan.md) — puente de 40 m alineado con el ventanal, zonas, estilo; puente ya modelado en Blender (puente.gltf) con tragaluz
+- [Pasillo de referencia](pasillo-modulo-referencia.md) — pasillo_prototipo.blend aprobado: estilo y nivel de detalle para todos los módulos nuevos
+- [Avatares del jugador](avatares-jugador.md) — modulares, humanos e híbridos animales, 1.ª/2.ª/3.ª persona, género aparente elegible
+- [Requisitos del cuerpo híbrido](avatares-requisitos-cuerpo.md) — base censurada, ropa interior extendida, volúmenes, postura animal, músculo y skins de admin
+- [Zona residencial con acceso parcial](zona-residencial-acceso.md) — un apartamento por jugador junto a los elevadores centro→anillo; puertas lejanas cerradas
+- [Heliosfera y color de planetas](heliosfera-y-color-planetas.md) — burbuja de viento estelar en la nebulosa y color como pista de elementos; solo documentado
+- [Empaquetado y distribución](empaquetado-distribucion.md) — tools/empaquetar.ps1, decisiones (DLL locales, sin /MT) y pendientes antes de publicar
+- [Scripts con barras invertidas](scripts-con-barras.md) — escribir con Write; heredoc, perl en línea y re.sub rompen \ y \n
+- [Necesidades: comer y cuidarse](necesidades-comer.md) — mecánica nueva; nada servido en los modelos; plan del avatar comiendo
+- [Peinados del avatar](avatar-peinados.md) — diez CC0 de MakeHuman montados; pendiente sin aprobar: mover mechones, color libre, más estilos
+- [Modelos de Tripo3D](modelos-tripo3d.md) — plan Pro de pago: lo generado es propio (CC BY-SA); cabezas de animal como molde del avatar
+- [Piel del avatar con fotos](piel-avatar-foto.md) — pieles CC0 de MakeHuman teñidas por el editor; el ruido y el detalle gris salieron granulados
+- [Bambú a bordo](bambu-a-bordo.md) — justificación aprobada; la madera barnizada de la nave es bambú cultivado, plantas = soporte vital
+- [Niveles gráficos y shaders](niveles-graficos-shaders.md) — seis calidades aprobadas y plan de 9 familias de shaders; TAA antes que AO/SSR
+- [Herramienta de pelaje](herramienta-pelaje.md) — cobertura de híbridos (pelo, plumas, brillo): fases 0-2 hechas (UV única, mapas, shader con humedad y LOD); sigue la fase 3
+- [Cuerpos de las razas](cuerpos-razas-tripo.md) — 12 razas montadas en el juego, decisiones y pendientes
+- [Armaduras modulares](armaduras-modulares.md) — cascos deformables por especie; flujo Tripo con Dividir; prueba de ajuste hecha, falta llevarla al juego
+- [Cascos humanos con guion de Blender](naves-humanas-generador-blender.md) — guion sin interfaz por clase (corveta hecha), trampas de nombres de zona y captura en el juego
+- [Pendiente: cortes de pelo y melenas](pendiente-cortes-melenas.md) — aplazado por el usuario hasta acabar rayas y manchas
+- [Ropa en Blender](ropa-en-blender.md) — lote 1 de 9 prendas desde el cuerpo, sin Tripo; guion solo lee avatar.blend; falta integrar en el juego
+- [Ojos realistas](ojos-realistas.md) — investigación 2026-12-11, propuesta en docs/diseno-ojos.md; sin empezar

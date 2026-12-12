@@ -1,0 +1,5 @@
+Capturas de poses forzadas del esqueleto sobre los pesos de piel.
+ - antes/   : pesos anteriores (transferencia por cercania + alisado fuerte). h_* = humano, f_* = felino, z_* = zoom.
+ - despues/ : pesos nuevos (pulir_pesos.py). <cuerpo>_<pose>_<f|l|a>.png (delante, lado, detras).
+ - despues/medidas.txt : aristas que cambian mas de un 25 % de longitud y alargamiento medio (medir_poses.py).
+Scripts: fotos_poses.py, medir_poses.py, mapa_pesos.py (mapa de calor de un hueso).

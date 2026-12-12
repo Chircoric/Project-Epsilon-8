@@ -1,0 +1,24 @@
+M modelo cuerpo 13380 vertices
+M brazos90        aristas fuera de +-25%:   213  peor ratio 0.09 en z=1.48 x=-0.20  media|log| 0.0107
+M brazos150       aristas fuera de +-25%:   290  peor ratio 0.18 en z=1.43 x=-0.18  media|log| 0.0129
+M brazos_delante  aristas fuera de +-25%:   251  peor ratio 0.06 en z=1.33 x=0.16  media|log| 0.0119
+M codo100         aristas fuera de +-25%:   229  peor ratio 0.50 en z=1.17 x=-0.38  media|log| 0.0096
+M zancada         aristas fuera de +-25%:   230  peor ratio 0.19 en z=0.56 x=0.19  media|log| 0.0135
+M agachado        aristas fuera de +-25%:   321  peor ratio 0.32 en z=0.56 x=-0.20  media|log| 0.0192
+M torsion         aristas fuera de +-25%:    64  peor ratio 0.08 en z=1.52 x=-0.01  media|log| 0.0145
+M modelo cuerpo_felino 16690 vertices
+M brazos90        aristas fuera de +-25%:   664  peor ratio 4.46 en z=1.51 x=0.18  media|log| 0.0107
+M brazos150       aristas fuera de +-25%:   867  peor ratio 0.11 en z=1.44 x=-0.18  media|log| 0.0148
+M brazos_delante  aristas fuera de +-25%:   923  peor ratio 0.17 en z=1.33 x=-0.18  media|log| 0.0146
+M codo100         aristas fuera de +-25%:   544  peor ratio 0.09 en z=1.23 x=-0.35  media|log| 0.0104
+M zancada         aristas fuera de +-25%:   857  peor ratio 0.10 en z=0.55 x=0.10  media|log| 0.0171
+M agachado        aristas fuera de +-25%:  1270  peor ratio 0.09 en z=0.53 x=0.07  media|log| 0.0255
+M torsion         aristas fuera de +-25%:   779  peor ratio 5.21 en z=1.51 x=-0.16  media|log| 0.0216
+M modelo cuerpo_felino_h 13725 vertices
+M brazos90        aristas fuera de +-25%:   695  peor ratio 0.10 en z=1.45 x=0.18  media|log| 0.0150
+M brazos150       aristas fuera de +-25%:   950  peor ratio 0.08 en z=1.40 x=0.21  media|log| 0.0209
+M brazos_delante  aristas fuera de +-25%:   672  peor ratio 0.11 en z=1.38 x=0.17  media|log| 0.0155
+M codo100         aristas fuera de +-25%:   617  peor ratio 0.20 en z=1.22 x=0.38  media|log| 0.0133
+M zancada         aristas fuera de +-25%:   970  peor ratio 0.10 en z=0.55 x=0.18  media|log| 0.0237
+M agachado        aristas fuera de +-25%:  1251  peor ratio 0.07 en z=0.53 x=0.18  media|log| 0.0306
+M torsion         aristas fuera de +-25%:   659  peor ratio 5.51 en z=1.53 x=0.02  media|log| 0.0233

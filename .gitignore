@@ -21,5 +21,6 @@ ajustes.txt
 *.blend2
 tests/data/*.ahora.txt
 
-# Blender demasiado grande para GitHub (>100 MB)
-assets/modelos/pasillo/pasillo_prototipo.blend
+
+# Cache de Python.
+__pycache__/

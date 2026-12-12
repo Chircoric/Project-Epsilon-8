@@ -49,6 +49,7 @@ def hoja(bm, base, d, largo, ancho, caida=0.4, seg=5, mi=0, pliegue=0.18, forma=
         lado = Vector((1, 0, 0))
     lado = (Matrix.Rotation(giro, 3, d) @ lado.normalized())
     p, paso, fila = Vector(base), largo / seg, None
+    uvl = bm.loops.layers.uv.verify()
     for i in range(seg + 1):
         t = i / seg
         w = ancho * (forma(t) if forma else math.sin(math.pi * (0.06 + 0.94 * t) ** 0.8))
@@ -56,7 +57,10 @@ def hoja(bm, base, d, largo, ancho, caida=0.4, seg=5, mi=0, pliegue=0.18, forma=
         v = [bm.verts.new(p - lado * w * 0.5 + n * w * pliegue), bm.verts.new(p), bm.verts.new(p + lado * w * 0.5 + n * w * pliegue)]
         if fila:
             for k in (0, 1):
-                bm.faces.new((fila[k], fila[k + 1], v[k + 1], v[k])).material_index = mi
+                f = bm.faces.new((fila[k], fila[k + 1], v[k + 1], v[k]))
+                f.material_index = mi
+                for lp, uv in zip(f.loops, ((k / 2, (i - 1) / seg), ((k + 1) / 2, (i - 1) / seg), ((k + 1) / 2, t), (k / 2, t))):
+                    lp[uvl].uv = uv
         fila = v
         p = p + d * paso
         d = (d + Vector((0, 0, -caida / seg))).normalized()
@@ -107,6 +111,22 @@ def palmera(mats, sem, alto=5.0):
         pts.append(inc * t * t + Vector((0, 0, alto * t)))
         rad.append((0.2 - 0.09 * t + 0.1 * max(0, 0.08 - t) / 0.08) * (1.0 + (0.1 if i % 2 else -0.04)))
     tubo(bm, pts, rad, 12, 1)
+    # munones de las ramas cortadas, en espiral: cortos y gastados abajo, grandes y apretados en la pina de arriba
+    n_mun = int(alto * 62)
+    for k in range(n_mun):
+        t = 0.12 + 0.86 * (k / n_mun) ** 0.8
+        i = min(39, int(t * 40))
+        f = t * 40 - i
+        eje = pts[i].lerp(pts[i + 1], f)
+        rr = rad[i] + (rad[i + 1] - rad[i]) * f
+        tg = (pts[i + 1] - pts[i]).normalized()
+        a = k * 2.399963 + r.uniform(-0.08, 0.08)
+        fuera = Vector((math.cos(a), math.sin(a), 0))
+        fuera = (fuera - tg * fuera.dot(tg)).normalized()
+        pina = max(0.0, (t - 0.8) / 0.18)
+        largo = (0.05 + 0.12 * t + 0.16 * pina) * r.uniform(0.75, 1.2)
+        ancho = (0.11 + 0.05 * pina) * r.uniform(0.85, 1.15)
+        munon(bm, eje + fuera * rr * 0.82, fuera, tg, largo, ancho, 0.05 + 0.03 * pina, 0.55 + 0.25 * pina, 1, 3)
     top = pts[-1]
     for k in range(22):
         a = k * 2.399963
@@ -114,6 +134,24 @@ def palmera(mats, sem, alto=5.0):
         fronda(bm, top, (math.cos(a) * math.cos(el), math.sin(a) * math.cos(el), math.sin(el)), r.uniform(2.0, 2.6), 1.6, 22,
                0.62, 0.06, 2, 0, 0.8)
     return _malla("pl_palmera", bm, mats)
+
+
+def munon(bm, base, fuera, arriba, largo, ancho, grueso, subida, mi_lado, mi_corte):
+    """Base de una rama cortada: cuna aplastada que sale del tronco hacia fuera y arriba, con el corte en bisel."""
+    d = (fuera * (1 - subida) + arriba * subida).normalized()
+    lado = d.cross(fuera if abs(d.dot(fuera)) < 0.99 else arriba).normalized()
+    nrm = lado.cross(d).normalized()
+    if nrm.dot(fuera) < 0:
+        nrm = -nrm
+    anillos = []
+    for s, k, sesgo in ((0.0, 1.0, 0.0), (0.55, 0.92, 0.0), (1.0, 0.78, 1.0)):
+        c = base + d * largo * s + arriba * (largo * 0.35 * sesgo)       # el corte sube por fuera: queda en bisel
+        w, h = ancho * k * 0.5, grueso * k * 0.5
+        anillos.append([bm.verts.new(c + lado * x * w + nrm * y * h) for x, y in ((-1, -0.6), (1, -0.6), (0.75, 1), (-0.75, 1))])
+    for a0, a1 in zip(anillos[:-1], anillos[1:]):
+        for j in range(4):
+            bm.faces.new((a0[j], a0[(j + 1) % 4], a1[(j + 1) % 4], a1[j])).material_index = mi_lado
+    bm.faces.new(anillos[-1]).material_index = mi_corte
 
 
 def platanera(mats, sem, alto=1.5):

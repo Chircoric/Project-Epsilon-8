@@ -1,0 +1,296 @@
+diff --git a/assets/modelos/avatar/exportar_avatar.py b/assets/modelos/avatar/exportar_avatar.py
+index 3b7570a..cd83ad1 100644
+--- a/assets/modelos/avatar/exportar_avatar.py	
++++ b/assets/modelos/avatar/exportar_avatar.py
+@@ -18,7 +18,8 @@
+ # Formato (little endian): "EPAV", u32 version (2), u32 piezas; por pieza: u8 largo + nombre,
+ # u32 vertices, float[3] posiciones, float[3] normales, u32 indices, u32 indices[], u8 formas; por
+ # forma: u8 largo + nombre, float[3] desplazamientos. Despues, u8 atributos y los que digan sus bits:
+-# bit 0, u8 por vertice con el peso del desenfoque de la censura (0 a 255; censura.py).
++# bit 0, u8 por vertice con el peso del desenfoque de la censura (0 a 255; censura.py);
++# bit 1, float[2] por vertice con la UV de la piel (muestra; generar_piel.py).
+ 
+ import os
+ import struct
+@@ -135,7 +136,7 @@ def zona_cuerpo(c, ob):
+     return "brazos"
+ 
+ 
+-def pieza(nombre, ob, tris=None, borroso=None):
++def pieza(nombre, ob, tris=None, borroso=None, con_uv=False):
+     """Una pieza: los vertices que usan esos triangulos (todos si tris es None). borroso: el peso del
+     desenfoque de cada vertice del objeto; la pieza lo lleva solo si alguno de los suyos no es cero."""
+     me = ob.data
+@@ -143,12 +144,18 @@ def pieza(nombre, ob, tris=None, borroso=None):
+     lista = [t for t in me.loop_triangles] if tris is None else tris
+     usados, mapa = [], {}
+     indices = []
++    uvs = [] if con_uv else None
++    capa = me.uv_layers.active.uv if con_uv else None
+     for t in lista:
+-        for vi in t.vertices:
+-            if vi not in mapa:
+-                mapa[vi] = len(usados)
++        for vi, lazo in zip(t.vertices, t.loops):
++            # Con UV, un vertice en una costura sale una vez por cada lado.
++            u = tuple(round(c, 6) for c in capa[lazo].vector) if con_uv else None
++            if (vi, u) not in mapa:
++                mapa[(vi, u)] = len(usados)
+                 usados.append(vi)
+-            indices.append(mapa[vi])
++                if con_uv:
++                    uvs.append((u[0], 1.0 - u[1]))  # la V del juego crece hacia abajo
++            indices.append(mapa[(vi, u)])
+     mw = ob.matrix_world
+     giro = mw.to_3x3()
+     pos = [eje(mw @ me.vertices[i].co) for i in usados]
+@@ -168,7 +175,7 @@ def pieza(nombre, ob, tris=None, borroso=None):
+         pesos = bytes(int(round(float(borroso[i]) * 255)) for i in usados)
+         if not any(pesos):
+             pesos = None
+-    return nombre, pos, nor, indices, formas, pesos
++    return nombre, pos, nor, indices, formas, pesos, uvs
+ 
+ 
+ def escribir(piezas):
+@@ -177,7 +184,7 @@ def escribir(piezas):
+         return struct.pack("<B", len(b)) + b
+ 
+     out = bytearray(b"EPAV" + struct.pack("<II", 2, len(piezas)))
+-    for nombre, pos, nor, idx, formas, pesos in piezas:
++    for nombre, pos, nor, idx, formas, pesos, uvs in piezas:
+         out += texto(nombre) + struct.pack("<I", len(pos))
+         for p in pos:
+             out += struct.pack("<3f", *p)
+@@ -189,7 +196,9 @@ def escribir(piezas):
+             out += texto(fn)
+             for d in deltas:
+                 out += struct.pack("<3f", *d)
+-        out += struct.pack("<B", 1 if pesos else 0) + (pesos or b"")
++        out += struct.pack("<B", (1 if pesos else 0) | (2 if uvs else 0)) + (pesos or b"")
++        for u in uvs or ():
++            out += struct.pack("<2f", *u)
+     os.makedirs(os.path.dirname(DESTINO), exist_ok=True)
+     with open(DESTINO, "wb") as f:
+         f.write(out)
+@@ -210,7 +219,7 @@ for ob in sorted(bpy.data.objects, key=lambda o: o.name):
+         borroso = pesos_desenfoque(np.array(coords(me.shape_keys.key_blocks[0])) if me.shape_keys else np.array([v.co[:] for v in me.vertices]))
+         for z, tris in sorted(zonas.items()):
+             # La cabeza del humano de MPFB es parte del cuerpo: sale como la pieza "cabeza" de siempre.
+-            piezas.append(pieza("cabeza" if z == "cabeza" else "cuerpo_" + z, ob, tris, borroso))
++            piezas.append(pieza("cabeza" if z == "cabeza" else "cuerpo_" + z, ob, tris, borroso, con_uv=True))
+     elif ob.data.shape_keys:
+         piezas.append(pieza(ob.name, ob))
+     else:
+@@ -219,18 +228,18 @@ for ob in sorted(bpy.data.objects, key=lambda o: o.name):
+         tmp = bpy.data.meshes.new_from_object(ev)
+         tmp.transform(ob.matrix_world)
+         tmp_ob = bpy.data.objects.new("_tmp", tmp)
+-        nombre, pos, nor, idx, formas, _ = pieza(ob.name, tmp_ob)
++        nombre, pos, nor, idx, formas, _, _ = pieza(ob.name, tmp_ob)
+         if ob.name.startswith(AMOLDADO + RIGIDO):
+             # En el mismo orden en que pieza() los ha tomado.
+             tmp.calc_loop_triangles()
+             orden = list(dict.fromkeys(vi for t in tmp.loop_triangles for vi in t.vertices))
+             formas = heredar(ob.name, [tmp.vertices[i].co.copy() for i in orden])
+-        piezas.append((ob.name, pos, nor, idx, formas, None))
++        piezas.append((ob.name, pos, nor, idx, formas, None, None))
+         bpy.data.objects.remove(tmp_ob)
+         bpy.data.meshes.remove(tmp)
+ 
+ tam = escribir(piezas)
+ print(f"Escrito {DESTINO}: {len(piezas)} piezas, {tam / 1024:.0f} KiB")
+-for n, pos, _, idx, formas, pesos in piezas:
++for n, pos, _, idx, formas, pesos, _ in piezas:
+     borrosos = f"borrosos {sum(1 for p in pesos if p)}  " if pesos else ""
+     print(f"  {n:24s} {len(pos):6d} v {len(idx) // 3:6d} t  {borrosos}{[f[0] for f in formas] or ''}")
+diff --git a/game/include/game/AvatarMesh.h b/game/include/game/AvatarMesh.h
+index 57e70cb..1f0f60f 100644
+--- a/game/include/game/AvatarMesh.h	
++++ b/game/include/game/AvatarMesh.h
+@@ -13,6 +13,8 @@
+ 
+ #include <memory>
+ #include <string>
++#include <array>
++#include "epsilon/RenderTypes.h"
+ #include <utility>
+ #include <vector>
+ 
+@@ -27,6 +29,7 @@ struct AvatarRigPart {
+     // Cuanto se desenfoca cada vertice cuando la piel esta a la vista (pecho, entrepierna y gluteos), de 0
+     // a 1. Vacio: la pieza no tiene nada que tapar.
+     std::vector<float> censor;
++    std::vector<std::array<float, 2>> uvs;  // la UV de la textura de piel, por vertice; vacio: sin ella
+ };
+ 
+ struct AvatarRig {
+@@ -61,6 +64,11 @@ std::vector<AvatarPiece> AvatarPieces(const AvatarLook& look);
+ // El radio del desenfoque, en altura de la figura.
+ inline constexpr float kCensorBlurPerHeight = 0.12f;
+ 
++// La textura de piel (muestra): multiplica el tono elegido; su media es esta y el color se compensa.
++inline constexpr float kSkinTextureMean = 0.72f;
++void SetAvatarSkinTexture(eps::TextureId texture);
++eps::TextureId AvatarSkinTexture();
++
+ // Pruebas: todos los tripulantes sin ropa (el cuerpo base, siempre con su desenfoque). No se guarda ni
+ // viaja por la red; el editor y las partidas siguen ensenando la ropa de cada uno. AvatarModelKey es la
+ // clave del modelo de un aspecto teniendolo en cuenta.
+diff --git a/game/src/AvatarMesh.cpp b/game/src/AvatarMesh.cpp
+index 2351969..cc9f402 100644
+--- a/game/src/AvatarMesh.cpp	
++++ b/game/src/AvatarMesh.cpp
+@@ -22,6 +22,7 @@ namespace {
+ std::mutex rigMutex;
+ std::shared_ptr<const AvatarRig> currentRig;
+ std::atomic<bool> bareTest{false};
++std::atomic<eps::TextureId> skinTexture{0};
+ 
+ // Lector de bytes con limites: un archivo cortado no se sale del bufer.
+ struct Reader {
+@@ -109,12 +110,20 @@ bool ParseAvatarRig(const std::string& bytes, AvatarRig& out, std::string* error
+         if (version >= 2) {
+             // Atributos opcionales, uno por bit: 1, el peso del desenfoque de la censura.
+             const std::uint8_t attributes = r.Get<std::uint8_t>();
+-            if (attributes > 1) return fail("atributos de avatar.bin desconocidos");
++            if (attributes > 3) return fail("atributos de avatar.bin desconocidos");
+             if (r.ok && (attributes & 1)) {
+                 if (verts > bytes.size() - std::min(r.at, bytes.size())) return fail("archivo cortado");
+                 p.censor.resize(verts);
+                 for (float& w : p.censor) w = r.Get<std::uint8_t>() / 255.0f;
+             }
++            if (r.ok && (attributes & 2)) {
++                if (static_cast<std::uint64_t>(verts) * 8 > bytes.size() - std::min(r.at, bytes.size())) return fail("archivo cortado");
++                p.uvs.resize(verts);
++                for (auto& uv : p.uvs) {
++                    uv[0] = r.Get<float>();
++                    uv[1] = r.Get<float>();
++                }
++            }
+         }
+         rig.parts.push_back(std::move(p));
+     }
+@@ -134,6 +143,9 @@ bool LoadAvatarRig(const std::string& path, AvatarRig& out, std::string* error)
+     return ParseAvatarRig(all.str(), out, error);
+ }
+ 
++void SetAvatarSkinTexture(eps::TextureId texture) { skinTexture = texture; }
++eps::TextureId AvatarSkinTexture() { return skinTexture; }
++
+ void SetAvatarRig(std::shared_ptr<const AvatarRig> rig) {
+     std::lock_guard<std::mutex> lock(rigMutex);
+     currentRig = std::move(rig);
+diff --git a/game/src/GameModels.cpp b/game/src/GameModels.cpp
+index e05dcde..d64c6ca 100644
+--- a/game/src/GameModels.cpp	
++++ b/game/src/GameModels.cpp
+@@ -55,6 +55,7 @@ public:
+         model_->parts.push_back(std::move(p));
+     }
+ 
++    void Texture(TextureId texture) { model_->parts.back().texture = texture; }  // la de la ultima pieza
+     ModelRef Done() { return model_; }
+ 
+ private:
+@@ -472,6 +473,8 @@ ModelRef MakeOrganicAvatar(const MeshUpload& upload, const AvatarRig& rig, const
+     std::vector<std::pair<std::string, float>> bars, face;
+     for (const auto& w : weights) (w.first.find("_mas") != std::string::npos || w.first.find("_menos") != std::string::npos ? bars : face).push_back(w);
+     const Vec3f headShift = shift("cabeza", face, 0.0f) + shift("cabeza", bars, 1.62f), hipShift = shift("cuerpo_cinturon", weights, 0.0f);
++    const Rgb tone = SkinTone(look.skin, look.race);
++    const Color skinColor{tone[0] / 255.0f, tone[1] / 255.0f, tone[2] / 255.0f, 1.0f};
+     for (const AvatarPiece& piece : AvatarPieces(look)) {
+         const AvatarRigPart* part = rig.Find(piece.part);
+         if (!part || part->indices.empty()) continue;
+@@ -486,7 +489,20 @@ ModelRef MakeOrganicAvatar(const MeshUpload& upload, const AvatarRig& rig, const
+             mesh.censorBlur = kCensorBlurPerHeight * 1.80f * scale;
+             for (std::size_t i = 0; i < part->censor.size() && i < mesh.vertices.size(); ++i) mesh.vertices[i].u2 = part->censor[i];
+         }
+-        b.Add(piece.part, mesh, {}, {}, piece.color, piece.emissive, false);
++        // Donde el color es el de la piel, la textura la pone encima (muestra: solo en la raza humana).
++        Color color = piece.color;
++        eps::TextureId texture = 0;
++        if (look.race == AvatarRace::Human && AvatarSkinTexture() != 0 && part->uvs.size() == mesh.vertices.size() &&
++            color.r == skinColor.r && color.g == skinColor.g && color.b == skinColor.b) {
++            texture = AvatarSkinTexture();
++            for (std::size_t i = 0; i < mesh.vertices.size(); ++i) {
++                mesh.vertices[i].u = part->uvs[i][0];
++                mesh.vertices[i].v = part->uvs[i][1];
++            }
++            color = Color{color.r / kSkinTextureMean, color.g / kSkinTextureMean, color.b / kSkinTextureMean, color.a};
++        }
++        b.Add(piece.part, mesh, {}, {}, color, piece.emissive, false);
++        if (texture != 0) b.Texture(texture);
+     }
+     return b.Done();
+ }
+diff --git a/game/src/main.cpp b/game/src/main.cpp
+index e008b05..f8abe28 100644
+--- a/game/src/main.cpp	
++++ b/game/src/main.cpp
+@@ -405,6 +405,18 @@ int Run(Options options) {
+                 backend.SetTextureMaps(color, backend.CreateTexture(images.normal.data(), images.size, images.size), backend.CreateTexture(images.orm.data(), images.size, images.size));
+                 assets.surfaces[static_cast<std::size_t>(k)] = color;
+             }
++            {
++                // La textura de piel (muestra), junto a los modelos.
++                const std::string stem = std::string(SDL_GetBasePath() ? SDL_GetBasePath() : "") + "modelos/piel";
++                std::error_code ignored;
++                if (std::filesystem::exists(stem + "_color.png", ignored)) {
++                    const TextureId color = backend.LoadTexture(stem + "_color.png");
++                    if (color != kNoTexture) {
++                        backend.SetTextureMaps(color, backend.LoadTexture(stem + "_normal.png"), backend.LoadTexture(stem + "_orm.png"));
++                        SetAvatarSkinTexture(color);
++                    }
++                }
++            }
+             {
+                 // La nave de un .glb, si lo hay: --nave o modelos/nave.glb junto al ejecutable.
+                 const std::string folder = SDL_GetBasePath() ? std::string(SDL_GetBasePath()) + "modelos/" : "modelos/";
+@@ -533,6 +545,7 @@ int Run(Options options) {
+             ModelRef avatarPreview;
+             std::uint64_t avatarPreviewKey = 0;
+             std::optional<float> avatarTurn;  // pruebas ("sinropa ... grados"): giro fijo de la figura del editor, rad
++            float avatarZoom = 1.0f, avatarFocus = 0.0f;  // muestra: acercar la vista del editor ("enfoque")
+             int cameraTurn = 0;
+             double lastCamera = -1.0;  // s: ultima vez que se refresco una camara de la nave
+             engine.AddLayer(&layer);
+@@ -942,7 +955,11 @@ int Run(Options options) {
+                 else avatarTurn.reset();
+                 return AvatarBareTest() ? "Tripulantes sin ropa" : "Tripulantes vestidos";
+             });
+-            engine.Commands().Add("armadura", "desbloquea armaduras del tripulante: armadura [todas | <0-5>]", [&](const CommandRegistry::Args& args) -> std::string {
++            engine.Commands().Add("enfoque", "muestra: enfoque <aumento> <altura en m>: acerca la vista del editor", [&](const CommandRegistry::Args& args) -> std::string {
++                if (args.size() > 1) avatarZoom = static_cast<float>(std::atof(args[0].c_str())), avatarFocus = static_cast<float>(std::atof(args[1].c_str()));
++                return "Enfoque";
++            });
++            engine.Commands().Add("armadura","desbloquea armaduras del tripulante: armadura [todas | <0-5>]", [&](const CommandRegistry::Args& args) -> std::string {
+                 if (!args.empty()) {
+                     if (args[0] == "todas") ui.settings.armorUnlocked = ~0u;
+                     else ui.settings.armorUnlocked |= 1u << std::clamp(std::atoi(args[0].c_str()), 0, static_cast<int>(AvatarArmor::Count) - 1);
+@@ -2064,7 +2081,7 @@ int Run(Options options) {
+                     }
+                     const bool holo = ui.avatarScene == AvatarScene::Hologram;
+                     Camera view;
+-                    view.SetViewport(kAvatarViewPx, kAvatarViewPx, kAvatarViewPx * 0.5f / std::tan(0.30f), kNearPlaneKm);
++                    view.SetViewport(kAvatarViewPx, kAvatarViewPx, avatarZoom * kAvatarViewPx * 0.5f / std::tan(0.30f), kNearPlaneKm);
+                     FramePacket& a = avatarPacket;
+                     a.frameNumber = rendered;
+                     a.time = ui.clock;
+@@ -2091,7 +2108,7 @@ int Run(Options options) {
+                     const Quatf turn = Quatf::FromAxisAngle({0, 1, 0}, yaw);
+                     const float tall = ui.settings.look.heightCm / 100.0f;
+                     // La vista abarca 0,62 veces la distancia: cabe de pies a orejas, con margen.
+-                    const Vec3f feet{0.0f, tall * 0.5f + 0.06f, (tall + 0.5f) / 0.62f};
++                    const Vec3f feet{0.0f, avatarFocus > 0.0f ? avatarFocus : tall * 0.5f + 0.06f, (tall + 0.5f) / 0.62f};
+                     const Vec3f light = Normalize(Vec3f{-0.45f, -0.75f, -0.5f});
+                     std::uint32_t id = 1;
+                     for (const ModelPart& part : avatarPreview->parts) {
+@@ -2117,6 +2134,7 @@ int Run(Options options) {
+                         }
+                         mi.id = id++;
+                         mi.mesh = part.mesh;
++                        mi.texture = part.texture;
+                         a.meshes.push_back(mi);
+                     }
+                     std::sort(a.meshes.begin(), a.meshes.end(), [](const MeshInstance& x, const MeshInstance& y) { return x.mesh != y.mesh ? x.mesh < y.mesh : x.id < y.id; });
