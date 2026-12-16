@@ -50,6 +50,7 @@ enum class Highlight : int {
     PinnedContact,  // la fila del objetivo fijado en los sensores
     HybridButton,   // el boton de la Hibrida del panel de la nave
     EchoMarker,     // la marca de la pista del escaner, en el radar y en pantalla
+    Silhouette,     // la silueta de lo frio al alcance, en pantalla: un clic encima la enfoca
     Count
 };
 

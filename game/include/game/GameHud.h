@@ -72,6 +72,7 @@ enum class HudActionType : int {
     WalkAboard,     // se levanta de los mandos y anda por dentro de la nave
     GiveCommand,    // value: CommandHolder; index: cual de los de a bordo, si se cede a un jugador
     AnswerCommand,  // value: 1 acepta el mando ofrecido, 0 lo rechaza
+    FocusSilhouette,  // value: id de la anomalia; clic sobre su silueta (radar manual)
 };
 
 // Lo que cambia cada boton del editor de aspecto (HudActionType::Look).
@@ -243,6 +244,9 @@ private:
     std::vector<HudAction> actions_;
     std::uint64_t lastHover_ = 0;
     bool hoverPending_ = false;
+    int interestSeen_ = -1;        // GameSession::InterestCount() la ultima vez que se dibujo
+    int interestShown_ = -1;       // el punto de interes recien declarado, para anunciarlo
+    double interestAt_ = -1.0e9;   // reloj de la interfaz cuando se declaro
     void* textFont_ = nullptr;
     void* titleFont_ = nullptr;
     void* alienFont_ = nullptr;  // lo que viene de fuera: anomalias y alienigenas

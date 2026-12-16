@@ -501,6 +501,13 @@ struct ScannerRules {
     double echoBearingError = 25.0;   // grados que puede errar el rumbo con el nivel 1
     double echoDistanceError = 0.3;   // parte que puede errar la distancia con el nivel 1
     double echoErrorPerTier = 0.5;    // cada nivel de mas multiplica los dos errores por esto
+    // Radar manual: lo frio dentro del alcance no lo revela el barrido. Se adivina en pantalla como una
+    // silueta, mas nitida cuanto mas cerca, y hay que buscarla mirando alrededor. Un clic encima la
+    // enfoca y, al terminar, queda declarada punto de interes. La nave no tiene que estar parada.
+    double focusSeconds = 2.5;        // segundos reales que dura el enfoque
+    double focusEnergy = 40.0;        // EJ por enfoque: una cuarta parte del barrido
+    double focusSlack = 1.25;         // el enfoque se pierde si la silueta se va mas alla de esto por el alcance
+    double silhouetteSharp = 1.0e6;   // km: mas cerca, la silueta se ve nitida del todo
 };
 
 struct WorldRules {

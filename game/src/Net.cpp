@@ -175,7 +175,8 @@ void Wire(A& a, Vessel& v) {
     a(v.driftVelocity); a(v.lastWarpCharge); a(v.radiators); a(v.ramming); a(v.ramWarned); a(v.overheatWarned); a(v.gasWarned);
     a(v.phase); a(v.wreckAge); a(v.wreckPosition); a(v.lossReason);
     a(v.drones); a(v.droneSite); a(v.droneDeposit); a(v.dronesFullWarned); a(v.extractZ); a(v.droneYield);
-    a(v.contacts); a(v.scanProgress); a(v.lastScan); a(v.echo); a(v.echoTarget); a(v.scansDone); a(v.exploring);
+    a(v.contacts); a(v.scanProgress); a(v.lastScan); a(v.echo); a(v.echoTarget); a(v.scansDone);
+    a(v.silhouetteFocus); a(v.silhouetteProgress); a(v.interest); a(v.interestCount); a(v.exploring);
 }
 
 template <class A>

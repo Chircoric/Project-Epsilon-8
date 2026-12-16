@@ -540,6 +540,33 @@ void RegisterGameCommands(CommandRegistry& commands, GameSession& g, TargetRef& 
         if (g.Echo().weak > 0) out += "\n  Senal debil mas alla del alcance: nivel " + std::to_string(g.Echo().needTier);
         return out;
     });
+    commands.Add("siluetas", "para probar: las siluetas al alcance (radar manual), con su distancia, nitidez y firma", [&](const CommandRegistry::Args&) -> std::string {
+        const std::vector<Silhouette> shapes = g.Silhouettes();
+        char line[200];
+        if (shapes.empty()) {
+            std::snprintf(line, sizeof(line), "Ninguna silueta al alcance (%.2f UA)", g.ScanRange() / astro::kAstronomicalUnit);
+            return line;
+        }
+        std::string out;
+        for (const Silhouette& k : shapes) {
+            std::snprintf(line, sizeof(line), "%sAnomalia %d: a %.2f UA, nitidez %.0f %%%s", out.empty() ? "" : "\n", k.id, k.distance / astro::kAstronomicalUnit, k.clarity * 100.0,
+                          k.weak ? (", debil: pide nivel " + std::to_string(k.needTier)).c_str() : "");
+            out += line;
+        }
+        return out;
+    });
+    commands.Add("enfocar", "radar manual: enfoca una silueta como el clic encima: enfocar [id] (sin id, la mas cercana; enfocar -1 cancela)", [&](const CommandRegistry::Args& args) -> std::string {
+        int id = -1;
+        if (!args.empty()) {
+            id = std::atoi(args[0].c_str());
+        } else {
+            double best = 1.0e300;
+            for (const Silhouette& k : g.Silhouettes())
+                if (!k.weak && k.distance < best) best = k.distance, id = k.id;
+            if (id < 0) return commands.Fail("Ninguna silueta enfocable al alcance");
+        }
+        return g.Apply(Order(C::FocusSilhouette, id)) ? (id < 0 ? "Enfoque cancelado" : "Enfocando la anomalia " + std::to_string(id)) : commands.Fail("No se pudo");
+    });
     // ---- Modo creativo ----
     commands.Add("creativo", "modo creativo: invulnerable, todo sin fin, todos los motores y sistemas: creativo [si|no]", [&](const CommandRegistry::Args& args) -> std::string {
         const bool on = args.empty() ? !g.Creative() : (args[0] == "si" || args[0] == "1");
