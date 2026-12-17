@@ -1,29 +1,40 @@
 # IA enemiga: reglas de diseño y técnicas
 
-Estado: **propuesta, sin código**. Escrito el 2026-11-20 tras una revisión de riesgo de patentes. Actualizado el 2026-12-15: el perfil del jugador pasa a ser lo registrado en el **último ataque** (decisión de Coric; ver regla 3 y §6). Esto no es asesoría legal: si el juego se vende, un abogado de propiedad intelectual debe revisar la versión final de la IA.
+Estado: **propuesta, sin código**. Escrito el 2026-11-20. Actualizado el 2026-12-16 por decisión de Coric: la adaptación enemiga sale de las **señales que emite la nave del jugador**, no de los combates (regla 3).
 
 Planes que motivan este documento: combate en tierra y por abordaje, y enemigos que «recuerdan» al jugador (fama) y responden a su armamento (counter).
 
 ---
 
-## 1. Reglas de diseño (restricción legal)
+## Definiciones de Coric (2026-12-16)
 
-Warner Bros. tiene la patente **US 10.926.179** («Nemesis characters, nemesis forts, social vendettas and followers in computer games»), concedida en 2021 y vigente hasta ~2035. Según la prensa especializada, la reivindicación 1 es un método que detecta una interacción entre el avatar del jugador y un personaje no jugador y cambia parámetros de **otro** personaje no jugador a partir de esa detección. **No he leído el texto completo de las reivindicaciones**: hay que consultarlo en el registro de la USPTO antes de decidir casos dudosos.
+Donde choquen con un apartado posterior, mandan estas.
 
-Por eso, la IA de Nebulosa sigue estas reglas:
+1. **El enemigo alienígena nunca intenta comunicarse con el jugador: solo ataca.** Sin mensajes, amenazas, burlas ni diálogo.
+2. **Solo se adapta por retroalimentación de datos, y los datos son las señales que emite la nave del jugador** (telemetría, firma de sus armas y escudos). Ningún combate, impacto ni nave destruida produce datos ni adelanta una captación. Un **reductor de señal** reduce el efecto: la **cantidad de características captadas** determina el nivel de adaptación o de interferencia.
+3. **Solo hay enemigos personificados o individuales en el mundo escudo, la capital y la capital suprema.** El resto de las naves las controla una IA electrónica.
+4. **Se puede escapar del asalto o de la defensa solo temporalmente.** Pasado un tiempo (por definir), los enemigos encuentran al jugador; depende del nivel de furtividad de su nave o flotilla.
+5. **No quedan marcas de guerra en las naves enemigas:** todas se reparan mientras el jugador está alejado de ellas.
+
+Las reglas de §1 siguen valiendo, también para los individuos del punto 3: sin rasgos ni historial que cambien según los encuentros con el jugador.
+
+Por definir: cada cuánto capta la red las señales, cuántas características hay y cuántas quita cada reductor, el tiempo hasta que encuentran al jugador y cómo lo cambia la furtividad.
+
+---
+
+## 1. Reglas de diseño
+
+La IA de Nebulosa sigue estas reglas:
 
 1. **La memoria es de la raza**, no de individuos. No hay enemigos con nombre, rasgos generados ni historial propio que cambien por lo que pasó en un encuentro.
-2. **La fama es un valor por raza y por región** (niveles discretos), como las reputaciones de Fallout, Skyrim o Elite Dangerous. Ya existe algo parecido en `SpeciesState` (alerta por sistema).
-3. **El counter se calcula con las estadísticas registradas en el último ataque.** La raza guarda, por tipo de daño, lo que registró del armamento del jugador en el **último ataque**, y lo aplica como **doctrina** a las naves que **aparezcan después** (equipamiento, escudos, composición de flota). Lo registrado depende de si había **interferencia de señales activa** durante ese ataque (§5 y decisión abierta en §3).
-   - *Cambio del 2026-12-15, por decisión de Coric.* La versión anterior usaba un histograma del armamento **usado en total**, con desvanecimiento en el tiempo, y evitaba a propósito reaccionar al último combate por el riesgo descrito abajo.
-4. **Ninguna reacción inmediata de «venganza»**: destruir una nave no cambia en el acto a otra concreta. El cambio llega por el registro del último ataque y por el reparto de nuevas flotas, con retraso (horas simuladas).
+2. **La fama es un valor por raza y por región** (niveles discretos), como las reputaciones de Fallout, Skyrim o Elite Dangerous. Ya existe algo parecido en `SpeciesState` (alerta por sistema). La fama y la alerta **no cambian el equipamiento ni el comportamiento** de las naves: la doctrina no las lee.
+3. **El counter se calcula con las señales captadas.** Cada cierto tiempo simulado, haya habido combate o no, la red de la raza toma una lectura de la firma de la nave del jugador (armas y escudos montados, según lo que deje pasar el reductor) y la aplica como **doctrina** a las naves que **aparezcan después** (equipamiento, escudos, composición de flota). No se registran disparos, daño ni resultados de combates.
+4. **Ninguna reacción de «venganza»**: destruir una nave no cambia a ninguna otra, ni en el acto ni después. Las doctrinas cambian solo con las captaciones, y se aplican al aparecer flotas nuevas, con retraso (horas simuladas).
 5. **Sin ascensos ni jerarquía individual**: un enemigo no sube de rango por derrotarte ni por huir tú. Las categorías son **clases fijas** de la tabla `kShipClasses`.
 6. **Sin seguidores ni guardaespaldas personalizados** de un enemigo concreto.
 7. Los jefes con nombre son **fijos y escritos a mano**; sus rasgos no evolucionan según tus encuentros con ellos.
 
-Riesgo residual: la regla 3 está cerca de la reivindicación 1 si se implementa como «matar una nave ⇒ cambian los parámetros de otras». Hay que mantenerla como **agregado en el tiempo y aplicado en la generación**, no como evento. Conviene que un abogado lo revise.
-
-Nota del 2026-12-15: la regla 3 ya no es un agregado en el tiempo, sino lo registrado en el último ataque, por decisión de Coric. Eso la acerca al caso que describe el párrafo anterior. Lo que se mantiene es que se aplica **en la generación** de flotas posteriores y con retraso (regla 4), nunca a una nave concreta en el acto. Es un punto más para la revisión del abogado.
+La captación la hace la red de la raza, por reloj: nunca una nave que esté combatiendo ni a raíz de un combate.
 
 ---
 
@@ -40,7 +51,7 @@ Resumen de lo investigado (fuentes en el chat; la parte de costes y escalado es 
 
 ### Arquitectura propuesta: tres niveles
 
-1. **Estrategia de la raza** (muy poco frecuente, minutos u horas simuladas). Lee lo registrado del armamento del jugador en el último ataque, la fama y la alerta por región y decide la **doctrina**: qué escudos y armas llevan las próximas flotas y qué clases mandan. Es una tabla pequeña, no una búsqueda.
+1. **Estrategia de la raza** (muy poco frecuente, minutos u horas simuladas). Lee la última lectura de señales del jugador y decide la **doctrina**: qué escudos y armas llevan las próximas flotas y qué clases mandan. Es una tabla pequeña, no una búsqueda.
 2. **Táctica de la nave** (unos pocos hercios, fuera del bucle de física). **Utility AI**: cada acción (acercarse, mantener distancia, flanquear, disparar torretas, lanzar misil, huir, abordar) puntúa con curvas de respuesta sobre pocas entradas: distancia, casco propio, escudo del blanco, tipo de daño que le hace más, aliados cerca. Se elige con **softmax o top-k aleatorio**, no con el máximo, para que dos situaciones casi iguales no den siempre la misma respuesta.
 3. **Control de bajo nivel** (cada fotograma, ya existe: el computador de puntería y la balística de `Combat.h`). Sin decisiones.
 
@@ -56,7 +67,7 @@ Resumen de lo investigado (fuentes en el chat; la parte de costes y escalado es 
 
 - **Presupuesto por fotograma**: se actualizan N naves por fotograma, repartidas con un contador (escalonado), no todas a la vez. Los hercios de decisión dependen de la distancia al jugador.
 - **Nivel de detalle de IA**: lejos del jugador la flota se simula como una **unidad estadística** (posición, casco total, intención); solo al acercarse se «materializa» en naves con Utility AI. Encaja con las distancias de Nebulosa (cientos de miles de km de visibilidad).
-- **Poca memoria por raza, no por nave**: el registro del último ataque es un vector con un número por `DamageType`, más la marca de si había interferencia activa. Cabe en `SaveGame` con un par de líneas más.
+- **Poca memoria por raza, no por nave**: la última lectura es un vector con un número por `DamageType` (armas y escudos captados). Cabe en `SaveGame` con un par de líneas más.
 - **Determinismo**: la semilla de cada decisión sale de `id` de nave y del paso de reloj, no de un generador global. Es necesario para el multijugador (`docs/multijugador.md`) y para las pruebas (`game_tests.cpp`).
 - **Datos, no código**: curvas, pesos y doctrinas viven en `Balance.h`, como el resto de cifras.
 
@@ -68,12 +79,8 @@ La misma Utility AI sirve a pie, con otro conjunto de acciones (cubrirse, avanza
 
 ## 3. Qué falta
 
-- Leer el texto completo de las reivindicaciones de la patente '179 y comparar con la regla 3.
-- Definir qué se registra en un ataque (por `DamageType`: disparos, daño o armas montadas) y qué cuenta como «último ataque»: de quién a quién, y si es uno por raza o por región.
-- **Decisión abierta: interferencia y registro.** Coric indicó que lo registrado en el último ataque depende de si hay interferencia de señales activa, y también que el punto de §5 se mantiene como está: la interferencia solo retrasa el cambio de estrategia y no degrada la observación (sin ruido). Hay que decidir cómo encajan, por ejemplo:
-  - *A*: la interferencia no cambia lo registrado; solo alarga la época, como dice §5.
-  - *B*: con interferencia activa, ese ataque no se registra (la raza sigue con el registro anterior). No añade ruido, pero sí cambia lo que la raza observa.
-  - *C*: otra regla que decida Coric.
+- Definir qué características capta la red (por `DamageType`: armas y escudos montados), cada cuánto, si la lectura es una por raza o por región y si la furtividad de la nave también reduce lo captado.
+- **Reductor de señal (decidido el 2026-12-16):** baja la cantidad de características que la red capta (definición 2). Queda por confirmar si además alarga el tiempo entre captaciones, como proponía §5.
 - Decidir las acciones y las curvas de la Utility AI y escribir pruebas deterministas en `game_tests.cpp`.
 - Conectar la doctrina con las flotas que envían las estaciones de nivel 4 o más (fase F: «la alerta aún no tiene efecto en el combate»).
 
@@ -111,10 +118,6 @@ La misma Utility AI sirve a pie, con otro conjunto de acciones (cubrirse, avanza
 3. Medir con `--cmd aparecer` y capturas (`docs/pruebas.md`): porcentaje de aciertos con y sin esquiva, por nivel de computador, para ajustar las cifras en `Balance.h`.
 4. Opcional: que `Solve()` admita aceleración del blanco, para que un computador de nivel alto contrarreste una esquiva lenta.
 
-### Patentes
-
-Cálculo de tiro con adelanto, evasión y reglas de bandada son técnicas muy antiguas y de dominio público académico. No hay relación con la patente de §1, siempre que los roles y las maniobras sean **fijos por clase** y no se alteren por lo que ocurrió con un jugador.
-
 ---
 
 ## 5. Módulo de interferencia de comunicaciones (decidido el 2026-11-20)
@@ -123,7 +126,8 @@ Contrapeso del aprendizaje de la raza: el jugador sacrifica torretas para retras
 
 - **Módulo exterior**: ocupa una de las ranuras `hp_…` y compite con torretas, radiadores y antenas.
 - **Detectable**: una interferencia activa la perciben los sensores enemigos y sube la alerta de la región. Se adapta menos, pero llegan antes.
-- **Solo retraso**: alarga el intervalo con que la raza cambia de estrategia. No degrada su observación del jugador (sin ruido).
+- **Menos características captadas** (definición 2, 2026-12-16): sustituye a la regla anterior de «solo retraso». Sigue sin añadir ruido a lo que sí se capta.
+- Por confirmar: si además alarga el intervalo entre captaciones. La fórmula siguiente era la propuesta para ese retraso.
 - Rendimientos decrecientes (propuesta): `multiplicador_de_época = 1 + (MAX − 1)·(1 − r^n)`, con `MAX = 8` y `r = 0,6` (un módulo ≈ ×3,8, dos ≈ ×5,5, tres ≈ ×6,5).
 - Coste en energía continua y elementos de comunicaciones (Ga, In, Te), a decidir. Distinto del escudo EM, que estropea la puntería enemiga y no su estrategia.
 - **Módulos de sigilo: exclusivos de las naves de categoría prowler (sigilosa)**, cuyo sistema aún está por diseñar (`diseno-combate.md`, apartado 3). No se montan en otras clases.
@@ -137,7 +141,6 @@ Registro de nodos con puntuación por condiciones, elegido por flota al llegar y
 - `StrategyBoard::Choose` elige por softmax con semilla de flota y época; `Advance` sigue por `next`.
 - Se añaden estrategias con una fila nueva. La lógica vive en `game/` (`Strategy.h/.cpp`); `main.cpp` solo aporta un comando de consola (`estrategia <nombre>`) para forzar un nodo en pruebas.
 - Requiere un id de grupo `Anomaly::fleet`, guardado en `SaveGame`.
-- El perfil del jugador son las **estadísticas registradas en el último ataque** (regla 3), no una foto del armamento montado al llegar la flota ni un historial completo. Cómo influye la interferencia en ese registro está pendiente (§3). *Cambio del 2026-12-15, por decisión de Coric.*
-- Aprendizaje opcional: un bandido por época ajusta un multiplicador de peso por nodo y raza. El módulo de §5 alarga esa época.
+- El perfil del jugador es la **última lectura de sus señales** (regla 3), no una foto del armamento montado al llegar la flota ni un historial de combates.
 
 Estrategias candidatas: saturación de defensa puntual, señuelos, sondeo de escudo, fuego concentrado por zona, supresión, cobertura planetaria, pinza, orbitar, ataque desde la estrella, kiting hacia un bastión, escalonado por alcance y llamada de refuerzos.
