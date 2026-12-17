@@ -48,7 +48,21 @@ ShipRules RulesForClass(const ShipRules& base, ShipClassId id, ShipVariant varia
     out.radius = base.radius * length;
     out.bow = base.bow * length;
     out.beam = base.beam * length;
+    // Mas grande, mas gasta al moverse; el deposito y la reserva crecen igual, para que dure lo mismo.
+    const double mass = ClassMass(id, variant) / ClassMass(base.classId, base.variant);
+    out.classMass = base.classMass * mass;
+    out.energy = base.energy * mass;
+    out.antimatterTank = base.antimatterTank * mass;
+    out.startAntimatter = base.startAntimatter * mass;
+    out.startGas = base.startGas * mass;
+    // La bodega, con el tamano: las clases de carga guardan la suya aunque su casco sea menor.
+    out.cargo = base.cargo * ClassSize(id, variant) / ClassSize(base.classId, base.variant);
     return out;
+}
+
+double ConsumptionFactor(const ShipState& s) {
+    const double fill = std::clamp(s.cargoFill, 0.0, 1.0);
+    return s.classMass * (1.0 + fill * fill) * (1.0 + kStorageMoveCost * WorkingModules(s, ShipModuleKind::Storage));
 }
 
 ShipState MakeShip(const Balance& rules) { return MakeShip(rules, rules.ship); }
@@ -68,6 +82,8 @@ ShipState MakeShip(const Balance& rules, const ShipRules& ship) {
     s.loadout.starter = true;  // sale con dos bahias de drones mineros
     s.loadout.starterBays = rules.armament.starterBays;
     FitToDesign(s);
+    s.classMass = ship.classMass;
+    s.cargoFill = s.cargo.Total() / std::max(CargoCapacity(s, ship), 1e-9);
     return s;
 }
 
@@ -194,10 +210,11 @@ double TopSpeed(const ShipState& s, DriveMode mode, const DriveRules& r) {
 bool Curves(DriveMode mode) { return mode == DriveMode::Warp || mode == DriveMode::Hyper; }
 
 double FormationEnergy(const ShipState& s, DriveMode mode, const DriveRules& r) {
-    if (mode == DriveMode::Warp || !HyperUnlocked(s, r)) return r.formationEnergy;
+    // Una nave mas grande y mas cargada pide una burbuja mas cara (ConsumptionFactor).
+    if (mode == DriveMode::Warp || !HyperUnlocked(s, r)) return r.formationEnergy * ConsumptionFactor(s);
     // Cuanto mas se acerca al tope, mas fina es la geometria.
     const double progress = std::clamp((HyperFactor(s, r) - r.hyperBase) / (r.hyperCap - r.hyperBase), 0.0, 1.0);
-    return r.hybridFormationHigh * std::pow(r.hybridFormationLow / r.hybridFormationHigh, progress);
+    return r.hybridFormationHigh * std::pow(r.hybridFormationLow / r.hybridFormationHigh, progress) * ConsumptionFactor(s);
 }
 
 double FormationCost(const ShipState& s, DriveMode mode, const DriveRules& r) { return FormationEnergy(s, mode, r) / kAnnihilationEnergy; }
@@ -213,7 +230,7 @@ double MaintenanceRatio(const ShipState& s, const DriveRules& r) {
 }
 
 double MaintenancePower(const ShipState& s, const DriveRules& r) {
-    return std::max(FormationEnergy(s, s.mode, r) / MaintenanceRatio(s, r), r.maintenanceFloor);
+    return std::max(FormationEnergy(s, s.mode, r) / MaintenanceRatio(s, r), r.maintenanceFloor * ConsumptionFactor(s));
 }
 
 double RequestedSpeed(const ShipState& s, const DriveRules& r) {
@@ -249,7 +266,7 @@ void StepHeading(ShipState& s, const ShipRules& r, double realSeconds) {
     const eps::Vec3d push = size > most ? change * (most / size) : change;
     s.angularRate += push;
     s.angularPush = realSeconds > 0.0 && gas ? push * (1.0 / realSeconds) : eps::Vec3d{};
-    if (gas) s.cargo.Add(Resource::Gas, -std::min(eps::Length(push) * r.rcsGas, s.cargo.Get(Resource::Gas)));
+    if (gas) s.cargo.Add(Resource::Gas, -std::min(eps::Length(push) * r.rcsGas * ConsumptionFactor(s), s.cargo.Get(Resource::Gas)));
 
     const double rate = eps::Length(s.angularRate);
     if (angle < 1e-3 && rate < most) {
@@ -272,29 +289,39 @@ double ExteriorRate(double speed, double gravity, double limit) {
     return std::min(LorentzFactor(speed) * well, limit);
 }
 
-void StepReactor(ShipState& s, const Balance& rules, double seconds) {
+void StepReactor(ShipState& s, const Balance& rules, double seconds) { StepReactor(s, rules, rules.ship, seconds); }
+
+void StepReactor(ShipState& s, const Balance& rules, const ShipRules& spec, double seconds) {
     const DriveRules& r = rules.drive;
-    const double given = std::min({rules.ship.energy - s.energy, r.reactorRate * ReactorOutput(s.zones) * seconds / kHour, s.antimatter * kAnnihilationEnergy});
+    const double mass = s.classMass;  // una nave mayor tiene un reactor y unos colectores mayores
+    const double given = std::min({spec.energy - s.energy, r.reactorRate * mass * ReactorOutput(s.zones) * seconds / kHour, s.antimatter * kAnnihilationEnergy});
     if (given > 0.0) {
         s.energy += given;
         s.antimatter -= given / kAnnihilationEnergy;
     }
     // Esto solo aporta con el motor apagado: esperar siempre es una salida.
     if (s.throttle == 0.0 && s.warpSpeed < 1.0) {
-        s.energy += r.idleRecharge * seconds / kHour;
-        s.antimatter = std::min(s.antimatter + r.idleAntimatter * seconds / kHour, std::max(s.antimatter, AntimatterCapacity(s, rules.ship)));
+        s.energy += r.idleRecharge * mass * seconds / kHour;
+        s.antimatter = std::min(s.antimatter + r.idleAntimatter * mass * seconds / kHour, std::max(s.antimatter, AntimatterCapacity(s, spec)));
     }
 }
 
 double StepDrive(ShipState& s, const Balance& rules, double seconds, double exterior, double realSeconds, const DriveInput& in) {
+    return StepDrive(s, rules, rules.ship, seconds, exterior, realSeconds, in);
+}
+
+double StepDrive(ShipState& s, const Balance& rules, const ShipRules& spec, double seconds, double exterior, double realSeconds, const DriveInput& in) {
     const DriveRules& r = rules.drive;
+    // Lo que gasta moverse depende de la clase y de lo que lleve en la bodega.
+    s.cargoFill = s.cargo.Total() / std::max(CargoCapacity(s, spec), 1e-9);
+    const double consumption = ConsumptionFactor(s);
     if (!DriveAvailable(s, s.mode, r)) {
         if (DriveAvailable(s, DriveMode::Warp, r)) s.mode = DriveMode::Warp;
         else if (DriveAvailable(s, DriveMode::Cruise, r)) s.mode = DriveMode::Cruise;
         else s.mode = DriveMode::Impulse;
     }
     if (s.throttle != 0.0) s.holding = false;
-    const double handling = Handling(s, rules.ship);
+    const double handling = Handling(s, spec);
     const eps::Vec3d heading = Heading(s);
 
     // La burbuja tarda en formarse y se paga mientras se forma; hasta entonces solo empuja el motor
@@ -317,7 +344,7 @@ double StepDrive(ShipState& s, const Balance& rules, double seconds, double exte
     if (s.warpSpeed < 1e-3) s.warpSpeed = 0.0;
     const bool assisted = in.wanted != nullptr;
     if (assisted || s.warpSpeed <= 0.0) s.warpHeading = heading;
-    else s.warpHeading = eps::Normalize(s.warpHeading + (heading - s.warpHeading) * (1.0 - std::exp(-realSeconds * handling / rules.ship.driftTime)));
+    else s.warpHeading = eps::Normalize(s.warpHeading + (heading - s.warpHeading) * (1.0 - std::exp(-realSeconds * handling / spec.driftTime)));
 
     // Las gondolas empujan: con una menos se acelera la mitad, y sin ninguna apenas se mueve.
     const double engines = EngineOutput(s.zones);
@@ -355,7 +382,7 @@ double StepDrive(ShipState& s, const Balance& rules, double seconds, double exte
     // El propelente de los iones sale de la bodega, en proporcion al empuje.
     if (burn > 0.0 && r.impulseBurn > 0.0) {
         const double full = r.impulseBurn * impulse.burn * seconds / kHour;
-        const double use = r.ionGas * seconds * std::min(burn / std::max(full, 1e-12), 1.0);
+        const double use = r.ionGas * consumption * seconds * std::min(burn / std::max(full, 1e-12), 1.0);
         s.cargo.Add(Resource::Gas, -std::min(use, s.cargo.Get(Resource::Gas)));
     }
 
@@ -374,8 +401,8 @@ double StepDrive(ShipState& s, const Balance& rules, double seconds, double exte
         s.warpAge = 0.0;
         if (s.warpSpeed > r.impulseSpeed) burn += r.cruiseBurn * std::min(s.warpSpeed / kLightSpeed, 1.0) * seconds / kHour;
     }
-    s.energy = std::max(s.energy - burn, 0.0);
-    StepReactor(s, rules, seconds);
+    s.energy = std::max(s.energy - burn * consumption, 0.0);
+    StepReactor(s, rules, spec, seconds);
     return distance;
 }
 

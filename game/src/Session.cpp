@@ -2677,7 +2677,7 @@ std::vector<Vec3d> GameSession::ManeuverPath(double realSeconds) const {
         const double d = std::max(Length(s.position), 1.0);
         if (!anchor && vessel_->frame.mu > 0.0) order.gravity = s.position * (-vessel_->frame.mu / (d * d * d));
         order.dragScale = anchor || (vessel_->frame.body >= 0 && !engine_->GetWorld().bodies[static_cast<std::size_t>(vessel_->frame.body)].isStar) ? 0.0 : 1.0;
-        StepDrive(s, rules_, dt * rate, dt * rate * vessel_->exteriorFactor, dt, order);
+        StepDrive(s, rules_, vessel_->rules, dt * rate, dt * rate * vessel_->exteriorFactor, dt, order);
         if (ownStation) {
             const double distance = Length(s.position);
             const double top = StationTop(distance, Dot(s.velocity, s.position) < 0.0);
@@ -5175,7 +5175,7 @@ void GameSession::StepVessel(const ShipControls& controls, const StepClock& k, V
                 vessel_->ship.speed = vessel_->orbitRate * Length(vessel_->orbitOffset);
                 vessel_->ship.moveDirection = Length(side) > 0.0 ? Normalize(side) : Heading(vessel_->ship);
                 vessel_->ship.shipHours += k.proper / 3600.0;
-                StepReactor(vessel_->ship, rules_, k.proper);
+                StepReactor(vessel_->ship, rules_, vessel_->rules, k.proper);
             }
         } else {
             Vec3d wanted;
@@ -5211,7 +5211,7 @@ void GameSession::StepVessel(const ShipControls& controls, const StepClock& k, V
                     const Vec3d at = vessel_->ship.position - vessel_->frame.position;
                     const double d = std::max(Length(at), 1.0);
                     order.gravity = vessel_->frame.mu > 0.0 && !t.anchor ? at * (-vessel_->frame.mu / (d * d * d)) : Vec3d{};
-                    StepDrive(vessel_->ship, rules_, k.proper / parts, k.seconds / parts, k.real / parts, order);
+                    StepDrive(vessel_->ship, rules_, vessel_->rules, k.proper / parts, k.seconds / parts, k.real / parts, order);
                 }
                 vessel_->ship.velocity += matched;
                 if (t.anchor) t.anchorOffset = vessel_->ship.position - t.anchorBefore;

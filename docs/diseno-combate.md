@@ -76,7 +76,7 @@ Láseres de pulso, plasma, torpedos de antimateria, railguns relativistas, corta
 
 Designación humana, de menor a mayor: dron, corveta, fragata, crucero, destructor, acorazado, carguero, supercarguero, capital, capital suprema. Cada clase tiene versión **ligera, normal y pesada**, que cambia tamaño, velocidad máxima, nivel de armamento y resistencia. El dron minero (34 m) es el equivalente humano del dron alienígena más pequeño.
 
-Casco aproximado (propuesta; la fragata ligera = 1): dron 0,01; corveta 0,15; fragata 1 a 2; crucero y destructor 4 a 10; acorazado y carguero 20 a 50; supercarguero y capital 100 a 1000; capital suprema 3000 o más. Ligera ×0,7, normal ×1, pesada ×1,5.
+Casco aproximado (propuesta; la fragata ligera = 1): dron 0,01; corveta 0,15; fragata 1 a 2; crucero y destructor 4 a 10; acorazado 14 a 30; capital 200 a 450; capital suprema 3000 o más. Ligera ×0,7, normal ×1, pesada ×1,5. **Excepción de las clases de carga (2026-12-17):** el carguero aguanta lo mismo o menos que un destructor (4 a 9) pero conserva muchos huecos de armas, y el supercarguero se queda justo por debajo del acorazado (12 a 27). Cifras exactas en `kShipClasses` y en `docs/naves/estadisticas-naves-humanas.pdf`.
 
 Los enemigos deben tener el **mismo sistema de zonas** vulnerables y prescindibles que la nave humana (`HullZones`), con partes que se desprenden.
 

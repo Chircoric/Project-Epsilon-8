@@ -96,6 +96,8 @@ struct ShipState {
     double shipHours = 0;        // tiempo a bordo: va mas lento que el de fuera
     DefenseState defense;
     double massFactor = 1.0;     // la maniobra se divide por esto: las placas de los conos pesan
+    double classMass = 1.0;      // factor de masa de su clase (ShipRules::classMass): multiplica lo que gasta y repone
+    double cargoFill = 0.0;      // 0 a 1: carga / capacidad de la bodega; lo pone StepDrive en cada paso
     double crewHandling = 1.0;   // y se multiplica por esto: la Adaptabilidad de quien manda (Crew.h). La pone la sesion en cada paso
     ShipLoadout loadout;         // modulos montados y motor de impulso (ShipModules.h)
     bool stationAboard = true;   // la estacion origami va plegada alrededor de las bodegas (Stations.h)
@@ -108,9 +110,15 @@ struct ShipState {
 // El diseno de esta nave: el suyo, o el de por defecto.
 const ShipDesign& DesignOf(const ShipState& ship);
 
-// Las cifras de una clase y variante, a partir de las de la nave de serie (la fragata ligera): casco
-// y medidas en proporcion a la eslora y al casco de la tabla ShipClass. El resto no cambia.
+// Las cifras de una clase y variante, a partir de las de la nave de serie (la fragata normal): casco
+// y medidas en proporcion a la eslora y al casco de la tabla ShipClass; bodega, en proporcion al tamano
+// (ClassSize); y el factor de masa con la reserva de energia y el deposito de antimateria, en proporcion
+// a ClassMass. El resto no cambia.
 ShipRules RulesForClass(const ShipRules& base, ShipClassId id, ShipVariant variant);
+
+// Cuanto gasta moverse, frente a la nave inicial vacia: el factor de masa de la clase, por la carga
+// ((1 + (carga / capacidad)^2)) y por los almacenes montados (+kStorageMoveCost cada uno).
+double ConsumptionFactor(const ShipState& ship);
 
 ShipState MakeShip(const Balance& rules);
 ShipState MakeShip(const Balance& rules, const ShipRules& ship);
@@ -204,9 +212,13 @@ struct DriveInput {
 // Fisica de un paso. seconds es tiempo a bordo; exterior, el del resto del universo, que es el que
 // cuenta para recorrer distancia. Sin empuje sigue por inercia, la gravedad la curva y la nebulosa
 // la frena poco a poco. La burbuja de curvatura no nota la gravedad. Devuelve los km recorridos.
+// spec son las cifras de esa nave (su clase); sin ella, las de serie (rules.ship).
+double StepDrive(ShipState& ship, const Balance& rules, const ShipRules& spec, double seconds, double exterior, double realSeconds, const DriveInput& input = {});
 double StepDrive(ShipState& ship, const Balance& rules, double seconds, double exterior, double realSeconds, const DriveInput& input = {});
 
 // El reactor: rellena la energia con antimateria y, con el motor apagado, recupera un poco de ambas.
+// Todo crece con el factor de masa de la nave.
+void StepReactor(ShipState& ship, const Balance& rules, const ShipRules& spec, double seconds);
 void StepReactor(ShipState& ship, const Balance& rules, double seconds);
 
 }  // namespace game

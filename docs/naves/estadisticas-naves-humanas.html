@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Estadísticas de las naves humanas</title>
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 · Copyright (C) 2026 Chircoric -->
+<style>
+  @page { size: A4 landscape; margin: 12mm 12mm 14mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Arial, sans-serif; font-size: 9pt; color: #1d232b; margin: 0; }
+  h1 { font-size: 18pt; margin: 0 0 2mm; letter-spacing: .2px; }
+  h2 { font-size: 12pt; margin: 6mm 0 2mm; border-bottom: 1.5px solid #1d232b; padding-bottom: 1mm; }
+  p, li { line-height: 1.4; }
+  p { margin: 1.2mm 0; }
+  ul { margin: 1mm 0 1mm 5mm; padding: 0; }
+  .sub { color: #555e69; font-size: 9.5pt; margin-bottom: 3mm; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { border-bottom: 1px solid #d5dae0; padding: 1.1mm 1.6mm; text-align: right; vertical-align: top; }
+  th { background: #1d232b; color: #fff; font-weight: 600; font-size: 8.3pt; text-align: center; }
+  td.izq, th.izq { text-align: left; }
+  td.clase { font-weight: 700; text-align: left; border-right: 1px solid #d5dae0; }
+  tr.fin td { border-bottom: 1.6px solid #8a939d; }
+  td.var { text-align: left; color: #444; }
+  .cambio { background: #fff3c4; font-weight: 700; }
+  .antes { display: block; font-weight: 400; font-size: 7.2pt; color: #8a6d00; text-decoration: line-through; }
+  .fija { font-size: 7.2pt; color: #8a6d00; display: block; }
+  .nota { font-size: 8pt; color: #555e69; }
+  .caja { border: 1px solid #d5dae0; border-left: 3px solid #c99a00; padding: 2mm 3mm; margin: 2mm 0; background: #fffbea; }
+  .dos { display: flex; gap: 6mm; }
+  .dos > div { flex: 1; }
+  .salto { page-break-before: always; }
+  tbody { break-inside: avoid; }
+  tr { break-inside: avoid; }
+  .barra { display: inline-block; height: 2.6mm; background: #3b6ea5; vertical-align: middle; margin-right: 1.5mm; }
+  .barra.c { background: #c99a00; }
+  td.pr { color: #8a6d00; font-style: italic; }
+  table.compacta td { padding: .65mm 1.6mm; }
+  td.ref { background: #e3edf7; font-weight: 700; }
+</style>
+</head>
+<body>
+
+<h1>Estadísticas de las naves humanas</h1>
+<div class="sub">Nebulosa · familia de diseño humano (planos 100 % humanos, sin tecnología alienígena) · 17 de diciembre de 2026 · cifras iniciales para probar: el balance es empírico y se ajusta jugando</div>
+
+<div class="caja">
+<b>Unidades.</b> <b>UF</b> = la fragata ligera, unidad de referencia del juego (casco 1 UF = 20 000 puntos, escudo 1 UF = 2 400 puntos; <code>kReferenceHull</code> y <code>kReferenceShield</code> con <code>kCombatScale</code> = 20). Defensa puntual = huecos de armas × 5 (<code>DefensePoints</code>). Bodega = 3000 kt × casco en UF, salvo en carguero y supercarguero, que tienen una bodega fija.<br>
+<b>Fuera de esta tabla:</b> el alcance de combate y la puntería de las armas dependen sobre todo de módulos que se definirán más adelante.<br>
+<b>Celdas en amarillo:</b> cambios de esta revisión. El valor tachado es el anterior. El cambio <b>ya está aplicado</b> en <code>Balance.h</code> (<code>kShipClasses</code>) y en las fichas desde el 17 de diciembre de 2026.
+</div>
+
+<h2>1. Cifras por clase y variante</h2>
+<table>
+<thead>
+<tr>
+  <th class="izq">Clase</th><th class="izq">Variante</th><th>Eslora</th>
+  <th>Casco (UF)</th><th>Casco (puntos)</th><th>Escudo (UF)</th><th>Escudo (puntos)</th>
+  <th>Velocidad</th><th>Huecos de armas</th><th>Armas pesadas</th><th>Defensa puntual</th><th>Bodega</th>
+</tr>
+</thead>
+<tbody>
+<tr><td class="clase" rowspan="3">Dron<br><span class="nota">minero y de combate</span></td><td class="var">ligera</td><td>27 m</td><td>0,007</td><td>140</td><td>0,007</td><td>17</td><td>600 km/s</td><td>1</td><td>no</td><td>5</td><td>—</td></tr>
+<tr><td class="var">normal</td><td>34 m</td><td>0,01</td><td>200</td><td>0,01</td><td>24</td><td>500 km/s</td><td>1</td><td>no</td><td>5</td><td>20 kt/viaje*</td></tr>
+<tr class="fin"><td class="var">pesada</td><td>45 m</td><td>0,015</td><td>300</td><td>0,015</td><td>36</td><td>420 km/s</td><td>1</td><td>no</td><td>5</td><td>—</td></tr>
+
+</tbody><tbody><tr><td class="clase" rowspan="3">Corveta</td><td class="var">ligera</td><td>250 m</td><td>0,105</td><td>2 100</td><td>0,105</td><td>252</td><td>450 km/s</td><td>2</td><td>no</td><td>10</td><td>315 kt</td></tr>
+<tr><td class="var">normal</td><td>300 m</td><td>0,15</td><td>3 000</td><td>0,15</td><td>360</td><td>400 km/s</td><td>2</td><td>no</td><td>10</td><td>450 kt</td></tr>
+<tr class="fin"><td class="var">pesada</td><td>400 m</td><td>0,225</td><td>4 500</td><td>0,25</td><td>600</td><td>340 km/s</td><td>3</td><td>no</td><td>15</td><td>675 kt</td></tr>
+
+</tbody><tbody><tr><td class="clase" rowspan="3">Fragata<br><span class="nota">normal = nave inicial</span></td><td class="var">ligera</td><td>1,2 km</td><td>1,0</td><td>20 000</td><td>1,0</td><td>2 400</td><td>300 km/s</td><td>6</td><td>no</td><td>30</td><td>3 000 kt</td></tr>
+<tr><td class="var">normal</td><td>1,5 km</td><td>1,4</td><td>28 000</td><td>1,4</td><td>3 360</td><td>260 km/s</td><td>7</td><td>no</td><td>35</td><td>4 200 kt</td></tr>
+<tr class="fin"><td class="var">pesada</td><td>1,9 km</td><td>2,1</td><td>42 000</td><td>2,2</td><td>5 280</td><td>220 km/s</td><td>9</td><td>sí</td><td>45</td><td>6 300 kt</td></tr>
+
+</tbody><tbody><tr><td class="clase" rowspan="3">Crucero</td><td class="var">ligera</td><td>2,2 km</td><td>3,0</td><td>60 000</td><td>3,0</td><td>7 200</td><td>240 km/s</td><td>10</td><td>no</td><td>50</td><td>9 000 kt</td></tr>
+<tr><td class="var">normal</td><td>2,8 km</td><td>4,3</td><td>86 000</td><td>4,5</td><td>10 800</td><td>210 km/s</td><td>12</td><td>no</td><td>60</td><td>12 900 kt</td></tr>
+<tr class="fin"><td class="var">pesada</td><td>3,6 km</td><td>6,5</td><td>130 000</td><td>7,0</td><td>16 800</td><td>180 km/s</td><td>16</td><td>sí</td><td>80</td><td>19 500 kt</td></tr>
+
+</tbody><tbody><tr><td class="clase" rowspan="3">Destructor</td><td class="var">ligera</td><td>3,0 km</td><td>5,0</td><td>100 000</td><td>5,0</td><td>12 000</td><td>230 km/s</td><td>14</td><td>no</td><td>70</td><td>15 000 kt</td></tr>
+<tr><td class="var">normal</td><td>3,8 km</td><td>7,0</td><td>140 000</td><td>7,5</td><td>18 000</td><td>200 km/s</td><td>18</td><td>no</td><td>90</td><td>21 000 kt</td></tr>
+<tr class="fin"><td class="var">pesada</td><td>4,6 km</td><td>10,5</td><td>210 000</td><td>11,0</td><td>26 400</td><td>170 km/s</td><td>24</td><td>sí</td><td>120</td><td>31 500 kt</td></tr>
+
+</tbody><tbody><tr><td class="clase" rowspan="3">Acorazado</td><td class="var">ligera</td><td>5,0 km</td><td>14</td><td>280 000</td><td>15</td><td>36 000</td><td>180 km/s</td><td>25</td><td>no</td><td>125</td><td>42 000 kt</td></tr>
+<tr><td class="var">normal</td><td>6,5 km</td><td>20</td><td>400 000</td><td>22</td><td>52 800</td><td>150 km/s</td><td>32</td><td>sí</td><td>160</td><td>60 000 kt</td></tr>
+<tr class="fin"><td class="var">pesada</td><td>8,5 km</td><td>30</td><td>600 000</td><td>34</td><td>81 600</td><td>120 km/s</td><td>42</td><td>sí</td><td>210</td><td>90 000 kt</td></tr>
+
+</tbody><tbody><tr><td class="clase" rowspan="3">Carguero</td><td class="var">ligera</td><td>6,0 km</td><td class="cambio">4,0<span class="antes">20</span></td><td class="cambio">80 000<span class="antes">400 000</span></td><td class="cambio">2,0<span class="antes">10</span></td><td class="cambio">4 800<span class="antes">24 000</span></td><td>150 km/s</td><td>20</td><td>no</td><td>100</td><td>60 000 kt<span class="fija">fija</span></td></tr>
+<tr><td class="var">normal</td><td>8,0 km</td><td class="cambio">6,0<span class="antes">30</span></td><td class="cambio">120 000<span class="antes">600 000</span></td><td class="cambio">3,0<span class="antes">15</span></td><td class="cambio">7 200<span class="antes">36 000</span></td><td>120 km/s</td><td>26</td><td>sí</td><td>130</td><td>90 000 kt<span class="fija">fija</span></td></tr>
+<tr class="fin"><td class="var">pesada</td><td>11,0 km</td><td class="cambio">9,0<span class="antes">45</span></td><td class="cambio">180 000<span class="antes">900 000</span></td><td class="cambio">4,5<span class="antes">24</span></td><td class="cambio">10 800<span class="antes">57 600</span></td><td>100 km/s</td><td>34</td><td>sí</td><td>170</td><td>135 000 kt<span class="fija">fija</span></td></tr>
+
+</tbody><tbody><tr><td class="clase" rowspan="3">Supercarguero</td><td class="var">ligera</td><td>15,0 km</td><td class="cambio">12<span class="antes">70</span></td><td class="cambio">240 000<span class="antes">1 400 000</span></td><td class="cambio">10<span class="antes">60</span></td><td class="cambio">24 000<span class="antes">144 000</span></td><td>100 km/s</td><td>70</td><td>no</td><td>350</td><td>210 000 kt<span class="fija">fija</span></td></tr>
+<tr><td class="var">normal</td><td>20,0 km</td><td class="cambio">18<span class="antes">100</span></td><td class="cambio">360 000<span class="antes">2 000 000</span></td><td class="cambio">15<span class="antes">90</span></td><td class="cambio">36 000<span class="antes">216 000</span></td><td>80 km/s</td><td>100</td><td>sí</td><td>500</td><td>300 000 kt<span class="fija">fija</span></td></tr>
+<tr class="fin"><td class="var">pesada</td><td>28,0 km</td><td class="cambio">27<span class="antes">150</span></td><td class="cambio">540 000<span class="antes">3 000 000</span></td><td class="cambio">22<span class="antes">140</span></td><td class="cambio">52 800<span class="antes">336 000</span></td><td>65 km/s</td><td>130</td><td>sí</td><td>650</td><td>450 000 kt<span class="fija">fija</span></td></tr>
+
+</tbody><tbody><tr><td class="clase" rowspan="3">Capital</td><td class="var">ligera</td><td>30 km</td><td>200</td><td>4 000 000</td><td>250</td><td>600 000</td><td>80 km/s</td><td>250</td><td>no</td><td>1 250</td><td>600 000 kt</td></tr>
+<tr><td class="var">normal</td><td>40 km</td><td>300</td><td>6 000 000</td><td>400</td><td>960 000</td><td>65 km/s</td><td>350</td><td>sí</td><td>1 750</td><td>900 000 kt</td></tr>
+<tr class="fin"><td class="var">pesada</td><td>55 km</td><td>450</td><td>9 000 000</td><td>600</td><td>1 440 000</td><td>50 km/s</td><td>450</td><td>sí</td><td>2 250</td><td>1 350 000 kt</td></tr>
+
+</tbody><tbody><tr><td class="clase" rowspan="3">Capital suprema</td><td class="var">ligera</td><td>90 km</td><td>2 000</td><td>40 000 000</td><td>2 500</td><td>6 000 000</td><td>60 km/s</td><td>450</td><td>no</td><td>2 250</td><td>6 000 000 kt</td></tr>
+<tr><td class="var">normal</td><td>120 km</td><td>3 000</td><td>60 000 000</td><td>4 000</td><td>9 600 000</td><td>50 km/s</td><td>600</td><td>sí</td><td>3 000</td><td>9 000 000 kt</td></tr>
+<tr class="fin"><td class="var">pesada</td><td>170 km</td><td>4 500</td><td>90 000 000</td><td>6 500</td><td>15 600 000</td><td>40 km/s</td><td>800</td><td>sí</td><td>4 000</td><td>13 500 000 kt</td></tr>
+</tbody>
+</table>
+<p class="nota">* El dron minero del jugador no usa la velocidad de la clase: va a 12 km/s y carga 20 kt por viaje (<code>DroneRules</code>). La fila de la clase se aplica al dron hostil y al dron de combate. El dron minero va desarmado: su hueco de arma solo cuenta para el de combate.</p>
+
+<h2 class="salto">2. Resistencia y papel de cada clase</h2>
+<div class="dos">
+<div>
+<p>Regla: <b>cuanto más importante es la clase, más resistente</b>. Hay dos excepciones, decididas en esta revisión:</p>
+<ul>
+  <li><b>Carguero:</b> resistencia <b>igual o menor que la de un destructor</b> en las tres variantes (casco 4 / 6 / 9 UF frente a 5 / 7 / 10,5). Queda entre el crucero y el destructor. <b>Conserva muchas armas</b>: 20 / 26 / 34 huecos, más que el destructor (14 / 18 / 24). También conserva su rasgo propio: <b>escudo de la mitad del casco</b>, porque aguanta golpes pero pierde antes el escudo y necesita escolta.</li>
+  <li><b>Supercarguero:</b> se acerca a la categoría del <b>acorazado</b>, un poco por debajo (casco 12 / 18 / 27 UF frente a 14 / 20 / 30). Su escudo sigue por debajo del casco, como corresponde a una nave de carga. Mantiene sus 70 / 100 / 130 huecos de armas.</li>
+  <li>Las <b>bodegas</b> de las dos clases de carga no bajan: pasan a ser cifras fijas y ya no salen de la fórmula «3000 kt × casco», porque con el casco nuevo el carguero se quedaría en 18 000 kt.</li>
+</ul>
+</div>
+<div>
+<table>
+<thead><tr><th class="izq">Orden por casco (variante normal)</th><th>Casco (UF)</th><th class="izq" style="width:45%">Escala logarítmica</th></tr></thead>
+<tbody>
+<tr><td class="izq">Dron</td><td>0,01</td><td class="izq"><span class="barra" style="width:4%"></span></td></tr>
+<tr><td class="izq">Corveta</td><td>0,15</td><td class="izq"><span class="barra" style="width:28%"></span></td></tr>
+<tr><td class="izq">Fragata (nave inicial)</td><td>1,4</td><td class="izq"><span class="barra" style="width:47%"></span></td></tr>
+<tr><td class="izq">Crucero</td><td>4,3</td><td class="izq"><span class="barra" style="width:57%"></span></td></tr>
+<tr><td class="izq"><b>Carguero</b></td><td>6,0</td><td class="izq"><span class="barra c" style="width:60%"></span></td></tr>
+<tr><td class="izq">Destructor</td><td>7,0</td><td class="izq"><span class="barra" style="width:61%"></span></td></tr>
+<tr><td class="izq"><b>Supercarguero</b></td><td>18</td><td class="izq"><span class="barra c" style="width:69%"></span></td></tr>
+<tr><td class="izq">Acorazado</td><td>20</td><td class="izq"><span class="barra" style="width:70%"></span></td></tr>
+<tr><td class="izq">Capital</td><td>300</td><td class="izq"><span class="barra" style="width:89%"></span></td></tr>
+<tr><td class="izq">Capital suprema</td><td>3 000</td><td class="izq"><span class="barra" style="width:100%"></span></td></tr>
+</tbody>
+</table>
+<p class="nota">La barra crece con el logaritmo del casco: de 0,01 a 3 000 UF hay cinco órdenes de magnitud. En amarillo, las dos clases de carga.</p>
+</div>
+</div>
+
+<h2 class="salto">3. Datos comunes a las tres variantes</h2>
+<table>
+<thead>
+<tr>
+  <th class="izq">Clase</th><th>Tripulación</th><th>Motores</th><th>Anillos (radio · vuelta a 1 g)</th><th>Puente</th>
+  <th>Cápsulas (2 plazas)</th><th>Railgun espinal</th><th>Hangares de escoltas</th><th class="izq">Forma minera (drones · hangares · minería · armas)</th>
+</tr>
+</thead>
+<tbody>
+<tr><td class="clase">Dron minero</td><td>0</td><td>4</td><td>—</td><td>—</td><td>—</td><td>no</td><td>—</td><td class="izq">es el propio dron: 18 kt/h con riqueza 1</td></tr>
+<tr class="fin"><td class="clase">Dron de combate</td><td>0</td><td>1 (2 la pesada)</td><td>—</td><td>—</td><td>—</td><td>no</td><td>—</td><td class="izq">—</td></tr>
+<tr class="fin"><td class="clase">Corveta</td><td>2</td><td>3</td><td>2 finos · 66 m · 16 s</td><td>14 m, 1 nivel</td><td>1</td><td>no</td><td>—</td><td class="izq">2 · 1 · 20 kt/h · 1 arma</td></tr>
+<tr class="fin"><td class="clase">Fragata</td><td>4</td><td>3</td><td>2 · 345 m · 36 s</td><td>54 m</td><td class="pr">2 (propuesta)</td><td>sí</td><td>—</td><td class="izq pr">6 · 3 · 60 kt/h · 4 armas (propuesta, igual que la alienígena)</td></tr>
+<tr class="fin"><td class="clase">Crucero</td><td>6</td><td>5</td><td>2 · 616 m · 50 s</td><td>62 m</td><td>3</td><td>sí</td><td>—</td><td class="izq">12 · 6 · 120 kt/h · 6 armas</td></tr>
+<tr class="fin"><td class="clase">Destructor</td><td>8</td><td>7</td><td>2 · 836 m · 58 s</td><td>70 m, 2/3/4 niveles</td><td>4</td><td>sí (seña de identidad)</td><td>—</td><td class="izq">no tiene</td></tr>
+<tr class="fin"><td class="clase">Acorazado</td><td>12</td><td>9</td><td>2 blindados · 1430 m · 76 s</td><td>80 m, 3/4/5 niveles</td><td>6</td><td>sí</td><td>—</td><td class="izq">no tiene</td></tr>
+<tr class="fin"><td class="clase">Carguero</td><td>20</td><td>6</td><td>2 · 1760 m · 84 s</td><td>60 m</td><td>10 (2 grupos)</td><td>no</td><td>—</td><td class="izq">24 · 12 · 240 kt/h · 14 armas pesadas</td></tr>
+<tr class="fin"><td class="clase">Supercarguero</td><td>30 o más</td><td>8</td><td>2 · 4400 m · 134 s</td><td>90 m</td><td>16 (4 grupos)</td><td>no</td><td>1 de 4 plazas</td><td class="izq">60 · 30 · 600 kt/h · 40 armas pesadas</td></tr>
+<tr class="fin"><td class="clase">Capital</td><td>30 o más</td><td>9</td><td>2 · 8800 m · 190 s</td><td>140 m + 3 secundarios</td><td>24 (6 grupos)</td><td>sí (2 bocas la pesada)</td><td>12 / 20 / 28</td><td class="izq">no tiene</td></tr>
+<tr class="fin"><td class="clase">Capital suprema</td><td>30 o más</td><td>13</td><td>4 · 26 km · 330 s (2 la ligera)</td><td>200 m + 4 secundarios</td><td>48 (12 grupos)</td><td>sí (2 bocas la pesada)</td><td>24 / 40 / 56</td><td class="izq">no tiene</td></tr>
+</tbody>
+</table>
+<p class="nota">La tripulación es la de Internet; en LAN no hay tope. Hangares de escoltas: ligera / normal / pesada. Las formas mineras toman la fila «normal» de la tabla 1, sin ligera ni pesada. Un dron mina 10 kt/h y cada hangar lleva 2. En cursiva, valores que no se habían fijado y que esta tabla propone.</p>
+
+<h2 class="salto">4. Consumo de recursos por clase</h2>
+<div class="dos">
+<div>
+<p><b>Regla:</b> cuanto más grande es la nave, más recursos consume al moverse. Cada clase y variante tiene un <b>factor de masa M</b> que multiplica todas las cifras de propulsión de la nave inicial (fragata normal, M = 1, la del juego actual, que no cambia):</p>
+<p style="text-align:center; font-size:10.5pt; margin:2mm 0"><b>M = (tamaño en UF)<sup>0,8</sup> ÷ 1,4<sup>0,8</sup></b></p>
+<ul>
+  <li><b>Tamaño:</b> el casco en UF. En el carguero y el supercarguero se usa el de antes de la revisión (30 y 100 UF en la normal): <b>su masa no bajó con su blindaje</b>, igual que su volumen en hangar (<code>kVolumeUF</code>).</li>
+  <li>El exponente 0,8 es el mismo del volumen (<code>kVolumeExponent</code>): una nave grande gasta mucho más en total, pero algo menos por tonelada.</li>
+  <li><b>La autonomía se conserva:</b> el depósito de antimateria, la reserva de energía, el reactor y la síntesis en parada crecen con el mismo M. Con el depósito lleno, toda clase forma <b>unas 21 burbujas</b>, como la nave inicial.</li>
+</ul>
+</div>
+<div>
+<p><b>Multiplicador por carga</b> (<code>multijugador.md</code>, §8), encima de M en el gas, la energía de movimiento y la antimateria de la burbuja:</p>
+<p style="text-align:center; font-size:10.5pt; margin:2mm 0"><b>× (1 + (carga ÷ capacidad)²)</b></p>
+<p>Vacía ×1; a la mitad ×1,25; llena ×2. Cada módulo de almacén suma un 10 % más.</p>
+<p class="nota">Ejemplo: un carguero normal lleno gasta 2 × 11,6 = 23 veces el gas de la nave inicial, unos 42 kt/h a fondo, frente a una bodega de 90 000 kt.</p>
+<p class="nota">Fuera de la tabla: el dron minero del jugador sigue con sus reglas (<code>DroneRules</code>), y las cifras de curvatura del hiper (que bajan con los emisores) se multiplican por el mismo M.</p>
+</div>
+</div>
+<table class="compacta">
+<thead>
+<tr>
+  <th class="izq">Clase</th><th class="izq">Variante</th><th>Factor M</th>
+  <th>Gas iónico a fondo (kt/h)</th><th>Gas de maniobra (kt por rad/s)</th>
+  <th>Energía: impulso a fondo (/h)</th><th>Energía: crucero a fondo (/h)</th>
+  <th>Antimateria por burbuja (kt)</th><th>Depósito de antimateria (kt)</th>
+  <th>Reserva de energía</th><th>Reactor (energía/h)</th><th>Síntesis en parada (kt/h)</th>
+</tr>
+</thead>
+<tbody>
+<tr><td class="clase" rowspan="3">Dron</td><td class="var">ligera</td><td>0,0144</td><td>0,0260</td><td>0,000721</td><td>0,0289</td><td>1,73</td><td>0,0802</td><td>1,73</td><td>14,4</td><td>28,9</td><td>0,00721</td></tr>
+<tr><td class="var">normal</td><td>0,0192</td><td>0,0345</td><td>0,000960</td><td>0,0384</td><td>2,30</td><td>0,107</td><td>2,30</td><td>19,2</td><td>38,4</td><td>0,00960</td></tr>
+<tr class="fin"><td class="var">pesada</td><td>0,0265</td><td>0,0478</td><td>0,00133</td><td>0,0531</td><td>3,19</td><td>0,147</td><td>3,19</td><td>26,5</td><td>53,1</td><td>0,0133</td></tr>
+</tbody><tbody><tr><td class="clase" rowspan="3">Corveta</td><td class="var">ligera</td><td>0,126</td><td>0,227</td><td>0,00630</td><td>0,252</td><td>15,1</td><td>0,700</td><td>15,1</td><td>126</td><td>252</td><td>0,0630</td></tr>
+<tr><td class="var">normal</td><td>0,167</td><td>0,301</td><td>0,00837</td><td>0,335</td><td>20,1</td><td>0,931</td><td>20,1</td><td>167</td><td>335</td><td>0,0837</td></tr>
+<tr class="fin"><td class="var">pesada</td><td>0,232</td><td>0,417</td><td>0,0116</td><td>0,463</td><td>27,8</td><td>1,29</td><td>27,8</td><td>232</td><td>463</td><td>0,116</td></tr>
+</tbody><tbody><tr><td class="clase" rowspan="3">Fragata</td><td class="var">ligera</td><td>0,764</td><td>1,38</td><td>0,0382</td><td>1,53</td><td>91,7</td><td>4,24</td><td>91,7</td><td>764</td><td>1 528</td><td>0,382</td></tr>
+<tr><td class="var">normal</td><td class="ref">1,00</td><td class="ref">1,80</td><td class="ref">0,0500</td><td class="ref">2,00</td><td class="ref">120</td><td class="ref">5,56</td><td class="ref">120</td><td class="ref">1 000</td><td class="ref">2 000</td><td class="ref">0,500</td></tr>
+<tr class="fin"><td class="var">pesada</td><td>1,38</td><td>2,49</td><td>0,0692</td><td>2,77</td><td>166</td><td>7,68</td><td>166</td><td>1 383</td><td>2 766</td><td>0,692</td></tr>
+</tbody><tbody><tr><td class="clase" rowspan="3">Crucero</td><td class="var">ligera</td><td>1,84</td><td>3,31</td><td>0,0920</td><td>3,68</td><td>221</td><td>10,2</td><td>221</td><td>1 840</td><td>3 680</td><td>0,920</td></tr>
+<tr><td class="var">normal</td><td>2,45</td><td>4,42</td><td>0,123</td><td>4,91</td><td>294</td><td>13,6</td><td>294</td><td>2 454</td><td>4 908</td><td>1,23</td></tr>
+<tr class="fin"><td class="var">pesada</td><td>3,42</td><td>6,15</td><td>0,171</td><td>6,83</td><td>410</td><td>19,0</td><td>410</td><td>3 415</td><td>6 831</td><td>1,71</td></tr>
+</tbody><tbody><tr><td class="clase" rowspan="3">Destructor</td><td class="var">ligera</td><td>2,77</td><td>4,98</td><td>0,138</td><td>5,54</td><td>332</td><td>15,4</td><td>332</td><td>2 769</td><td>5 537</td><td>1,38</td></tr>
+<tr><td class="var">normal</td><td>3,62</td><td>6,52</td><td>0,181</td><td>7,25</td><td>435</td><td>20,1</td><td>435</td><td>3 624</td><td>7 248</td><td>1,81</td></tr>
+<tr class="fin"><td class="var">pesada</td><td>5,01</td><td>9,02</td><td>0,251</td><td>10,0</td><td>601</td><td>27,8</td><td>601</td><td>5 012</td><td>10 025</td><td>2,51</td></tr>
+</tbody><tbody><tr><td class="clase" rowspan="3">Acorazado</td><td class="var">ligera</td><td>6,31</td><td>11,4</td><td>0,315</td><td>12,6</td><td>757</td><td>35,1</td><td>757</td><td>6 310</td><td>12 619</td><td>3,15</td></tr>
+<tr><td class="var">normal</td><td>8,39</td><td>15,1</td><td>0,420</td><td>16,8</td><td>1 007</td><td>46,6</td><td>1 007</td><td>8 393</td><td>16 786</td><td>4,20</td></tr>
+<tr class="fin"><td class="var">pesada</td><td>11,6</td><td>20,9</td><td>0,580</td><td>23,2</td><td>1 393</td><td>64,5</td><td>1 393</td><td>11 609</td><td>23 218</td><td>5,80</td></tr>
+</tbody><tbody><tr><td class="clase" rowspan="3">Carguero</td><td class="var">ligera</td><td>8,39</td><td>15,1</td><td>0,420</td><td>16,8</td><td>1 007</td><td>46,6</td><td>1 007</td><td>8 393</td><td>16 786</td><td>4,20</td></tr>
+<tr><td class="var">normal</td><td>11,6</td><td>20,9</td><td>0,580</td><td>23,2</td><td>1 393</td><td>64,5</td><td>1 393</td><td>11 609</td><td>23 218</td><td>5,80</td></tr>
+<tr class="fin"><td class="var">pesada</td><td>16,1</td><td>28,9</td><td>0,803</td><td>32,1</td><td>1 927</td><td>89,2</td><td>1 927</td><td>16 057</td><td>32 114</td><td>8,03</td></tr>
+</tbody><tbody><tr><td class="clase" rowspan="3">Supercarguero</td><td class="var">ligera</td><td>22,9</td><td>41,2</td><td>1,14</td><td>45,7</td><td>2 744</td><td>127</td><td>2 744</td><td>22 865</td><td>45 731</td><td>11,4</td></tr>
+<tr><td class="var">normal</td><td>30,4</td><td>54,7</td><td>1,52</td><td>60,8</td><td>3 650</td><td>169</td><td>3 650</td><td>30 416</td><td>60 831</td><td>15,2</td></tr>
+<tr class="fin"><td class="var">pesada</td><td>42,1</td><td>75,7</td><td>2,10</td><td>84,1</td><td>5 048</td><td>234</td><td>5 048</td><td>42 070</td><td>84 140</td><td>21,0</td></tr>
+</tbody><tbody><tr><td class="clase" rowspan="3">Capital</td><td class="var">ligera</td><td>53,0</td><td>95,3</td><td>2,65</td><td>106</td><td>6 355</td><td>294</td><td>6 355</td><td>52 957</td><td>105 914</td><td>26,5</td></tr>
+<tr><td class="var">normal</td><td>73,2</td><td>132</td><td>3,66</td><td>146</td><td>8 790</td><td>407</td><td>8 790</td><td>73 248</td><td>146 496</td><td>36,6</td></tr>
+<tr class="fin"><td class="var">pesada</td><td>101</td><td>182</td><td>5,07</td><td>203</td><td>12 158</td><td>563</td><td>12 158</td><td>101 314</td><td>202 627</td><td>50,7</td></tr>
+</tbody><tbody><tr><td class="clase" rowspan="3">Capital suprema</td><td class="var">ligera</td><td>334</td><td>601</td><td>16,7</td><td>668</td><td>40 096</td><td>1 856</td><td>40 096</td><td>334 135</td><td>668 269</td><td>167</td></tr>
+<tr><td class="var">normal</td><td>462</td><td>832</td><td>23,1</td><td>924</td><td>55 459</td><td>2 568</td><td>55 459</td><td>462 162</td><td>924 325</td><td>231</td></tr>
+<tr class="fin"><td class="var">pesada</td><td>639</td><td>1 151</td><td>32,0</td><td>1 278</td><td>76 709</td><td>3 552</td><td>76 709</td><td>639 245</td><td>1 278 491</td><td>320</td></tr>
+</tbody>
+</table>
+<p class="nota">En azul, la nave inicial (fragata normal): son las cifras que hay hoy en <code>DriveRules</code> y <code>ShipRules</code>. Mantener la burbuja cuesta cada segundo la formación ÷ 10⁴ a 10⁶, así que también escala con M. La energía se mide en las unidades de juego de la reserva actual (1000 en la nave inicial).</p>
+
+<h2>5. Pendientes que deja esta revisión</h2>
+<ul>
+  <li><b>Hecho:</b> cascos y escudos nuevos del carguero y el supercarguero en <code>Balance.h</code>, en sus fichas, en <code>diseno-combate.md</code> y en <code>multijugador.md</code>. Como la tabla también la usan los alienígenas, sus cargueros y supercargueros también aguantan menos. El volumen en hangar de las dos clases (15 y 40 UF) no cambia.</li>
+  <li><b>Bodega de las naves de carga:</b> ya no sale del casco sino del tamaño (<code>ShipClass::size</code>).</li>
+  <li><b>Fragata:</b> sin ficha propia. Quedan por confirmar sus cápsulas y su forma minera humana.</li>
+  <li><b>Hecho: consumo por clase (apartado 4)</b>, en el código desde el 17 de diciembre de 2026 (<code>ClassMass</code>, <code>ConsumptionFactor</code>), con el multiplicador por carga. La bodega escala con el tamaño desde los 3000 kt de la nave inicial.</li>
+  <li><b>Alcance y puntería:</b> se definirán con los módulos de armas y sensores.</li>
+</ul>
+
+</body>
+</html>

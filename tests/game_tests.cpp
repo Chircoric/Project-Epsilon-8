@@ -327,9 +327,11 @@ static void TestWarpCost() {
     const DriveRules& d = rules.drive;
     const double toJoules = 1.0e18;
 
-    // Formar una burbuja humana cuesta 10^24 J, unas 5,6 kt de antimateria.
+    // Formar una burbuja humana cuesta 10^24 J, unas 5,6 kt de antimateria; la carga de salida lo sube
+    // un poco (ConsumptionFactor, con la bodega casi vacia).
     ShipState s = MakeShip(rules);
-    CHECK(std::abs(FormationEnergy(s, DriveMode::Warp, d) * toJoules - 1.0e24) < 1.0e12);
+    CHECK(std::abs(FormationEnergy(s, DriveMode::Warp, d) / ConsumptionFactor(s) * toJoules - 1.0e24) < 1.0e12);
+    CHECK(ConsumptionFactor(s) > 1.0 && ConsumptionFactor(s) < 1.002);
     CHECK(std::abs(FormationCost(s, DriveMode::Warp, d) - 5.556) < 0.01);
     CHECK(std::abs(TopSpeed(s, DriveMode::Warp, d) - kLightSpeed * 10.0) < 1e-6);
 
@@ -679,9 +681,21 @@ static void TestShipClasses() {
             if (v == static_cast<int>(ShipVariant::Light)) CHECK(!k.heavyWeapons);  // la ligera nunca las monta
             if (c > 0) {
                 const ShipClass& smaller = ShipClassOf(static_cast<ShipClassId>(c - 1), static_cast<ShipVariant>(v));
-                CHECK(k.hull > smaller.hull && k.length > smaller.length);  // los huecos no: un carguero lleva menos que un acorazado
+                CHECK(k.length > smaller.length);  // los huecos no: un carguero lleva menos que un acorazado
             }
         }
+        // El casco crece con la clase, salvo las de carga: el carguero aguanta lo mismo o menos que un destructor
+        // pero lleva mas armas, y el supercarguero queda entre el destructor y el acorazado.
+        const auto at = [v](ShipClassId id) { return ShipClassOf(id, static_cast<ShipVariant>(v)); };
+        const ShipClassId line[] = {ShipClassId::Drone, ShipClassId::Corvette, ShipClassId::Frigate, ShipClassId::Cruiser,
+                                    ShipClassId::Destroyer, ShipClassId::Battleship, ShipClassId::Capital, ShipClassId::SupremeCapital};
+        for (int i = 1; i < 8; ++i) CHECK(at(line[i]).hull > at(line[i - 1]).hull);
+        CHECK(at(ShipClassId::Freighter).hull > at(ShipClassId::Cruiser).hull);
+        CHECK(at(ShipClassId::Freighter).hull <= at(ShipClassId::Destroyer).hull);
+        CHECK(at(ShipClassId::Freighter).shield <= at(ShipClassId::Destroyer).shield);
+        CHECK(at(ShipClassId::Freighter).weaponSlots > at(ShipClassId::Destroyer).weaponSlots);
+        CHECK(at(ShipClassId::Superfreighter).hull > at(ShipClassId::Destroyer).hull);
+        CHECK(at(ShipClassId::Superfreighter).hull < at(ShipClassId::Battleship).hull);
     }
     for (int c = 0; c < kShipClassCount; ++c) {
         const ShipClassId id = static_cast<ShipClassId>(c);
@@ -692,6 +706,54 @@ static void TestShipClasses() {
     CHECK(ShipClassOf(ShipClassId::Drone, ShipVariant::Normal).hull == 0.01);
     CHECK(ShipClassOf(ShipClassId::Superfreighter, ShipVariant::Normal).weaponSlots == 100);
     CHECK(ShipClassOf(ShipClassId::SupremeCapital, ShipVariant::Normal).weaponSlots == 600);
+
+    // Consumo por clase (docs/naves/00-familia-humana.md, apartado 11): factor de masa M = tamano^0,8 / 1,4^0,8.
+    {
+        CHECK(std::abs(ClassMass(ShipClassId::Frigate, ShipVariant::Normal) - 1.0) < 1e-12);  // la nave inicial no cambia
+        CHECK(std::abs(ClassMass(ShipClassId::Corvette, ShipVariant::Normal) - 0.1675) < 1e-3);
+        CHECK(std::abs(ClassMass(ShipClassId::Freighter, ShipVariant::Normal) - 11.61) < 0.01);  // tamano 30 UF, no su casco de 6
+        CHECK(std::abs(ClassMass(ShipClassId::SupremeCapital, ShipVariant::Normal) - 462.2) < 0.5);
+        CHECK(ClassSize(ShipClassId::Superfreighter, ShipVariant::Normal) == 100.0);
+        CHECK(ClassSize(ShipClassId::Battleship, ShipVariant::Normal) == ShipClassOf(ShipClassId::Battleship, ShipVariant::Normal).hull);
+
+        const double capitalMass = ClassMass(ShipClassId::Capital, ShipVariant::Normal);
+        const ShipRules capital = RulesForClass(rules.ship, ShipClassId::Capital, ShipVariant::Normal);
+        const ShipRules frigateSpec = RulesForClass(rules.ship, ShipClassId::Frigate, ShipVariant::Normal);
+        CHECK(std::abs(frigateSpec.classMass - 1.0) < 1e-12 && frigateSpec.energy == rules.ship.energy && frigateSpec.cargo == rules.ship.cargo);
+        CHECK(std::abs(capital.classMass - capitalMass) < 1e-9);
+        CHECK(std::abs(capital.energy - rules.ship.energy * capitalMass) < 1e-6);
+        CHECK(std::abs(capital.antimatterTank - rules.ship.antimatterTank * capitalMass) < 1e-6);
+        CHECK(std::abs(capital.cargo - rules.ship.cargo * 300.0 / 1.4) < 1e-6);  // la bodega, con el tamano
+        const ShipRules freighter = RulesForClass(rules.ship, ShipClassId::Freighter, ShipVariant::Normal);
+        CHECK(std::abs(freighter.cargo - rules.ship.cargo * 30.0 / 1.4) < 1e-6);  // con su tamano, no con su casco
+
+        // La burbuja cuesta M veces mas, pero el deposito tambien crece: la autonomia es la misma.
+        const ShipState small = MakeShip(rules), big = MakeShip(rules, capital);
+        CHECK(std::abs(big.classMass - capitalMass) < 1e-9);
+        const double smallTrips = rules.ship.antimatterTank / FormationCost(small, DriveMode::Warp, rules.drive);
+        const double bigTrips = capital.antimatterTank / FormationCost(big, DriveMode::Warp, rules.drive);
+        CHECK(smallTrips > 20.0 && std::abs(bigTrips / smallTrips - 1.0) < 0.01);
+        CHECK(FormationCost(big, DriveMode::Warp, rules.drive) > FormationCost(small, DriveMode::Warp, rules.drive) * capitalMass * 0.99);
+
+        // Los iones gastan gas en proporcion a M; una bodega llena gasta el doble que una vacia.
+        const auto gasUsed = [&](ShipState s, const ShipRules& spec) {
+            s.holding = false;
+            s.throttle = 1.0;
+            const double before = s.cargo.Get(Resource::Gas);
+            for (int i = 0; i < 10; ++i) StepDrive(s, rules, spec, 1.0, 1.0, 1.0 / 60.0);
+            return before - s.cargo.Get(Resource::Gas);
+        };
+        const double gasSmall = gasUsed(small, rules.ship), gasBig = gasUsed(big, capital);
+        CHECK(gasSmall > 0.0 && std::abs(gasBig / gasSmall / capitalMass - 1.0) < 0.01);
+        ShipState full = small;
+        full.cargo.Add(Resource::Metal, CargoCapacity(full, rules.ship) - full.cargo.Total());
+        ShipState empty = small;
+        empty.cargo = Inventory{};
+        empty.cargo.Add(Resource::Gas, small.cargo.Get(Resource::Gas));
+        const double gasEmpty = gasUsed(empty, rules.ship), gasFull = gasUsed(full, rules.ship);
+        const double fillEmpty = empty.cargo.Total() / CargoCapacity(empty, rules.ship);
+        CHECK(std::abs(gasFull / gasEmpty - 2.0 / (1.0 + fillEmpty * fillEmpty)) < 0.01);
+    }
 
     // Las naves alienigenas generadas llevan clase (dron, corveta o fragata ligera) y de ella sale casco y escudo.
     std::vector<double> extents(30, 1.0e10);

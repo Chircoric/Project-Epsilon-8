@@ -138,7 +138,7 @@ void Wire(A& a, ShipState& s) {
     a(s.position); a(s.orientation); a(s.aim); a(s.angularRate); a(s.angularPush); a(s.velocity); a(s.warpSpeed); a(s.warpHeading);
     a(s.holding); a(s.moveDirection); a(s.speed); a(s.throttle); a(s.mode); a(s.warpCharge); a(s.warpAge); a(s.energy); a(s.hull);
     a(s.zones); a(s.antimatter); a(s.heatShieldTier); a(s.handlingTier); a(s.scannerTier); a(s.relayTier); a(s.computerTier);
-    a(s.weapons); a(s.cargo); a(s.elements); a(s.emitters); a(s.shipHours); a(s.defense); a(s.massFactor); a(s.loadout);
+    a(s.weapons); a(s.cargo); a(s.elements); a(s.emitters); a(s.shipHours); a(s.defense); a(s.massFactor); a(s.classMass); a(s.cargoFill); a(s.loadout);
     a(s.stationAboard); a(s.pieces); a(s.crewHandling);
 }
 

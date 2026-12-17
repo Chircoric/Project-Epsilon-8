@@ -65,6 +65,7 @@ const ShipModuleSpec& ModuleSpec(ShipModuleKind kind);
 
 // Valores de cada modulo. Decision de juego.
 inline constexpr double kStorageCargo = 1000.0;        // kt por almacen
+inline constexpr double kStorageMoveCost = 0.10;       // cada almacen suma esta parte a lo que gasta moverse (multijugador.md §8)
 inline constexpr double kTankAntimatter = 40.0;        // kt por tanque
 inline constexpr double kRadiatorBoost = 0.25;         // parte de refrigeracion por aleta
 inline constexpr double kSensorBoost = 0.3;            // parte de alcance por antena

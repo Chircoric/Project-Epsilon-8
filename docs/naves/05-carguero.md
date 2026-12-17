@@ -16,14 +16,15 @@ Ficha de la sexta clase de la familia (ver `00-familia-humana.md` y las fichas a
 | | Ligera | Normal | Pesada |
 |---|---|---|---|
 | Eslora | 6,0 km | 8,0 km | 11,0 km |
-| Casco (UF) | 20 | 30 | 45 |
-| Escudo (UF) | 10 | 15 | 24 |
+| Casco (UF) | 4,0 | 6,0 | 9,0 |
+| Escudo (UF) | 2,0 | 3,0 | 4,5 |
 | Velocidad | 150 km/s | 120 km/s | 100 km/s |
 | Huecos de armas | 20 | 26 | 34 |
 | Armas pesadas | no | **sí** | **sí** |
 | Defensa puntual (huecos × 5) | 100 | 130 | 170 |
-| Bodega | 60 000 kt | 90 000 kt | 135 000 kt |
+| Bodega (fija) | 60 000 kt | 90 000 kt | 135 000 kt |
 
+- **Resistencia (cambio del 2026-12-17):** igual o menor que la de un destructor (5 / 7 / 10,5 UF), por encima del crucero; antes tenía 20 / 30 / 45 UF de casco y 10 / 15 / 24 de escudo. **Conserva muchas armas**: más huecos que el destructor (14 / 18 / 24). La **bodega es fija**: ya no sale de «3000 kt × casco», que con el casco nuevo la dejaría en 18 000 kt. Tabla completa en `estadisticas-naves-humanas.pdf`.
 - **No admite railgun espinal** (`spinalClass`): es una nave de carga, no de línea.
 - El **escudo es la mitad del casco** (en el acorazado, el escudo es mayor que el casco): el carguero aguanta golpes pero se queda sin escudo antes, y por eso necesita escolta.
 - Solapes de eslora: la ligera (6,0 km) y la normal (8,0 km) quedan cerca del acorazado normal (6,5 km) y pesado (8,5 km). La silueta tiene que diferenciarlos (ver §3).

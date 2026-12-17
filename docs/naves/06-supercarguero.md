@@ -16,17 +16,18 @@ Ficha de la séptima clase de la familia (ver `00-familia-humana.md`, `05-cargue
 | | Ligera | Normal | Pesada |
 |---|---|---|---|
 | Eslora | 15,0 km | 20,0 km | 28,0 km |
-| Casco (UF) | 70 | 100 | 150 |
-| Escudo (UF) | 60 | 90 | 140 |
+| Casco (UF) | 12 | 18 | 27 |
+| Escudo (UF) | 10 | 15 | 22 |
 | Velocidad | 100 km/s | 80 km/s | 65 km/s |
 | Huecos de armas | 70 | 100 | 130 |
 | Armas pesadas | no | sí | sí |
 | Defensa puntual (huecos × 5) | 350 | 500 | 650 |
-| Bodega | 210 000 kt | 300 000 kt | 450 000 kt |
+| Bodega (fija) | 210 000 kt | 300 000 kt | 450 000 kt |
 
+- **Resistencia (cambio del 2026-12-17):** cerca del acorazado y un poco por debajo (14 / 20 / 30 UF); antes tenía 70 / 100 / 150 UF de casco y 60 / 90 / 140 de escudo. El escudo sigue por debajo del casco, como en el carguero. La **bodega es fija** y no sale del casco. Tabla completa en `estadisticas-naves-humanas.pdf`.
 - **No admite railgun espinal.**
 - La mayoría de los huecos son **torretas pequeñas de defensa** (ver §6); las pesadas son pocas y de base pesada.
-- La mineras toma la fila normal; armas de la minera: ver pregunta 2.
+- La minera toma la fila normal y lleva 40 armas pesadas (pregunta 2).
 
 ## 3. Silueta y referencias
 
@@ -56,7 +57,7 @@ Referencias (inspiración, no entran al repositorio): puertos de contenedores y 
 - **Normal (20 km):** 48 módulos por bloque; 100 anclajes. Referencia económica de la clase.
 - **Pesada (28 km):** bloques de **72 módulos** (6 × 6 × 2), blindaje en las caras exteriores y baterías de torretas a lo largo de la espina; 130 anclajes.
 - **Minera (20 km):** cuarta forma propia (pregunta 1) con la fila normal: tres de los seis bloques son **muelles de drones** con **30 hangares** (`hp_hangar_N`), 60 drones, 600 kt/h.
-- **Base de las torretas:** ligera 0 de 70; normal **20 de 100**; pesada **32 de 130**; minera: según la pregunta 2.
+- **Base de las torretas:** ligera 0 de 70; normal **20 de 100**; pesada **32 de 130**; minera: 40 pesadas, todas de base pesada (pregunta 2).
 
 ## 5. Zonas del casco
 

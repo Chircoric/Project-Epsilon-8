@@ -736,11 +736,11 @@ Puntos de partida razonados, no decididos. Anclas del código: depósito de anti
 | Impuesto del mercado | 5 % base; −1 punto por cada 200 de fama positiva (mínimo 2 %); +1 punto por cada 100 de fama negativa (máximo 15 %) |
 | Bodega recuperada en el lobby al perder la nave | `control` % de la bodega; el resto, en los restos |
 | Coste de mover según la carga | ×(1 + (carga ÷ capacidad)²): vacía ×1, a la mitad ×1,25, llena ×2 |
-| Capacidad de bodega | 3000 kt × casco relativo de la clase (fragata ligera 3000, carguero normal 90 000) |
+| Capacidad de bodega | 3000 kt × casco relativo de la clase (fragata ligera 3000); carguero y supercarguero, fija desde el 2026-12-17 (60 000 / 90 000 / 135 000 kt y 210 000 / 300 000 / 450 000 kt), porque su casco ya no sigue el tamaño |
 | Módulo de almacén | +25 % de la capacidad base de la nave, ocupa un hueco de módulo y suma un 10 % al coste de mover |
 | Penalización de flota | 20 % por nave grande; 4 %, 3 %, 2 % y 1 % de acorazado a fragata; corvetas aparte: 2 % cada una, máximo 30 (regla 19) |
 | Oferta de un jugador | caduca a los 7 días de tiempo real |
-| Volumen de una nave (UF = una fragata ligera) | casco relativo^0,8: corveta 0,2; fragata 1 a 1,3; crucero 3,2; destructor 4,7; acorazado 11; carguero 15; supercarguero 40; capital 96; capital suprema 600 |
+| Volumen de una nave (UF = una fragata ligera) | casco relativo^0,8 (el carguero y el supercarguero conservan el volumen de su tamaño aunque su casco bajara el 2026-12-17): corveta 0,2; fragata 1 a 1,3; crucero 3,2; destructor 4,7; acorazado 11; carguero 15; supercarguero 40; capital 96; capital suprema 600 |
 | Volumen de un módulo de hangar | 10 UF × nivel^1,5: nivel 1 = 10, nivel 5 = 112, nivel 10 = 316 (nivel máximo 10) |
 | Tecnología de hangar | +50 % de volumen por nivel de tecnología, hasta 5 |
 | Módulos de hangar por estación | máximo 4 |

@@ -8,6 +8,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 
 namespace game {
 
@@ -75,6 +76,7 @@ struct ShipRules {
     // siendo la unidad de referencia (kReferenceHull), ya no la nave del jugador.
     ShipClassId classId = ShipClassId::Frigate;
     ShipVariant variant = ShipVariant::Normal;
+    double classMass = 1.0;           // factor de masa de su clase (ClassMass); lo pone RulesForClass
     double energy = 1000.0;
     double antimatterTank = 120.0;    // kt: unas veinte burbujas
     double startAntimatter = 30.0;    // kt: unas cinco
@@ -318,6 +320,9 @@ struct ShipClass {
     double speed;        // km/s
     int weaponSlots;
     bool heavyWeapons;
+    // Tamano estructural en UF: lo que pesa y lo que ocupa. 0 = el casco. Solo lo llevan las clases de carga,
+    // cuyo casco bajo el 2026-12-17 sin que bajara su tamano. De el salen el consumo (ClassMass) y la bodega.
+    double size = 0.0;
 };
 
 inline constexpr const char* kShipClassNames[kShipClassCount] = {
@@ -332,14 +337,32 @@ inline constexpr ShipClass kShipClasses[kShipClassCount][kShipVariantCount] = {
     /* Crucero */        {{2.2, 3.0, 3.0, 240.0, 10, false},        {2.8, 4.3, 4.5, 210.0, 12, false},       {3.6, 6.5, 7.0, 180.0, 16, true}},
     /* Destructor */     {{3.0, 5.0, 5.0, 230.0, 14, false},        {3.8, 7.0, 7.5, 200.0, 18, false},       {4.6, 10.5, 11.0, 170.0, 24, true}},
     /* Acorazado */      {{5.0, 14.0, 15.0, 180.0, 25, false},      {6.5, 20.0, 22.0, 150.0, 32, true},      {8.5, 30.0, 34.0, 120.0, 42, true}},
-    /* Carguero */       {{6.0, 20.0, 10.0, 150.0, 20, false},      {8.0, 30.0, 15.0, 120.0, 26, true},      {11.0, 45.0, 24.0, 100.0, 34, true}},
-    /* Supercarguero */  {{15.0, 70.0, 60.0, 100.0, 70, false},     {20.0, 100.0, 90.0, 80.0, 100, true},    {28.0, 150.0, 140.0, 65.0, 130, true}},
+    // Las dos clases de carga rompen el orden de resistencia (2026-12-17): el carguero aguanta lo mismo o menos
+    // que un destructor, pero conserva muchos huecos de armas; el supercarguero queda justo por debajo del
+    // acorazado. Su bodega no sale del casco (docs/naves/estadisticas-naves-humanas.html).
+    /* Carguero */       {{6.0, 4.0, 2.0, 150.0, 20, false, 20.0},  {8.0, 6.0, 3.0, 120.0, 26, true, 30.0},  {11.0, 9.0, 4.5, 100.0, 34, true, 45.0}},
+    /* Supercarguero */  {{15.0, 12.0, 10.0, 100.0, 70, false, 70.0}, {20.0, 18.0, 15.0, 80.0, 100, true, 100.0}, {28.0, 27.0, 22.0, 65.0, 130, true, 150.0}},
     /* Capital */        {{30.0, 200.0, 250.0, 80.0, 250, false},   {40.0, 300.0, 400.0, 65.0, 350, true},   {55.0, 450.0, 600.0, 50.0, 450, true}},
     /* Capital suprema */{{90.0, 2000.0, 2500.0, 60.0, 450, false}, {120.0, 3000.0, 4000.0, 50.0, 600, true}, {170.0, 4500.0, 6500.0, 40.0, 800, true}},
 };
 
 inline constexpr const ShipClass& ShipClassOf(ShipClassId id, ShipVariant variant) {
     return kShipClasses[static_cast<int>(id)][static_cast<int>(variant)];
+}
+
+// Tamano estructural en UF (ShipClass::size, o el casco si no lo lleva).
+inline constexpr double ClassSize(ShipClassId id, ShipVariant variant) {
+    const ShipClass& k = ShipClassOf(id, variant);
+    return k.size > 0.0 ? k.size : k.hull;
+}
+
+// Consumo por clase (docs/naves/00-familia-humana.md, apartado 11): factor de masa M = tamano^0,8 /
+// 1,4^0,8. La fragata normal, la nave inicial, vale 1. Multiplica lo que gasta al moverse (gas, energia y
+// antimateria de la burbuja) y lo que guarda y repone (deposito, reserva, reactor, sintesis en parada),
+// asi que todas las clases conservan la autonomia de la nave inicial. Mismo exponente que el volumen (kVolumeExponent).
+inline constexpr double kClassMassExponent = 0.8;
+inline double ClassMass(ShipClassId id, ShipVariant variant) {
+    return std::pow(ClassSize(id, variant) / ClassSize(ShipClassId::Frigate, ShipVariant::Normal), kClassMassExponent);
 }
 
 // Armamento humano (docs/diseno-combate.md, fase B). Ver Armament.h para las reglas de montaje.
@@ -542,6 +565,8 @@ struct CinematicRules {
 // Volumen de una nave = casco relativo^0,8 (en UF). Por clase, la variante normal de la tabla del §8.
 inline constexpr double kVolumeExponent = 0.8;
 // Dron no aparece en la tabla del §8: su valor sale de la formula (0,007^0,8).
+// Carguero y supercarguero conservan el volumen de su tamano (15 y 40 UF) aunque su casco bajara el 2026-12-17:
+// el volumen es lo que ocupan en un hangar, no lo que aguantan.
 inline constexpr double kVolumeUF[kShipClassCount] = {0.0139, 0.2, 1.0, 3.2, 4.7, 11.0, 15.0, 40.0, 96.0, 600.0};
 
 // Hangar: un modulo de nivel n ocupa 10 · n^1,5 UF (nivel maximo 10).

@@ -220,3 +220,17 @@ Queda por probar en juego: el jugador es un 40 % más duro, y las pruebas de com
 4. ~~Puentes secundarios de las capitales.~~ **Decidido (2026-12-09): navegables**, con puestos y NPC (artillería, hangares, ingeniería). Más trabajo en las fichas de la capital y la capital suprema.
 5. ~~Variantes.~~ **Decidido (2026-12-09): tres cascos distintos por clase** (ver §3).
 6. ~~Una nave por jugador en capitales y supercargueros.~~ **Decidido (2026-12-09): también el jugador** puede llevar una de 20 a 120 km. Consecuencias para las fichas de esas clases: interior jugable completo por distritos, tripulación de 30 o más, camarotes y apartamentos en los anillos y puentes secundarios navegables; y revisar `multijugador.md` (flota, coste y personas por nave).
+
+## 11. Consumo de recursos por clase (aplicado el 2026-12-17)
+
+Cuanto más grande es la nave, más recursos consume al moverse. Cada clase y variante tiene un **factor de masa M = (tamaño en UF)^0,8 ÷ 1,4^0,8**, con la nave inicial (fragata normal) en M = 1. El tamaño es el casco en UF, salvo en el carguero y el supercarguero, que usan el casco anterior a la revisión del 2026-12-17 (30 y 100 UF en la normal): su masa no bajó con su blindaje, igual que su volumen en hangar (`kVolumeUF`).
+
+- M multiplica todas las cifras de propulsión de `DriveRules` y `ShipRules`: el gas iónico y el de maniobra, la energía de impulso y de crucero, y la antimateria para formar y mantener la burbuja.
+- **La autonomía se conserva:** el depósito de antimateria, la reserva de energía, el reactor y la síntesis en parada crecen con el mismo M. Con el depósito lleno, toda clase forma unas 21 burbujas.
+- Encima de M va el **multiplicador por carga** de `multijugador.md` (§8): ×(1 + (carga ÷ capacidad)²).
+- Ejemplos con la variante normal: corveta M = 0,17; crucero 2,5; acorazado 8,4; carguero 11,6; capital 73; capital suprema 462.
+- Tabla completa por clase y variante: `estadisticas-naves-humanas.pdf`, apartado 4.
+- **En el código:** `ClassMass` y `ClassSize` (`Balance.h`; el campo `ShipClass::size` guarda el tamaño de las clases de carga), `ShipRules::classMass` y `ShipState::classMass`/`cargoFill`, y `ConsumptionFactor` (`Ship.cpp`). `RulesForClass` escala la reserva de energía, el depósito y la antimateria y el gas de salida con M, y la bodega con el tamaño. `FormationEnergy`, `MaintenancePower`, el gas de los iones y de maniobra y la energía de impulso y crucero se multiplican por `ConsumptionFactor`; el reactor, la recarga y la síntesis en parada, por M. `StepDrive` y `StepReactor` reciben las cifras de cada nave (`Vessel::rules`), no las de serie. Cada almacén suma un 10 % (`kStorageMoveCost`).
+- **Bodega en el código:** crece en proporción al tamaño desde los 3000 kt de la nave inicial (capital suprema normal: 3000 × 3000 ÷ 1,4 ≈ 6,4 Mt). La tabla del PDF usa «3000 kt × casco», que daría 4200 kt a la fragata normal; se deja así para no cambiar la nave del jugador.
+- **Efecto en la nave inicial:** solo el de la carga. Con la bodega casi vacía de salida, gasta lo mismo que antes; llena, el doble.
+- Prueba: «Consumo por clase», junto a la tabla de clases, en `tests/game_tests.cpp`.
