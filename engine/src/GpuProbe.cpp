@@ -134,6 +134,7 @@ GpuReport ProbeGpu() {
             report.adapters.push_back(std::move(info));
         }
     }
+    factory.Reset();  // antes de descargar dxgi.dll: liberarlo despues cierra el programa
     if (d3d12Dll) FreeLibrary(d3d12Dll);
     FreeLibrary(dxgiDll);
     if (!d3d12Dll && report.problem.empty()) report.problem = "Este Windows no tiene Direct3D 12. El juego necesita Windows 10 o posterior.";

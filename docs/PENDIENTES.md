@@ -4,9 +4,11 @@ Lista al **12 de diciembre de 2026**, reunida de las notas de trabajo y de los d
 
 ## Primero
 
-- [ ] Compilar desde cero en la otra computadora y pasar las pruebas.
-- [ ] Unir `trabajo-pc2` a `main`.
-- [ ] Decidir sobre `ccr-9bef205f-t5gqfm` (tres commits de IA enemiga fuera de `main`): unir o descartar.
+- [x] Compilar desde cero en la otra computadora y pasar las pruebas (16 de diciembre: motor y juego, 0 fallos).
+- [x] Unir `trabajo-pc2` a `main` (16 de diciembre).
+- [x] IA enemiga (16 de diciembre): se unió `ia-enemiga-ultimo-ataque`, que sustituye a `ccr-9bef205f-t5gqfm` (no se une). Plan en `ia-enemiga.md`.
+- [x] La adaptación enemiga sale de las señales de la nave del jugador, no de los combates (16 de diciembre).
+- [ ] Cerrar lo que queda «por definir» en `ia-enemiga.md`.
 - [ ] Sacar del repositorio público `Evidencia de originalidad de documentos.pdf` (es un documento personal; para borrarlo del todo hay que reescribir el historial).
 
 ## Estado de la compilación

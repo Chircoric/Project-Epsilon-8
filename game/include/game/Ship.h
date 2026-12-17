@@ -47,13 +47,18 @@ struct WeaponMount {
 struct DefenseState {
     ShieldKind field = ShieldKind::Dust;  // el campo elegido; los conos no son un campo
     bool fieldOn = true;
+    // Los "relleno" ocupan los huecos de alineacion y van a cero: el estado se guarda y viaja byte a byte.
+    std::array<std::uint8_t, 3> relleno0{};
     std::array<int, 5> shieldTier{1, 1, 1, 1, 0};  // 0 = no se tiene; el Amor llega con los Unicornios
+    std::array<std::uint8_t, 4> relleno1{};
     std::array<double, 5> charge{};                // dano que aun aguanta cada uno; en los conos, las placas
     double heat = 0;                               // 0 a ThermalRules::maximum; 100 es el limite
     std::array<int, 4> coolantTier{1, 1, 1, 1};    // agua, hielo, nitrogeno, radiadores; 0 = no se tiene
     std::array<bool, 4> coolantOn{true, true, true, true};
+    std::array<std::uint8_t, 4> relleno2{};
     double water = 0, nitrogen = 0;                // lo que hay en los depositos
 };
+static_assert(sizeof(DefenseState) == 120, "DefenseState: sin huecos sin declarar");
 
 struct ShipState {
     eps::Vec3d position;       // km

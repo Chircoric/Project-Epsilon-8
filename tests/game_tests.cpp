@@ -8997,9 +8997,17 @@ static void TestModelledBridge() {
         seat = seat || part.name.rfind("silla_puesto_giro", 0) == 0;
         holo = holo || part.name == "holo_pilotaje";
         if (BridgeLivePart(part.name)) continue;  // la silla de puesto va en el origen: la coloca el juego
-        for (const MeshVertex& v : part.mesh.vertices)
-            inside = inside && std::abs(v.position.x) < kBridgeHalfWidth + 1.5 && v.position.z > -541.0 && v.position.z < kBridgeRear + 0.5 &&
-                     -v.position.y > -1.0 && -v.position.y < 21.0;
+        // Detras de la pared de popa van ademas la sala en T y el arranque del recorrido (rc_): cada uno con su caja.
+        const bool hall = part.name.rfind("puente_sala", 0) == 0 || part.name.rfind("lampara_sala", 0) == 0 ||
+                          part.name.rfind("lampara_tunel", 0) == 0;
+        const bool route = part.name.rfind("rc_", 0) == 0;
+        for (const MeshVertex& v : part.mesh.vertices) {
+            const double x = std::abs(v.position.x), y = -v.position.y, z = v.position.z;
+            const bool room = x < kBridgeHalfWidth + 1.5 && z > -541.0 && z < kBridgeRear + 0.5 && y > -1.0 && y < 21.0;
+            const bool inHall = hall && x < 37.0 && z > kBridgeRear - 0.5 && z < -483.0 && y > -1.0 && y < 10.0;
+            const bool inRoute = route && x < 7.5 && z > kBridgeRear - 3.5 && z < -470.0 && y > 1.5 && y < 12.0;
+            inside = inside && (room || inHall || inRoute);
+        }
     }
     CHECK(inside && chair && frame && sky && seat && holo);
     // Una silla por puesto con su pie dentro de la sala, y los puestos en el plano de la nave.

@@ -1188,7 +1188,7 @@ TextureId SdlGpuBackend::UploadTexture(const void* rgba, int width, int height, 
     region.d = 1;
     SDL_UploadToGPUTexture(copy, &source, &region, false);
     SDL_EndGPUCopyPass(copy);
-    if (mipmaps) SDL_GenerateMipmapsForGPUTexture(cmd, texture);
+    if (info.num_levels > 1) SDL_GenerateMipmapsForGPUTexture(cmd, texture);  // una textura de 1x1 no tiene reducciones
     SDL_SubmitGPUCommandBuffer(cmd);
     SDL_ReleaseGPUTransferBuffer(device_, transfer);
 
