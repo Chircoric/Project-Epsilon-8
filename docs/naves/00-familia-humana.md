@@ -234,3 +234,21 @@ Cuanto más grande es la nave, más recursos consume al moverse. Cada clase y va
 - **Bodega en el código:** crece en proporción al tamaño desde los 3000 kt de la nave inicial (capital suprema normal: 3000 × 3000 ÷ 1,4 ≈ 6,4 Mt). La tabla del PDF usa «3000 kt × casco», que daría 4200 kt a la fragata normal; se deja así para no cambiar la nave del jugador.
 - **Efecto en la nave inicial:** solo el de la carga. Con la bodega casi vacía de salida, gasta lo mismo que antes; llena, el doble.
 - Prueba: «Consumo por clase», junto a la tabla de clases, en `tests/game_tests.cpp`.
+
+## 12. Maniobra, daño y mantenimiento por clase (aplicado el 2026-12-17)
+
+Antes eran iguales para todas las naves. Ahora `RulesForClass` (`Ship.cpp`) las escala desde la nave inicial, con *r* = eslora ÷ 1,5 km:
+
+| Cifra (`ShipRules`) | Regla |
+|---|---|
+| `turnRate` (giro máximo) | × r^−0,5 |
+| `turnAccel` (aceleración de giro) | × r^−0,75 |
+| `driftTime` (derrape) | × r^0,4 |
+| `shatterSpeed` (choque que la deshace) | × r^−0,25 |
+| `heatBurn` (quemadura junto a una estrella) | × casco relativo: todas aguantan el mismo tiempo |
+| `repairPerHour` (reparación en órbita) | × (casco relativo)^0,8: las grandes tardan algo más |
+| `startSilicate` (arena de salida) | × escudo relativo |
+
+- La nave inicial no cambia. Tabla completa: `estadisticas-naves-humanas.pdf`, apartado 6.
+- Prueba: «Maniobra, daño y mantenimiento por clase», dentro de «Consumo por clase», en `tests/game_tests.cpp`.
+

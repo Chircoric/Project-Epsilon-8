@@ -57,6 +57,17 @@ ShipRules RulesForClass(const ShipRules& base, ShipClassId id, ShipVariant varia
     out.startGas = base.startGas * mass;
     // La bodega, con el tamano: las clases de carga guardan la suya aunque su casco sea menor.
     out.cargo = base.cargo * ClassSize(id, variant) / ClassSize(base.classId, base.variant);
+    // Maniobra, dano y mantenimiento (docs/naves/estadisticas-naves-humanas.pdf, apartado 6): mas larga, gira
+    // mas despacio, derrapa mas y se deshace a menos velocidad contra un cuerpo. La quemadura de una estrella
+    // crece con el casco (todas aguantan lo mismo); la reparacion, algo menos, y la arena, con el escudo.
+    const double hullRatio = to.hull / from.hull;
+    out.turnRate = base.turnRate * std::pow(length, -0.5);
+    out.turnAccel = base.turnAccel * std::pow(length, -0.75);
+    out.driftTime = base.driftTime * std::pow(length, 0.4);
+    out.shatterSpeed = base.shatterSpeed * std::pow(length, -0.25);
+    out.heatBurn = base.heatBurn * hullRatio;
+    out.repairPerHour = base.repairPerHour * std::pow(hullRatio, 0.8);
+    out.startSilicate = base.startSilicate * (to.shield / from.shield);
     return out;
 }
 

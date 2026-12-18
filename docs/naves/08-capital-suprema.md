@@ -79,6 +79,7 @@ Es difícil de apagar: el casco central es el más grueso de la familia y el pue
 ## 6. Anclajes del modelo
 
 - **`hp_torreta_N`:** N = 450, 600 o 800, por script sobre las terrazas, la aguja y los pórticos, con el extra `base`. Las **torretas pequeñas** son la inmensa mayoría; las de base pesada, las grandes.
+- **Bases pesadas** (propuesta del 2026-12-17, `estadisticas-naves-humanas.pdf`, apartado 6): ligera 0 de 450; normal **150 de 600**; pesada **200 de 800**, una cuarta parte.
 - **`hp_hangar_N`:** los hangares de escoltas (propuesta: 40 en la normal; pregunta 2).
 - `atraque`: gran puerto ventral. **Muelles de carga** (`atraque_carga_N`) en los seis bloques.
 - Cañón espinal: una boca en la proa de la aguja (dos en la pesada).

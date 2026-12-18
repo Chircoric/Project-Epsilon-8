@@ -81,6 +81,7 @@ A diferencia del carguero, aquí la **espina es blindada**: es más difícil de 
 ## 6. Anclajes del modelo
 
 - **`hp_torreta_N`:** N = 250, 350 o 450, por script sobre el lomo, las cubiertas y la cuña, con el extra `base`. Torretas pequeñas de `torretas_pequenas.gltf` en su mayoría; las de base pesada son las grandes de `torretas.gltf`.
+- **Bases pesadas** (propuesta del 2026-12-17, `estadisticas-naves-humanas.pdf`, apartado 6): ligera 0 de 250; normal **90 de 350**; pesada **120 de 450**, una cuarta parte.
 - **`hp_hangar_N`:** los hangares de las cubiertas (propuesta: 20 en la normal; pregunta 1).
 - `atraque`: gran puerto ventral de 400 × 500 m. **Muelles de carga** (`atraque_carga_N`) en los seis bloques.
 - Cañón espinal: ancla en la proa.

@@ -82,6 +82,7 @@ Las **15 zonas**, todas con pieza:
 ## 6. Anclajes del modelo
 
 - **`hp_torreta_1` a `hp_torreta_N`**, con N = 20 (ligera), 26 (normal) o 34 (pesada); colocados **por un script** en la celosía y los tanques, retocados a mano, con el extra `base` (apartado 4). En la **minera**, 14 `hp_torreta_N` (todos de base pesada) y **12 `hp_hangar_N`**.
+- **Bases pesadas** (propuesta del 2026-12-17, `estadisticas-naves-humanas.pdf`, apartado 6): ligera 0 de 20; normal **8 de 26**; pesada **12 de 34**, una cuarta parte, en los anclajes de la espina.
 - Las torretas van en la **celosía y las caras exteriores de los tanques**, para cubrir los cuatro cuadrantes sin tapar las compuertas.
 - `atraque`: collarín octogonal bajo la cabeza, de 140 × 180 m, normal hacia abajo. **Además**, un **muelle de carga** en la cara de babor de cada fila de tanques (`atraque_carga_N`), donde se acoplan las estaciones para cargar y descargar (a verificar con `Stations.h` y `EstacionAtraque`).
 - `…_escape`: las rejillas de los 6 motores.

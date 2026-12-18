@@ -727,6 +727,21 @@ static void TestShipClasses() {
         const ShipRules freighter = RulesForClass(rules.ship, ShipClassId::Freighter, ShipVariant::Normal);
         CHECK(std::abs(freighter.cargo - rules.ship.cargo * 30.0 / 1.4) < 1e-6);  // con su tamano, no con su casco
 
+        // Maniobra, dano y mantenimiento por clase (estadisticas-naves-humanas.pdf, apartado 6).
+        CHECK(frigateSpec.turnRate == rules.ship.turnRate);
+        CHECK(frigateSpec.driftTime == rules.ship.driftTime);
+        CHECK(frigateSpec.repairPerHour == rules.ship.repairPerHour);
+        CHECK(frigateSpec.startSilicate == rules.ship.startSilicate);
+        const ShipRules corvette = RulesForClass(rules.ship, ShipClassId::Corvette, ShipVariant::Normal);
+        CHECK(std::abs(corvette.turnRate / rules.ship.turnRate - std::sqrt(5.0)) < 1e-9);  // 300 m frente a 1,5 km
+        CHECK(std::abs(capital.driftTime / rules.ship.driftTime - std::pow(40.0 / 1.5, 0.4)) < 1e-9);
+        CHECK(corvette.turnAccel > rules.ship.turnAccel && capital.turnAccel < rules.ship.turnAccel);
+        CHECK(capital.shatterSpeed < rules.ship.shatterSpeed && corvette.shatterSpeed > rules.ship.shatterSpeed);
+        // Junto a una estrella todas aguantan lo mismo; la reparacion completa tarda algo mas en las grandes.
+        CHECK(std::abs(capital.hull / capital.heatBurn - rules.ship.hull / rules.ship.heatBurn) < 1e-6);
+        CHECK(capital.hull / capital.repairPerHour > rules.ship.hull / rules.ship.repairPerHour);
+        CHECK(std::abs(capital.startSilicate - rules.ship.startSilicate * 400.0 / 1.4) < 1e-6);
+
         // La burbuja cuesta M veces mas, pero el deposito tambien crece: la autonomia es la misma.
         const ShipState small = MakeShip(rules), big = MakeShip(rules, capital);
         CHECK(std::abs(big.classMass - capitalMass) < 1e-9);
