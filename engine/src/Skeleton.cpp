@@ -71,6 +71,22 @@ bool Skeleton::Finalize(std::string* error) {
         if (p >= static_cast<int>(i) || p < -1) return fail("el padre de '" + bones[i].name + "' no va antes que el hueso");
         if (!byName_.emplace(bones[i].name, static_cast<int>(i)).second) return fail("nombre de hueso repetido: " + bones[i].name);
     }
+    // Huesos accionados por nombre: el hueso, el que lo mueve y la fraccion de su giro. Solo valen si el que lo mueve va antes y
+    // comparte padre (asi el giro se mide en el mismo marco).
+    struct Driven { const char* bone; const char* driver; float factor; };
+    static constexpr Driven kDrivenBones[] = {{"patella_l", "calf_l", 0.5f}, {"patella_r", "calf_r", 0.5f}};
+    for (Bone& b : bones) {
+        b.drivenBy = -1;
+        b.drivenFactor = 0;
+    }
+    for (const Driven& d : kDrivenBones) {
+        const auto bone = byName_.find(d.bone);
+        const auto driver = byName_.find(d.driver);
+        if (bone == byName_.end() || driver == byName_.end()) continue;
+        if (driver->second >= bone->second || bones[static_cast<std::size_t>(driver->second)].parent != bones[static_cast<std::size_t>(bone->second)].parent) continue;
+        bones[static_cast<std::size_t>(bone->second)].drivenBy = driver->second;
+        bones[static_cast<std::size_t>(bone->second)].drivenFactor = d.factor;
+    }
     std::vector<Mat4f> world;
     PoseToWorld(*this, RestPose(), world);
     restWorld_ = world;
@@ -94,8 +110,16 @@ void PoseToWorld(const Skeleton& skeleton, const Pose& pose, std::vector<Mat4f>&
     const std::size_t n = std::min(skeleton.bones.size(), pose.size());
     world.resize(n);
     for (std::size_t i = 0; i < n; ++i) {
-        const Mat4f local = pose[i].ToMatrix();
-        const int p = skeleton.bones[i].parent;
+        BoneXform xf = pose[i];
+        const Bone& bone = skeleton.bones[i];
+        if (bone.drivenBy >= 0 && static_cast<std::size_t>(bone.drivenBy) < n) {
+            // Hueso accionado: una fraccion del giro del que lo mueve, medido respecto a su reposo en el marco del padre.
+            const std::size_t d = static_cast<std::size_t>(bone.drivenBy);
+            const Quatf delta = pose[d].rotation * skeleton.bones[d].rest.rotation.Conjugate();
+            xf.rotation = QuatNlerp(Quatf{}, delta, bone.drivenFactor) * xf.rotation;
+        }
+        const Mat4f local = xf.ToMatrix();
+        const int p = bone.parent;
         world[i] = p < 0 ? local : world[static_cast<std::size_t>(p)] * local;
     }
 }

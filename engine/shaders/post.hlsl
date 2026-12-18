@@ -66,6 +66,14 @@ float4 PSCopy(VsOut i) : SV_Target0 {
     return gSource.SampleLevel(gLinear, i.uv, 0);
 }
 
+// Vista con fondo transparente (el tripulante del editor): la mezcla deja el color multiplicado por
+// su cobertura; la interfaz lo pega como color puro con su alfa, asi que aqui se divide. Sin esto,
+// el pelo suave que sobresale del contorno saldria oscuro.
+float4 PSUnpremultiply(VsOut i) : SV_Target0 {
+    const float4 c = gSource.Load(int3(i.position.xy, 0));
+    return c.a > 1.0e-4 ? float4(c.rgb / c.a, c.a) : float4(0.0, 0.0, 0.0, 0.0);
+}
+
 // La nube se calcula a media resolucion y con un punto de partida al azar en cada pixel. Al
 // ampliarla se mezcla con sus vecinas para que no quede grano ni trama, pero no a traves del
 // borde de lo opaco: alli la transparencia cambia de golpe y la vecina no cuenta.

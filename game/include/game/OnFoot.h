@@ -41,8 +41,9 @@ struct DeckStation {
     double face = 0;
 };
 
-// Un sitio de una sala donde cubrir una necesidad: la barra del comedor o la cama de un camarote.
-enum class SpotKind : int { Meal, Bed };
+// Un sitio de una sala donde cubrir una necesidad (la barra del comedor o la cama de un camarote) o, con Elevator, la
+// puerta de un elevador residencial del recorrido al anillo (Recorrido.h).
+enum class SpotKind : int { Meal, Bed, Elevator };
 struct DeckSpot {
     eps::Vec3d position;       // m, en el suelo, donde se planta quien lo usa
     SpotKind kind = SpotKind::Meal;
@@ -88,6 +89,7 @@ struct DeckPlan {
     // no esta en el centro del modelo sino en el puente, justo tras el ventanal. Ver BridgeDeck.h.
     eps::Vec3d origin;
     bool bridge = false;       // lleva el puente grande de BridgeDeck.h (geometria hecha por codigo)
+    bool route = false;        // con el recorrido al anillo abierto (Recorrido.h): cabe sobre el primer tramo
     eps::Vec3d eva;            // ante la compuerta exterior de la esclusa triple, mirando a +X
 };
 
@@ -98,6 +100,8 @@ DeckPlan MakeDeck(StationKind kind);
 // el reactor, y la esclusa a babor. Cuanto mayor la clase, mas tramos de pasillo y mas alto el techo:
 // un dron casi no tiene interior y una capital es una ciudad. Va en metros, con la proa hacia -Z.
 DeckPlan MakeShipDeck(int shipClass, double lengthKm);
+// El apartamento A y el vestibulo del anillo (Recorrido.h): sus choques y los elevadores de vuelta al casco.
+DeckPlan MakeRingDeck();
 
 // La consola a menos de range metros de at (en el suelo), o nullptr.
 const DeckConsole* ConsoleNear(const DeckPlan& deck, const eps::Vec3d& at, double range);

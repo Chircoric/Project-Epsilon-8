@@ -4,6 +4,7 @@
 
 **Estado a 2026-11-30:**
 
+- **Censura con pelaje (2026-12-10): hecha.** Las razas con pelaje («Semirrealista») cubren las zonas censuradas con pelo en vez de desenfoque: 6 cm de largo, todas las hebras y mechones macizos (`Pending::furCover`, GameModels.cpp); fuera de la zona se acorta poco a poco hasta 20 cm (hacia abajo, hasta unos 40: `coverAt`). La pieza sigue pidiendo desenfoque (`censorBlur`); solo se quita si quien la dibuja pone `MeshInstance::furCovered`, cosa que hace mientras enseña al menos la mitad de las capas. Lo que no lo ponga, desenfoca: ante la duda, se censura. Sin pezones pintados en razas con pelaje.
 - **Censura borrosa (§3): hecha** (opción A). Cambio del 2026-12-01: en la categoría «Masculino» el pecho ya no se desenfoca y lleva los pezones solo pintados (`game/assets/modelos/piel/areola.png`, sin relieve: quitar el alisado se descartó porque en el cuerpo femenino se marcaría a través del traje). El alisado de `censura.py` sigue puesto; quitarlo está sin decidir. Como el desenfoque respeta la silueta, sin el alisado los relieves se verían de perfil, y la ropa pintada sobre el cuerpo los marcaría: por eso conviene dejarlo.
 - **Piel (§2): solo una muestra fuera del proyecto**, pendiente de aprobación. La malla ya tiene UV sin solapes (14 517 vértices al partir las costuras), así que la muestra usa una sola textura de detalle compartida (color, relieve y rugosidad, 2048²) que multiplica el tono elegido, sin componer una textura por jugador ni tocar el sombreador. Las capas por jugador de abajo (patrones, marcas) irían después.
 

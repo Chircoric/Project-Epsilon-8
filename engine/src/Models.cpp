@@ -567,6 +567,16 @@ bool LoadGltfMarkers(const std::string& path, std::vector<ImportedMarker>& out, 
         m.position = {world[12], -world[13], -world[14]};
         const Vec3f up{world[4], -world[5], -world[6]};
         m.up = Dot(up, up) > 1e-12f ? Normalize(up) : Vec3f{0, -1, 0};
+        if (node.extras.start_offset != node.extras.end_offset) {
+            cgltf_size size = 0;
+            if (cgltf_copy_extras_json(data, &node.extras, nullptr, &size) == cgltf_result_success && size > 0) {
+                std::string json(size, '\0');
+                if (cgltf_copy_extras_json(data, &node.extras, json.data(), &size) == cgltf_result_success) {
+                    const std::size_t key = json.find("\"base\"");
+                    if (key != std::string::npos && json.find("ligera", key) != std::string::npos) m.heavyBase = false;
+                }
+            }
+        }
         out.push_back(m);
     }
     cgltf_free(data);
@@ -1022,6 +1032,11 @@ void LocalSpace::Collect(const FrameContext& c, FramePacket& out) const {
             m.texture = part.texture;
             m.soft = part.soft;
             m.bake = part.bake;
+            if (part.coat.r > 0.0f) {
+                m.surfaceC = part.coat;
+                m.surfaceB = {0.0f, part.coatMix.r, part.coatMix.g, part.coatMix.b};
+                m.surfaceA = {std::min(part.coatMark.a, 0.49f), part.coatMark.r, part.coatMark.g, part.coatMark.b};
+            }
             out.meshes.push_back(m);
         }
     }
@@ -1069,6 +1084,68 @@ float gForcedBlink = -1.0f;
 }
 
 void ForceBlink(float amount) { gForcedBlink = amount; }
+
+namespace {
+bool gGazeForced = false, gGazeCamera = false;
+float gGazeYaw = 0.0f, gGazePitch = 0.0f, gForcedPupil = -1.0f;
+}
+
+void ForceGaze(bool off, bool camera, float yaw, float pitch) {
+    gGazeForced = !off;
+    gGazeCamera = camera;
+    gGazeYaw = yaw;
+    gGazePitch = pitch;
+}
+void ForcePupil(float amount) { gForcedPupil = amount; }
+float ForcedPupil() { return gForcedPupil; }
+
+EyeLife EyeGaze(double t, float seed) {
+    EyeLife e;
+    if (gGazeForced) {
+        e.attention = gGazeCamera ? 1.0f : 0.0f;
+        if (!gGazeCamera) e.yaw = gGazeYaw, e.pitch = gGazePitch;
+        return e;
+    }
+    // Cada tramo de 1,5 s lleva una sacada en un momento al azar (de 0,5 a 2,5 s entre una y otra). Cada destino: el 60 %
+    // de las veces, a quien mira (con un desvio de hasta 1,5 grados); si no, a otra parte, hasta 12 grados a los lados y 7
+    // arriba o abajo (algo mas abajo que arriba, como al mirar las cosas cercanas).
+    constexpr double kSpan = 1.5;
+    constexpr float kDeg = 0.0174533f;
+    const std::uint32_t s = static_cast<std::uint32_t>(seed * 7919.0f) + 104729u;
+    const auto start = [&](double span) { return span * kSpan + Hash01(s, static_cast<std::uint32_t>(static_cast<std::int64_t>(span)) * 4u) * kSpan * 0.85; };
+    struct Target {
+        float yaw, pitch, attention;
+    };
+    const auto target = [&](double span) {
+        const std::uint32_t n = static_cast<std::uint32_t>(static_cast<std::int64_t>(span)) * 4u;
+        const bool attend = Hash01(s, n + 1u) < 0.6f;
+        const float a = Hash01(s, n + 2u) - 0.5f, b = Hash01(s, n + 3u) - 0.5f;
+        return attend ? Target{a * 3.0f * kDeg, b * 3.0f * kDeg, 1.0f} : Target{a * 24.0f * kDeg, (b * 14.0f - 2.0f) * kDeg, 0.0f};
+    };
+    double span = std::floor(t / kSpan);
+    if (t < start(span)) span -= 1.0;
+    const Target from = target(span - 1.0), to = target(span);
+    // La sacada: de 30 a 60 ms segun lo que salte (unos 2 ms por grado), con arranque y frenada.
+    const float jump = std::hypot(to.yaw - from.yaw, to.pitch - from.pitch) / kDeg + (to.attention != from.attention ? 8.0f : 0.0f);
+    const float duration = 0.030f + 0.002f * std::min(jump, 15.0f);
+    const float in = static_cast<float>(t - start(span));
+    float u = std::clamp(in / duration, 0.0f, 1.0f);
+    u = u * u * (3.0f - 2.0f * u);
+    e.yaw = from.yaw + (to.yaw - from.yaw) * u;
+    e.pitch = from.pitch + (to.pitch - from.pitch) * u;
+    e.attention = from.attention + (to.attention - from.attention) * u;
+    // La deriva: el ojo nunca esta quieto del todo (un cuarto de grado).
+    const float phase = static_cast<float>(s % 1000u);
+    e.yaw += 0.25f * kDeg * 0.5f * static_cast<float>(std::sin(t * 1.7 + phase) + std::sin(t * 2.9 + phase * 1.3));
+    e.pitch += 0.25f * kDeg * 0.5f * static_cast<float>(std::sin(t * 2.3 + phase * 0.7) + std::sin(t * 1.1 + phase * 2.1));
+    // Las sacadas grandes (mas de 8 grados o cambiar de a quien mira) traen a veces un parpadeo, como en la realidad.
+    if (jump > 8.0f && Hash01(s, static_cast<std::uint32_t>(static_cast<std::int64_t>(span)) * 4u + 5u) < 0.5f) {
+        constexpr float kClose = 0.07f, kOpen = 0.13f;
+        if (in >= 0.0f && in < kClose) e.blink = in / kClose;
+        else if (in >= kClose && in < kClose + kOpen) e.blink = 1.0f - (in - kClose) / kOpen;
+    }
+    return e;
+}
 
 float BlinkAmount(double t, float seed) {
     if (gForcedBlink >= 0.0f) return std::min(gForcedBlink, 1.0f);

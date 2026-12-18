@@ -40,9 +40,15 @@ std::vector<float> IntegrateGradient(const std::vector<float>& gx, const std::ve
     std::vector<float> h(static_cast<std::size_t>(n) * n, 0.0f);
     if (n <= 0) return h;
     const auto at = [n](int x, int y) { return static_cast<std::size_t>(y) * n + x; };
-    // Diferencia que pide cada arista: la media del gradiente en sus dos puntos.
-    const auto dx = [&](int x, int y) { return 0.5f * step * (gx[at(x, y)] + gx[at(x + 1, y)]); };   // h(x+1) - h(x)
-    const auto dy = [&](int x, int y) { return 0.5f * step * (gy[at(x, y)] + gy[at(x, y + 1)]); };   // h(y+1) - h(y)
+    // Diferencia que pide cada arista: la media del gradiente en sus dos puntos (calculadas una vez).
+    std::vector<float> ex(static_cast<std::size_t>(n) * n, 0.0f), ey(static_cast<std::size_t>(n) * n, 0.0f);
+    for (int y = 0; y < n; ++y)
+        for (int x = 0; x < n; ++x) {
+            if (x + 1 < n) ex[at(x, y)] = 0.5f * step * (gx[at(x, y)] + gx[at(x + 1, y)]);   // h(x+1) - h(x)
+            if (y + 1 < n) ey[at(x, y)] = 0.5f * step * (gy[at(x, y)] + gy[at(x, y + 1)]);   // h(y+1) - h(y)
+        }
+    const auto dx = [&](int x, int y) { return ex[at(x, y)]; };
+    const auto dy = [&](int x, int y) { return ey[at(x, y)]; };
     // Arranque: la primera columna por y, y cada fila por x desde ella. Ya es buena; el resto reparte el error.
     for (int y = 1; y < n; ++y) h[at(0, y)] = h[at(0, y - 1)] + dy(0, y - 1);
     for (int y = 0; y < n; ++y)
@@ -50,8 +56,22 @@ std::vector<float> IntegrateGradient(const std::vector<float>& gx, const std::ve
     // Minimos cuadrados sobre las aristas: cada punto pasa a la media de lo que le piden sus vecinos.
     const float omega = 1.9f;
     for (int it = 0; it < iterations; ++it) {
+        // Por dentro, sin mirar bordes: es casi todo el trabajo.
+        for (int y = 1; y + 1 < n; ++y) {
+            float* row = h.data() + at(0, y);
+            const float* up = row - n;
+            const float* down = row + n;
+            const float* exr = ex.data() + at(0, y);
+            const float* eyr = ey.data() + at(0, y);
+            const float* eyu = eyr - n;
+            for (int x = 1; x + 1 < n; ++x) {
+                const float sum = row[x - 1] + exr[x - 1] + row[x + 1] - exr[x] + up[x] + eyu[x] + down[x] - eyr[x];
+                row[x] += omega * (sum * 0.25f - row[x]);
+            }
+        }
         for (int y = 0; y < n; ++y) {
             for (int x = 0; x < n; ++x) {
+                if (y > 0 && y + 1 < n && x > 0 && x + 1 < n) continue;   // ya hecho
                 float sum = 0.0f;
                 int count = 0;
                 if (x > 0) { sum += h[at(x - 1, y)] + dx(x - 1, y); ++count; }
@@ -84,6 +104,29 @@ bool GroundGrid::Sample(const float dir[3], float& out) const {
     const float ax = fx - ix, ay = fy - iy;
     const auto h = [&](int i, int j) { return height[static_cast<std::size_t>(j) * size + i]; };
     out = (h(ix, iy) * (1 - ax) + h(ix + 1, iy) * ax) * (1 - ay) + (h(ix, iy + 1) * (1 - ax) + h(ix + 1, iy + 1) * ax) * ay;
+    return true;
+}
+
+bool AlignGroundGrid(GroundGrid& grid, const GroundGrid& previous) {
+    if (grid.size < 2 || previous.size < 2) return false;
+    double sum = 0.0;
+    int count = 0;
+    const int step = std::max(grid.size / 32, 1);
+    for (int j = 0; j < grid.size; j += step) {
+        for (int i = 0; i < grid.size; i += step) {
+            const float x = ((i + 0.5f) / grid.size * 2.0f - 1.0f) * grid.halfWidth;
+            const float y = ((j + 0.5f) / grid.size * 2.0f - 1.0f) * grid.halfWidth;
+            float d[3];
+            for (int k = 0; k < 3; ++k) d[k] = grid.center[k] + grid.axisX[k] * x + grid.axisY[k] * y;
+            float old = 0.0f;
+            if (!previous.Sample(d, old)) continue;
+            sum += old - grid.height[static_cast<std::size_t>(j) * grid.size + i];
+            ++count;
+        }
+    }
+    if (count == 0) return false;
+    const float offset = static_cast<float>(sum / count);
+    for (float& v : grid.height) v += offset;
     return true;
 }
 

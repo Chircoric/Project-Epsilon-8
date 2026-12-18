@@ -12,5 +12,8 @@ las pestanas y cejas en blanco con su alfa y el mapa de brillo ojo_orm.png, con
 assets/modelos/avatar/construir_ojos.py) va bajo Creative Commons Atribucion-CompartirIgual 4.0
 (CC BY-SA 4.0), Copyright (C) 2026 Chircoric.
 
+El ojo vivo (ojo_iris.png, ojo_esclerotica.png y ojo_vivo_orm.png) es propio, sin nada de MakeHuman: generado con
+assets/modelos/avatar/ojo_prototipo/texturas_ojo.py (--juego). Va bajo la misma CC BY-SA 4.0, Copyright (C) 2026 Chircoric.
+
 SPDX-License-Identifier: CC-BY-SA-4.0
 Texto legal: LICENSES/CC-BY-SA-4.0.txt del repositorio, o https://creativecommons.org/licenses/by-sa/4.0/legalcode.es

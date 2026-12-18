@@ -1,0 +1,51 @@
+23:44:26 - tripo_addon - [task.py:31] - INFO - WebSocket server started on port 60600
+23:44:26 - tripo_addon - [ws_server.py:128] - INFO - Stopping WebSocket server...
+23:44:26 - tripo_addon - [task.py:39] - INFO - WebSocket server stop requested
+23:44:26 - tripo_addon - [ws_server.py:103] - INFO - Event loop closed
+00:12.219  cycles           | WARNING CUEW initialization failed: Error opening the library
+C:\Users\Admin\Desktop\PROYECTO EPLSILON-0\EpsilonEngine\assets\modelos\pilotos\halo_pasillo\pasillo_halo.py:88: DeprecationWarning: 'Material.use_nodes' is expected to be removed in Blender 6.0
+  m.use_nodes = True
+C:\Users\Admin\Desktop\PROYECTO EPLSILON-0\EpsilonEngine\assets\modelos\pilotos\halo_pasillo\pasillo_halo.py:507: DeprecationWarning: 'Material.use_nodes' is expected to be removed in Blender 6.0
+  mat_baja.use_nodes = True
+C:\Users\Admin\Desktop\PROYECTO EPLSILON-0\EpsilonEngine\assets\modelos\pilotos\halo_pasillo\pasillo_halo.py:303: DeprecationWarning: 'Material.use_nodes' is expected to be removed in Blender 6.0
+  m.use_nodes = True
+C:\Users\Admin\Desktop\PROYECTO EPLSILON-0\EpsilonEngine\assets\modelos\pilotos\halo_pasillo\pasillo_halo.py:381: DeprecationWarning: 'Material.use_nodes' is expected to be removed in Blender 6.0
+  m.use_nodes = True
+BlenderMCP addon registered
+Geo Nodes Guide v0.1 loaded - 332 nodes documented!
+[INFO ] services.locationservice ...............: Not adding link to MakeHuman user data, since neither explicit path nor auto-discovery is set in preferences.
+[INFO ] mpfb.init ..............................: Build info 20261010
+[INFO ] mpfb.init ..............................: MPFB initialization has finished.
+[Tripo3D] Log file: C:\Users\Admin\AppData\Local\Temp\tripo3d_blender_bridge.log
+BlenderMCP addon unregistered
+DISPOSITIVO: HIP
+TRIANGULOS baja=8104 alta=76880
+Info: Baking map saved to internal image, save it externally or pack it
+Info: Baking map saved to internal image, save it externally or pack it
+Info: Baking map saved to internal image, save it externally or pack it
+Info: Baking map saved to internal image, save it externally or pack it
+Info: Baking map saved to internal image, save it externally or pack it
+INFO Draco is available, use library at C:\Program Files\Blender Foundation\Blender 5.2\5.2\scripts\addons_core\io_scene_gltf2\bf_intern_draco_bridge.dll
+INFO MeshOptimizer is available, use library at C:\Program Files\Blender Foundation\Blender 5.2\5.2\scripts\addons_core\io_scene_gltf2\bf_intern_meshopt_bridge.dll
+23:49:52 | INFO: Starting glTF 2.0 export
+23:49:52 | INFO: Extracting primitive: pasillo_halo_bajo
+23:49:52 | WARNING: More than one shader node tex image used for a texture. The resulting glTF sampler will behave like the first shader node tex image.
+23:49:52 | INFO: Primitives created: 1
+23:49:52 | INFO: Extracting primitive: pasillo_halo_decales
+23:49:52 | INFO: Primitives created: 1
+23:49:52 | INFO: Extracting primitive: pasillo_halo_luces
+23:49:52 | INFO: Primitives created: 1
+23:49:52 | INFO: Finished glTF 2.0 export in 0.06702542304992676 s
+C:\Users\Admin\Desktop\PROYECTO EPLSILON-0\EpsilonEngine\assets\modelos\pilotos\halo_pasillo\pasillo_halo.py:631: DeprecationWarning: 'World.use_nodes' is expected to be removed in Blender 6.0
+  wd.use_nodes = True
+09:25.110  render           | Saved: 'C:\Users\Admin\Desktop\PROYECTO EPLSILON-0\EpsilonEngine\assets\modelos\pilotos\halo_pasillo\render_bajo_1.png'
+13:08.954  render           | Saved: 'C:\Users\Admin\Desktop\PROYECTO EPLSILON-0\EpsilonEngine\assets\modelos\pilotos\halo_pasillo\render_bajo_2.png'
+17:25.454  render           | Saved: 'C:\Users\Admin\Desktop\PROYECTO EPLSILON-0\EpsilonEngine\assets\modelos\pilotos\halo_pasillo\render_alto_1.png'
+21:44.985  render           | Saved: 'C:\Users\Admin\Desktop\PROYECTO EPLSILON-0\EpsilonEngine\assets\modelos\pilotos\halo_pasillo\render_alto_2.png'
+
+Warning: Cannot set relative paths with an unsaved blend file
+Info: Saved as "pasillo_halo_piloto.blend"
+LISTO baja=8104 alta=76880
+Blender 5.2.3 LTS (hash e13b728c6880 built 2026-10-22 01:37:16)
+
+Blender quit

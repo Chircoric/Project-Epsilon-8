@@ -82,3 +82,7 @@ Arriba hay dos puestos ante dos ventanas que dan al puente.
 - el tragaluz, que lo hace `ventanal_techo.py`.
 
 **Licencia:** el modelo y las texturas son obra original, bajo CC BY-SA 4.0 (`game/assets/modelos/LICENCIA.txt` y `texturas_puente/LICENCIA.txt`). Los scripts son AGPL-3.0.
+
+## Puerta del recorrido residencial (2026-12-03)
+
+`puerta_recorrido.py` abre en `puente.blend` un vano de 2,2 × 2,8 m en la pared de popa del piso de arriba de la sala en T (x = 0, suelo a 5 m). Por ahí sale el recorrido a los elevadores del anillo (`assets/modelos/pasillo/recorrido_residencial.py`). El guion corta la malla de las paredes y parte en cuatro la caja de choque de esa pared; si se vuelve a ejecutar, no hace nada. Después hay que ejecutar `exportar_puente.py`. `construir_puente.py` no lo trae: si se rehace el puente desde cero, hay que volver a pasar `puerta_recorrido.py`.

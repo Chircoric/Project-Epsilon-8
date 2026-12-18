@@ -36,12 +36,13 @@ double BlueprintEnergy(const ArmamentRules& rules, int id) {
 
 double BlueprintMetal(const ArmamentRules& rules, int id) { return BlueprintEnergy(rules, id) * rules.blueprintMetal; }
 
-bool MountAllowed(const ArmamentRules& rules, const HumanWeaponSpec& weapon, ShipClassId id, ShipVariant variant, int spinalMounted, std::string* why) {
+bool MountAllowed(const ArmamentRules& rules, const HumanWeaponSpec& weapon, ShipClassId id, ShipVariant variant, int spinalMounted, std::string* why, bool heavyBase) {
     const auto fail = [&](const char* reason) {
         if (why) *why = reason;
         return false;
     };
     if (weapon.heavy && !ShipClassOf(id, variant).heavyWeapons) return fail("Las armas pesadas solo las montan las naves de categoría pesada.");
+    if (weapon.heavy && !heavyBase) return fail("Esta base de torreta es ligera: las armas pesadas van en una base pesada.");
     if (weapon.type == ArmType::RailSpinal) {
         if (!rules.spinalClass[static_cast<int>(id)]) return fail("Esta clase de nave no admite una railgun espinal.");
         if (spinalMounted >= rules.spinalMax) return fail("Ya lleva una railgun espinal: va fija al eje y solo cabe una.");

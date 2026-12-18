@@ -6,6 +6,7 @@
 // quien las dibuja (backend). Unidad: la que use la malla; la instancia indica su escala.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 
@@ -43,11 +44,29 @@ inline BoneMatrix ToBoneMatrix(const Mat4f& m) {
 // El cierre de los parpados de un vertice (cuanto baja en Y y avanza en Z al cerrar) en un float, para v2:
 // dos medios flotantes. mesh.hlsl lo deshace solo en las instancias con blinkSeed > 0.
 float PackBlink(float dy, float dz);
+// Lo mismo para dos numeros cualesquiera (las capas de pelaje llevan en v2 la densidad y el largo).
+inline float PackHalves(float a, float b) { return PackBlink(a, b); }
 // Cuanto cierra los parpados un tripulante en el instante t (s), de 0 a 1: un parpadeo cada 2 a 6 s, de
 // 0,2 s, distinto segun la semilla.
 float BlinkAmount(double t, float seed);
 // Pruebas: con 0 a 1, todos los tripulantes se quedan con los parpados asi; con un negativo, parpadean solos.
 void ForceBlink(float amount);
+
+// La vida del ojo vivo (mesh.hlsl, ShadeLivingEye; docs/diseno-ojos.md, fase 3): sacadas cada 0,5 a 2,5 s, ratos mirando a quien
+// lo mira (attention 1: la mirada sale de la direccion de la camara, que pone el shader) y ratos mirando a otra parte; una deriva
+// fina siempre. yaw y pitch en radianes (yaw hacia +X de la malla, pitch arriba); blink, un parpadeo que acompana a algunas sacadas
+// grandes. Distinto segun la semilla; los dos ojos y los parpados de un tripulante usan la misma.
+struct EyeLife {
+    float yaw = 0, pitch = 0, attention = 1, blink = 0;
+};
+EyeLife EyeGaze(double t, float seed);
+// Pruebas: fija la mirada de todos (attention 0, esos angulos en radianes), o a la camara (camera), o la deja sola (off).
+void ForceGaze(bool off, bool camera, float yaw, float pitch);
+// Pruebas: la pupila de todos, de 0 (cerrada, 0,18 del iris) a 1 (abierta, 0,50); negativo, la pone la luz.
+void ForcePupil(float amount);
+float ForcedPupil();
+// Cuanto baja el parpado de arriba al mirar abajo, de 0 a 1 en la escala del parpadeo.
+inline float LidFollow(const EyeLife& e) { return std::clamp(-e.pitch * (1.0f - e.attention) / 0.30f, 0.0f, 1.0f) * 0.30f; }
 
 struct MeshData {
     std::vector<MeshVertex> vertices;

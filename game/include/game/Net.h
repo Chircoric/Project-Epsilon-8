@@ -90,9 +90,10 @@ std::vector<LanGame> FindLanGames(double seconds);
 // dentro de la nave (PlayerWire::aboard).
 // 5: el aspecto con raza, pelo, marcas y equipo. 6: la ficha de cada jugador, quien manda cada nave y su
 // sub capitan (Crew.h). 7: nutricion, descanso y viveres (Needs.h). 8: las barras del cuerpo.
-// 9: cinco peinados mas. 10: los mechones del pelo. 11: pestanas, arrugas y cejas.
-// 13: el enfoque de siluetas y los puntos de interes del radar manual (Vessel::silhouetteFocus).
-inline constexpr std::uint32_t kProtocolVersion = 13;
+// 9: cinco peinados mas. 10: los mechones del pelo. 11: pestanas, arrugas y cejas. 14: el pelaje (largo, mechones, pelos distintos).
+// 15: marcas de tigre y atigrado, con color libre, grosor y zona clara.
+// 16: el enfoque de siluetas y los puntos de interes del radar manual (Vessel::silhouetteFocus).
+inline constexpr std::uint32_t kProtocolVersion = 16;
 
 // Look: el cliente cambia su aspecto con la partida en marcha (el del saludo vale hasta entonces).
 enum class MessageType : std::uint8_t { Hello = 1, Welcome, Refused, Controls, Command, Snapshot, SnapshotDelta, Ack, Look };

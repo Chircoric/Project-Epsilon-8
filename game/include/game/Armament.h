@@ -41,7 +41,7 @@ double BlueprintEnergy(const ArmamentRules& rules, int id);  // EJ
 double BlueprintMetal(const ArmamentRules& rules, int id);   // kt
 
 // Si esa clase de nave puede montarla. spinalMounted: cuantas espinales lleva ya (sin contar la que se cambia).
-bool MountAllowed(const ArmamentRules& rules, const HumanWeaponSpec& weapon, ShipClassId id, ShipVariant variant, int spinalMounted, std::string* why = nullptr);
+bool MountAllowed(const ArmamentRules& rules, const HumanWeaponSpec& weapon, ShipClassId id, ShipVariant variant, int spinalMounted, std::string* why = nullptr, bool heavyBase = true);
 
 // Puntos de defensa puntual que tiene una clase: tantos por hueco de arma.
 int DefensePoints(const ArmamentRules& rules, ShipClassId id, ShipVariant variant);

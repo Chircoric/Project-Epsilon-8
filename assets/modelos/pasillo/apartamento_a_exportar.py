@@ -6,6 +6,7 @@
 # - Las piezas se juntan por material (menos llamadas de dibujo); las que brillan (lamparas, el rio) y el
 #   ventanal quedan sueltas: el juego pone una luz en cada lampara y la imagen de la camara en el ventanal.
 # - Cada pez (rio_pez_*) va suelto: el juego lo hace nadar por el cauce.
+# - La puerta de entrada (puerta_entrada) va suelta: el juego la abre cuando se llega por la galeria.
 # - El ventanal lleva UV de 0 a 1 sobre su cara: u a lo largo de la fachada, v de abajo arriba.
 # - Sin el blindaje exterior (eso es de la nave) ni las camaras y luces de las vistas.
 import os
@@ -42,7 +43,7 @@ bpy.ops.object.select_all(action="DESELECT")
 grupos = {}
 for o in objs:
     o.hide_set(False)
-    if o.name == "ventanal" or o.name.startswith("rio_pez") or brilla(o) or not o.data.materials:
+    if o.name in ("ventanal", "puerta_entrada") or o.name.startswith("rio_pez") or brilla(o) or not o.data.materials:
         continue
     grupos.setdefault(o.data.materials[0].name, []).append(o)
 for nombre, lista in grupos.items():
