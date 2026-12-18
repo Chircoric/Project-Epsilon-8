@@ -488,7 +488,7 @@ El radar pasivo tiene dos niveles:
 
 | Nivel | Qué nota | Alcance (niebla media) |
 |---|---|---|
-| Contacto | Naves, estructuras, anomalías y cualquier astro | 8·10⁷ km; no crece con el escáner, y lo frío sigue sin aparecer hasta un barrido |
+| Contacto | Naves, estructuras, anomalías y cualquier astro | 8·10⁷ km; no crece con el escáner, y lo frío sigue sin aparecer hasta que se enfoca su silueta |
 | Eco de masa | Estrellas, planetas de más de 10²² kg y cinturones, como «señal sin identificar» (anillo en el radar y en la lista) | 2·10⁹ km (unas 13 UA) con el escáner 1; cada nivel suma un 80 % y cada antena un 30 %. Una estrella de un sistema sin localizar, a 10 veces eso |
 
 La niebla acorta o alarga los dos por igual (de ×0,56 a ×2,2). En el radar, la leyenda «N MASAS» da cuántos ecos hay y a qué distancia llegan. Caben 24 señales; si hay más, se quedan por relevancia y no por distancia: primero naves y anomalías, después las estrellas y estaciones del sistema en que se está, sus astros conocidos, sus ecos de masa y, al final, lo de otros sistemas. Las cifras están en `ShipRules` de `Balance.h`.
@@ -509,15 +509,23 @@ Tampoco se conoce otro sistema hasta que un barrido lo localiza o se llega a él
 
 - La nave debe estar **quieta o en órbita**. Si enciende el motor, el barrido se pierde.
 - Gasta **160 EJ** y dura 30 segundos.
-- Encuentra anomalías a **6 UA** con el nivel 1, y localiza sistemas a unos **0,17 años luz**. Todo llega más lejos con cada nivel.
+- Ya **no revela anomalías**: cuenta cuántas siluetas hay al alcance y recuerda que hay que buscarlas a mano. Localiza sistemas a unos **0,17 años luz**, y llega más lejos con cada nivel.
 - Lo mejor escondido pide más nivel: el barrido avisa de una señal débil.
 
-**Eco frío.** Lo frío que queda fuera del alcance pero dentro del **radio de eco** (4 veces el alcance: unas **24 UA** con el nivel 1; crece con el nivel y con las antenas de sensores) no se revela, pero el barrido da su **rumbo** (en grados sobre el plano del sistema, con su elevación) y su **distancia en UA**, y lo marca en pantalla con un círculo violeta, o con una flecha junto al anillo de giro si queda fuera de la vista. Con el nivel 1 el rumbo puede errar hasta 25° y la distancia un 30 %; cada nivel de más reduce los dos errores a la mitad. Si hay varios, señala el más cercano. La pista se borra al revelar lo que señalaba o al salir del sistema, y no se guarda: basta con barrer otra vez.
+**Siluetas y puntos de interés.** Lo frío del sistema que está dentro del alcance del escáner (**6 UA** con el nivel 1; crece con el nivel y con las antenas) se ve siempre como una **silueta** en su sitio real de la pantalla, sin barrido: una mancha oscura que tiembla, con dos rayas de interferencia. No sale en el radar ni en la lista, ni con flecha en el borde: hay que **mirar alrededor** (botón derecho para girar la cámara) hasta dar con ella. Cuanto más cerca, más nítida (plena a 10⁶ km o menos, en escala logarítmica hasta el borde del alcance). Al pasar el puntero por encima se enmarca con «SILUETA ~distancia» y «Clic: enfocar».
+
+- **Clic encima la enfoca:** con el cursor libre (C) vale el puntero; si no, la silueta que esté en el centro de la pantalla. Gasta **40 EJ** y dura **2,5 segundos reales**, también con el motor en marcha. Mientras tanto la cámara se pone delante de la proa, mira hacia ella y se acerca hasta ×5, unas esquinas se cierran sobre la silueta y un arco cuenta el «ENFOCANDO N %».
+- **Al terminar** la anomalía queda revelada como **punto de interés**: se fija como objetivo, destella «PUNTO DE INTERÉS» con su nombre, la partida se guarda y el diario dice a cuánto está.
+- Se pierde si la nave se aleja a más de 1,25 veces el alcance, al saltar o al morir. Otro clic en otra silueta cambia el enfoque.
+- **La firma manda:** si pide más nivel que el del escáner, la silueta sale gris, parpadea y no se deja enfocar («señal débil: pide escáner N»).
+- Las cifras están en `ScannerRules` de [Balance.h](include/game/Balance.h). Desde la consola, `siluetas` las lista y `enfocar [id]` enfoca la más cercana (o esa; `enfocar -1` cancela).
+
+**Eco frío.** Lo frío que queda fuera del alcance pero dentro del **radio de eco** (4 veces el alcance: unas **24 UA** con el nivel 1; crece con el nivel y con las antenas de sensores) no tiene silueta, pero el barrido da su **rumbo** (en grados sobre el plano del sistema, con su elevación) y su **distancia en UA**, y lo marca en pantalla con un círculo violeta, o con una flecha junto al anillo de giro si queda fuera de la vista. Con el nivel 1 el rumbo puede errar hasta 25° y la distancia un 30 %; cada nivel de más reduce los dos errores a la mitad. Si hay varios, señala el más cercano. Al acercarse, su silueta aparece donde marca la pista. La pista se borra al revelar lo que señalaba o al salir del sistema, y no se guarda: basta con barrer otra vez.
 
 - **La firma manda:** algo que pide más nivel que el del escáner no da rumbo; el barrido solo avisa de una «señal débil más allá del alcance» y del nivel que pide.
 - **El tutorial la garantiza:** mientras está en el paso de la estructura, la pista es exacta y llega aunque el eco no alcance (sin saltarse la firma). Fuera de ese paso, la regla normal.
 
-**La primera estructura** del sistema inicial está a entre **1,5 y 4 UA de su estrella** (`firstDerelictMinAu` y `firstDerelictMaxAu` en [Balance.h](include/game/Balance.h)): un barrido desde la órbita de la estrella, adonde el tutorial lleva para la central, la encuentra con el nivel 1. Desde la salida, a unas 10 a 25 UA, suele quedar dentro del eco. La posición sale de la semilla y gasta los mismos números que antes, así que el resto del reparto no cambia. `escaner 3` prueba otro nivel desde la consola, y `sondeo` dice a cuánto está cada anomalía fría y qué pista hay.
+**La primera estructura** del sistema inicial está a entre **1,5 y 4 UA de su estrella** (`firstDerelictMinAu` y `firstDerelictMaxAu` en [Balance.h](include/game/Balance.h)): desde la órbita de la estrella, adonde el tutorial lleva para la central, su silueta queda al alcance con el nivel 1. Desde la salida, a unas 10 a 25 UA, suele quedar dentro del eco. La posición sale de la semilla y gasta los mismos números que antes, así que el resto del reparto no cambia. `escaner 3` prueba otro nivel desde la consola, y `sondeo` dice a cuánto está cada anomalía fría y qué pista hay.
 
 ### Combate
 
@@ -665,7 +673,7 @@ Cada estructura guarda un emisor de energía negativa. Sacarlo lleva 2 horas sim
 
 El primer sistema enseña lo básico con diálogos de la IA de a bordo, escritos letra a letra y con una sola idea por línea. Son 13 pasos: mando, frenar, cursor, escáner, análisis, drones mineros, estación origami (opcional: Enter la guarda para otro sitio), central, recoger, estructura, explorarla, burbuja Híbrida y despedida. Cada paso espera a que lo hagas, y el juego no se detiene mientras tanto.
 
-Mientras el objetivo está en pantalla, la interfaz **señala dónde se hace**: un marco cian que late y una flecha hacia la tecla, el panel o el botón. Una opción de la rueda se ilumina dentro de la rueda abierta; con la rueda cerrada se señala la T. Una ventana plegada se señala por su cabecera, con cómo desplegarla. Lo que no está a la vista sale en una etiqueta bajo el objetivo. Bajo el objetivo va también **lo que aún falta**, con cifras: «Nave quieta: no, va a 33 km/s (Espacio)», «Energía insuficiente: faltan 40 EJ», «Distancia: 10.17 UA, hace falta menos de 151461 km (Ir)» o, en la Híbrida, el coste de la burbuja junto a la antimateria que hay. En el paso de la estructura, la pista del escáner sale en el radar como un anillo violeta. Al cumplir un objetivo suena la confirmación y destella el borde de la pantalla; **REPETIR** (o Retroceso) vuelve a decir las líneas del paso.
+Mientras el objetivo está en pantalla, la interfaz **señala dónde se hace**: un marco cian que late y una flecha hacia la tecla, el panel o el botón. Una opción de la rueda se ilumina dentro de la rueda abierta; con la rueda cerrada se señala la T. Una ventana plegada se señala por su cabecera, con cómo desplegarla. Lo que no está a la vista sale en una etiqueta bajo el objetivo. Bajo el objetivo va también **lo que aún falta**, con cifras: «Nave quieta: no, va a 33 km/s (Espacio)», «Energía insuficiente: faltan 40 EJ», «Distancia: 10.17 UA, hace falta menos de 151461 km (Ir)» o, en la Híbrida, el coste de la burbuja junto a la antimateria que hay. En el paso de la estructura, la pista del escáner sale en el radar como un anillo violeta, y cuando la silueta queda al alcance se señala ella con «Silueta: clic encima». Al cumplir un objetivo suena la confirmación y destella el borde de la pantalla; **REPETIR** (o Retroceso) vuelve a decir las líneas del paso.
 
 Lo que se señala es un `Highlight` de [Tutorial.h](include/game/Tutorial.h); `DialogueStep::guide` lo afina y dice qué falta. `Dialogue` sirve para cualquier otra conversación: basta con darle otra lista de pasos. Las partidas de antes del tutorial nuevo (versión 11) ya no se cargan.
 
@@ -686,6 +694,7 @@ Con C, el ratón pasa a manejar la interfaz: se puede elegir motor, tocar un con
 | `objetivo planeta` | Fija el objetivo. También: `campo`, `estrella`, `estacion`, `estructura`, `hostil`, `neutral`, `bastion`, `refugio` |
 | `saltar estructura 40` | Lleva la nave a 40 km del objetivo |
 | `ir`, `central`, `usar`, `escaner` | Lo mismo que esas opciones de la rueda |
+| `siluetas`, `enfocar [id]` | Lista las siluetas al alcance; enfoca la más cercana o esa (`-1` cancela) |
 | `drones`, `recoger-drones` | Manda los drones mineros al objetivo (planeta o campo) o los hace volver |
 | `estacion` | Suelta la estación origami donde está la nave (fuera de órbita y casi parada) |
 | `motor crucero`, `mando 100` | Cambia de motor y acelera |

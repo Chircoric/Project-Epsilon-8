@@ -74,6 +74,7 @@ enum class HudActionType : int {
     GiveCommand,    // value: CommandHolder; index: cual de los de a bordo, si se cede a un jugador
     AnswerCommand,  // value: 1 acepta el mando ofrecido, 0 lo rechaza
     FurCard,        // editor de tarjetas de pelo: value: FurCardField; index: su valor; system 1: arrastrando una barra
+    FocusSilhouette,  // value: id de la anomalia; clic sobre su silueta (radar manual)
 };
 
 // Lo que cambia cada boton del editor de tarjetas de pelo (HudActionType::FurCard; FurCards.h).
@@ -284,6 +285,9 @@ private:
     std::vector<HudAction> actions_;
     std::uint64_t lastHover_ = 0;
     bool hoverPending_ = false;
+    int interestSeen_ = -1;        // GameSession::InterestCount() la ultima vez que se dibujo
+    int interestShown_ = -1;       // el punto de interes recien declarado, para anunciarlo
+    double interestAt_ = -1.0e9;   // reloj de la interfaz cuando se declaro
     void* textFont_ = nullptr;
     void* titleFont_ = nullptr;
     void* alienFont_ = nullptr;  // lo que viene de fuera: anomalias y alienigenas

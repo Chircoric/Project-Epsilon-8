@@ -262,6 +262,7 @@ bool GameSession::SetAutopilot(const TargetRef& target) {
     vessel_->exploring = -1;
     vessel_->fuelWarned = false;
     CancelScan();
+    CancelSilhouetteFocus();
     return true;
 }
 
@@ -1147,20 +1148,21 @@ void GameSession::UpdateScan(double realSeconds) {
     }
     int bodies = 0;
     ScanBodies(rules_.scanner.bodyRange * (1.0 + rules_.scanner.rangePerTier * (vessel_->ship.scannerTier - 1)), bodies);
+    // Lo frio al alcance ya no lo revela el barrido: se ve como silueta y hay que buscarla y enfocarla.
+    // El barrido solo dice cuantas hay, para que se sepa que merece la pena mirar alrededor.
     int found = 0, weak = 0, strongest = 0;
-    for (Anomaly& a : world_.anomalies) {
-        if (Length(AnomalyPosition(a) - vessel_->ship.position) > range) continue;
-        if (a.signature > vessel_->ship.scannerTier) {
+    for (const Silhouette& s : Silhouettes()) {
+        if (s.weak) {
             ++weak;
-            strongest = std::max(strongest, a.signature);
-        } else if (!a.revealed) {
-            a.revealed = true;
+            strongest = std::max(strongest, s.needTier);
+        } else {
             ++found;
         }
     }
     ++vessel_->scansDone;
     ListenForEcho(range);
-    vessel_->lastScan = found > 0 ? "Barrido completo: " + std::to_string(found) + " anomalías nuevas." : "Barrido completo: nada nuevo en este radio.";
+    vessel_->lastScan = found > 0 ? "Barrido completo: " + std::to_string(found) + (found == 1 ? " silueta" : " siluetas") + " al alcance. Mire alrededor y haga clic encima para enfocarla."
+                                  : "Barrido completo: ninguna silueta en este radio.";
     if (weak > 0) vessel_->lastScan += " Señal débil: pide escáner de nivel " + std::to_string(strongest) + ".";
     if (vessel_->echo.active) {
         const double au = astro::kAstronomicalUnit;
@@ -1172,7 +1174,7 @@ void GameSession::UpdateScan(double realSeconds) {
     if (bodies > 0) vessel_->lastScan += " Astros analizados: " + std::to_string(bodies) + ".";
     if (systems > 0) vessel_->lastScan += " Sistemas localizados: " + std::to_string(systems) + ".";
     Say(vessel_->lastScan);
-    if (found + systems + bodies > 0) saveWanted_ = true;
+    if (systems + bodies > 0) saveWanted_ = true;
     bubble_->steps = 0;  // que aparezca en sensores ya
 }
 
@@ -1254,6 +1256,120 @@ void GameSession::ListenForEcho(double range) {
     vessel_->echo.bearing = std::fmod(std::atan2(direction.z, direction.x) * 180.0 / kPi + 360.0, 360.0);
     vessel_->echo.elevation = std::asin(std::clamp(direction.y, -1.0, 1.0)) * 180.0 / kPi;
     vessel_->echoTarget = nearest->id;
+}
+
+// ---- Radar manual: siluetas, enfoque y puntos de interes ----
+
+namespace {
+
+// La distancia como se dice en voz alta: en UA si es de sistema, en km si no.
+std::string ReachText(double km) {
+    const double au = astro::kAstronomicalUnit;
+    if (km >= au * 0.1) return Fixed(km / au, 1) + " UA";
+    if (km >= 1.0e4) return Fixed(km / 1.0e6, 2) + " millones de km";
+    return Fixed(km, 0) + " km";
+}
+
+}  // namespace
+
+std::vector<Silhouette> GameSession::Silhouettes() const {
+    std::vector<Silhouette> out;
+    if (vessel_->phase != GamePhase::Flying) return out;
+    const double range = ScanRange();
+    const double sharp = std::min(rules_.scanner.silhouetteSharp, range * 0.5);
+    for (const Anomaly& a : world_.anomalies) {
+        if (!a.cold || a.revealed || a.system != vessel_->nearestSystem) continue;
+        const Vec3d position = AnomalyPosition(a);
+        const double distance = Length(position - vessel_->ship.position);
+        if (distance > range) continue;
+        Silhouette s;
+        s.id = a.id;
+        s.position = position;
+        s.distance = distance;
+        s.radius = a.radius;
+        // De nitida (a silhouetteSharp o menos) a casi nada (en el borde del alcance), en escala
+        // logaritmica, como el radar: de 1 millon de km a 6 UA la diferencia es de casi tres decadas.
+        s.clarity = distance <= sharp ? 1.0 : std::clamp(1.0 - std::log(distance / sharp) / std::log(range / sharp), 0.0, 1.0);
+        s.weak = a.signature > vessel_->ship.scannerTier;
+        s.needTier = a.signature;
+        out.push_back(s);
+    }
+    return out;
+}
+
+std::optional<Vec3d> GameSession::SilhouetteFocusPosition() const {
+    for (const Anomaly& a : world_.anomalies)
+        if (a.id == vessel_->silhouetteFocus) return AnomalyPosition(a);
+    return std::nullopt;
+}
+
+bool GameSession::StartSilhouetteFocus(int anomalyId) {
+    if (vessel_->phase != GamePhase::Flying) return false;
+    if (anomalyId < 0) {
+        const bool was = SilhouetteFocusing();
+        CancelSilhouetteFocus();
+        return was;
+    }
+    if (vessel_->silhouetteFocus == anomalyId) return false;  // ya se esta enfocando
+    const Anomaly* found = nullptr;
+    for (const Anomaly& a : world_.anomalies)
+        if (a.id == anomalyId) found = &a;
+    if (!found || !found->cold || found->revealed || found->system != vessel_->nearestSystem) {
+        Say("Ahí no hay ninguna silueta que enfocar.");
+        return false;
+    }
+    const double distance = Length(AnomalyPosition(*found) - vessel_->ship.position);
+    if (distance > ScanRange()) {
+        Say("La silueta está fuera del alcance del escáner.");
+        return false;
+    }
+    if (found->signature > vessel_->ship.scannerTier) {
+        Say("Silueta demasiado débil para enfocarla: pide escáner de nivel " + std::to_string(found->signature) + ".");
+        return false;
+    }
+    if (vessel_->ship.energy < rules_.scanner.focusEnergy) {
+        Say("Energía insuficiente para enfocar la silueta.");
+        return false;
+    }
+    vessel_->ship.energy -= rules_.scanner.focusEnergy;
+    vessel_->silhouetteFocus = anomalyId;
+    vessel_->silhouetteProgress = 0.0;
+    Say("Enfocando la silueta a " + ReachText(distance) + ".");
+    return true;
+}
+
+void GameSession::CancelSilhouetteFocus() {
+    vessel_->silhouetteFocus = -1;
+    vessel_->silhouetteProgress = 0.0;
+}
+
+// El enfoque dura segundos reales, como el barrido, pero no pide la nave quieta: basta con que la
+// silueta siga ahi y no se vaya demasiado lejos. Al terminar, la anomalia queda declarada punto de
+// interes: revelada, en los sensores y con su pista del eco borrada.
+void GameSession::UpdateSilhouetteFocus(double realSeconds) {
+    if (!SilhouetteFocusing()) return;
+    Anomaly* target = nullptr;
+    for (Anomaly& a : world_.anomalies)
+        if (a.id == vessel_->silhouetteFocus) target = &a;
+    if (!target || target->revealed || target->system != vessel_->nearestSystem) {
+        CancelSilhouetteFocus();
+        return;
+    }
+    const double distance = Length(AnomalyPosition(*target) - vessel_->ship.position);
+    if (distance > ScanRange() * rules_.scanner.focusSlack) {
+        Say("Enfoque perdido: la silueta ha salido del alcance.");
+        CancelSilhouetteFocus();
+        return;
+    }
+    vessel_->silhouetteProgress += realSeconds / std::max(rules_.scanner.focusSeconds, 1e-3);
+    if (vessel_->silhouetteProgress < 1.0) return;
+    CancelSilhouetteFocus();
+    target->revealed = true;
+    vessel_->interest = target->id;
+    ++vessel_->interestCount;
+    Say("Punto de interés: " + target->name + " a " + ReachText(distance) + ". Fijado como objetivo.");
+    saveWanted_ = true;
+    bubble_->steps = 0;  // que aparezca en sensores ya
 }
 
 int GameSession::RevealedStructures() const {
@@ -1566,6 +1682,7 @@ void GameSession::Respawn() {
     vessel_->supplies = SupplyReserve(rules_.supplies);  // la nave vuelve repuesta
     vessel_->suppliesWarned = 0;
     CancelScan();
+    CancelSilhouetteFocus();
     BoardAll();
     bubble_->lostPieces.clear();
     bubble_->wrecks.clear();
@@ -1702,6 +1819,7 @@ void GameSession::LoseShip() {
     BoardAll();
     vessel_->exploring = -1;
     CancelScan();
+    CancelSilhouetteFocus();
     vessel_->ship.speed = 0;
     vessel_->ship.velocity = {};
     vessel_->ship.warpSpeed = 0;
@@ -1956,6 +2074,7 @@ void GameSession::BeginDock(const TargetRef& target) {
     vessel_->autopilot.reset();
     vessel_->exploring = -1;
     CancelScan();
+    CancelSilhouetteFocus();
     EnterOrbit(target, *info, std::max(Length(vessel_->ship.position - info->position), info->radius + vessel_->rules.bow));
     vessel_->orbitRate = 0.0;
     vessel_->dockedAge = 0.0;
@@ -3183,7 +3302,7 @@ Seat SeatOf(CommandType type) {
         case T::Fire: case T::FireAll: case T::FireModule: case T::SetShield: case T::ShieldOn: case T::CycleShield:
             return Seat::Tactical;
         case T::DeployPower: case T::DeployShipyard: case T::Interact: case T::UpgradeStation: case T::DeployDrones:
-        case T::RecallDrones: case T::ExtractElement: case T::StartScan: case T::CancelScan: case T::Coolant:
+        case T::RecallDrones: case T::ExtractElement: case T::StartScan: case T::CancelScan: case T::FocusSilhouette: case T::Coolant:
         case T::InstallModule: case T::MoveModule: case T::ImpulseEngine: case T::Blueprint: case T::Missiles: case T::PointDefense:
             return Seat::Engineering;
         default: return Seat::Count;  // bajar a pie, subir, el tutorial, la camara: cosas de cada uno
@@ -3769,6 +3888,7 @@ void GameSession::ShutDownShip(const std::string& reason) {
     BoardAll();
     vessel_->exploring = -1;
     CancelScan();
+    CancelSilhouetteFocus();
     vessel_->ship.speed = 0;
     vessel_->ship.velocity = {};
     vessel_->ship.warpSpeed = 0;
@@ -5048,6 +5168,7 @@ void GameSession::StepBubble(int index, double realSeconds, const std::vector<Sh
         UpdateExploration(k[i].hours);
         UpdateDrones(k[i].seconds, k[i].hours);
         UpdateScan(k[i].real);  // el barrido dura segundos reales: no se acelera con el tiempo del juego
+        UpdateSilhouetteFocus(k[i].real);  // el enfoque de una silueta, igual
     }
     // Lo que se mueve en la burbuja. Sin ninguna nave en vuelo, se queda quieto, como siempre.
     if (anyone) {
@@ -5074,6 +5195,7 @@ void GameSession::StepBubble(int index, double realSeconds, const std::vector<Sh
         if (!v.leaving || v.phase != GamePhase::Flying || v.combatAge < rules_.world.logoutCalm) continue;
         use(i);
         CancelScan();
+        CancelSilhouetteFocus();
         vessel_->drones.clear();
         vessel_->droneSite.reset();
         vessel_->autopilot.reset();
@@ -6152,6 +6274,7 @@ CommandResult GameSession::Execute(const ShipCommand& c) {
             r.ok = true;
             break;
         case T::StartScan: r.ok = StartScan(); break;
+        case T::FocusSilhouette: r.ok = StartSilhouetteFocus(c.value); break;
         case T::CancelScan:
             CancelScan();
             r.ok = true;

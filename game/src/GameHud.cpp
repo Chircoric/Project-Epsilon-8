@@ -1604,6 +1604,147 @@ void EchoPointer(const Ui& u, const GameSession& g, const Camera& camera, float 
     u.Mark(Highlight::EchoMarker, at.x - 10.0f * s, at.y - 10.0f * s, 20.0f * s, 20.0f * s);
 }
 
+// ---- Radar manual: siluetas ----------------------------------------------------------------------
+// Lo frio al alcance del escaner no sale en el radar ni en la lista: se adivina en pantalla, en su
+// sitio, como una sombra con interferencias. De lejos es pequena y casi transparente; de cerca, mas
+// grande y nitida. No lleva flecha en el borde: hay que buscarla girando la vista (boton derecho).
+// Con el cursor (C) se pincha encima; sin el, cuenta lo que queda en el centro de la pantalla. Un clic
+// la enfoca y, al terminar, la sesion la declara punto de interes.
+
+namespace {
+
+std::uint32_t SilhouetteHash(std::uint32_t x) {
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return x;
+}
+
+// La forma: un casco anguloso y algo torcido, el mismo siempre para cada anomalia. Tiembla un poco,
+// como una lectura de sensor que no acaba de cerrarse; cuanto mas nitida, menos tiembla.
+void SilhouetteShape(const Ui& u, int id, float cx, float cy, float size, float clarity, ImU32 fill, ImU32 edge) {
+    constexpr int kCorners = 9;
+    ImVec2 points[kCorners];
+    const float wobble = (1.0f - clarity) * 0.22f;
+    for (int i = 0; i < kCorners; ++i) {
+        const std::uint32_t h = SilhouetteHash(static_cast<std::uint32_t>(id) * 2654435761u + static_cast<std::uint32_t>(i) * 40503u);
+        const float base = 0.55f + 0.45f * static_cast<float>(h & 0xffu) / 255.0f;  // unas esquinas salen mas que otras
+        const float shake = wobble * std::sin(static_cast<float>(u.t) * (3.0f + static_cast<float>((h >> 8) & 7u)) + static_cast<float>(i));
+        const float a = kTau * static_cast<float>(i) / kCorners + static_cast<float>((h >> 12) & 0xffu) / 255.0f * 0.35f;
+        const float r = size * (base + shake);
+        points[i] = ImVec2(cx + std::cos(a) * r * 1.35f, cy + std::sin(a) * r * 0.75f);  // mas larga que alta, como una estructura
+    }
+    u.d->AddConvexPolyFilled(points, kCorners, fill);
+    u.d->AddPolyline(points, kCorners, edge, ImDrawFlags_Closed, 1.3f * u.s);
+    // Dos lineas de interferencia que la cruzan y suben despacio.
+    for (int k = 0; k < 2; ++k) {
+        const float phase = static_cast<float>(std::fmod(u.t * (0.35 + 0.2 * k) + id * 0.37 + k * 0.5, 1.0));
+        const float y = cy - size * 0.8f + phase * size * 1.6f;
+        u.d->AddLine(ImVec2(cx - size * 1.5f, y), ImVec2(cx + size * 1.5f, y), WithAlpha(edge, 0.35f), 1.0f * u.s);
+    }
+}
+
+// Las cuatro esquinas de un recuadro de fijacion, a r del centro.
+void FocusCorners(const Ui& u, float cx, float cy, float r, ImU32 color, float thick) {
+    const float l = r * 0.45f;
+    for (int sx = -1; sx <= 1; sx += 2) {
+        for (int sy = -1; sy <= 1; sy += 2) {
+            const ImVec2 c(cx + sx * r, cy + sy * r);
+            u.d->AddLine(c, ImVec2(c.x - sx * l, c.y), color, thick);
+            u.d->AddLine(c, ImVec2(c.x, c.y - sy * l), color, thick);
+        }
+    }
+}
+
+}  // namespace
+
+void Silhouettes(const Ui& u, const GameSession& g, const Camera& camera, float width, float height) {
+    const float s = u.s, margin = 24.0f * s;
+    const bool pointer = u.in.cursor;
+    const ImVec2 aim = pointer ? u.Mouse() : ImVec2(width * 0.5f, height * 0.5f);
+    const std::vector<Silhouette> shapes = g.Silhouettes();
+    // Primero, cual queda mas cerca del raton (o del centro): solo esa responde al clic.
+    int chosen = -1;
+    float best = 1.0e9f;
+    struct Seen {
+        const Silhouette* shape;
+        ScreenPoint p;
+        float size;
+    };
+    std::vector<Seen> seen;
+    for (const Silhouette& k : shapes) {
+        const ScreenPoint p = camera.WorldToScreen(k.position);
+        if (!p.visible || p.x < margin || p.x > width - margin || p.y < margin || p.y > height - margin) continue;
+        const float clarity = static_cast<float>(k.clarity);
+        const float size = (7.0f + 19.0f * clarity) * s;
+        seen.push_back({&k, p, size});
+        const float reach = std::max(size * 1.6f, (pointer ? 16.0f : 28.0f) * s);
+        const float dx = p.x - aim.x, dy = p.y - aim.y, d = std::sqrt(dx * dx + dy * dy);
+        if (d <= reach && d < best) {
+            best = d;
+            chosen = k.id;
+        }
+    }
+    bool marked = false;
+    for (const Seen& v : seen) {
+        const Silhouette& k = *v.shape;
+        const float x = v.p.x, y = v.p.y, size = v.size, clarity = static_cast<float>(k.clarity);
+        const bool focusing = g.SilhouetteFocusTarget() == k.id;
+        const bool hover = chosen == k.id && !focusing;
+        // La lectura parpadea; la debil, mas, y se queda gris.
+        const float flicker = 0.75f + 0.25f * std::sin(static_cast<float>(u.t) * (k.weak ? 9.0f : 2.3f) + k.id * 1.7f);
+        float alpha = (0.16f + 0.5f * clarity) * flicker * (k.weak ? 0.55f : 1.0f);
+        if (hover || focusing) alpha = std::max(alpha, 0.75f);
+        const ImU32 edge = k.weak ? Rgba(170, 160, 190, alpha) : Rgba(204, 150, 255, alpha);
+        SilhouetteShape(u, k.id, x, y, size, clarity, Rgba(12, 6, 20, alpha * 0.8f), edge);
+        if (!marked && !k.weak) {
+            u.Mark(Highlight::Silhouette, x - size * 1.6f, y - size * 1.2f, size * 3.2f, size * 2.4f);
+            marked = true;
+        }
+        if (focusing) {
+            // Fijandose: el recuadro se cierra sobre ella y el anillo se llena.
+            const float progress = static_cast<float>(std::clamp(g.SilhouetteFocusProgress(), 0.0, 1.0));
+            const float r = size * 1.7f + (1.0f - progress) * 40.0f * s;
+            FocusCorners(u, x, y, r, kInk, 4.0f * s);
+            FocusCorners(u, x, y, r, kVoid, 1.8f * s);
+            u.Arc(x, y, size * 2.2f, -kTau * 0.25f, -kTau * 0.25f + kTau * progress, kInk, 4.0f * s);
+            u.Arc(x, y, size * 2.2f, -kTau * 0.25f, -kTau * 0.25f + kTau * progress, kVoid, 1.8f * s);
+            u.Label(x + size * 2.2f + 10.0f * s, y - 9.0f * s, 13.0f, kVoid, Format("ENFOCANDO  %d %%", static_cast<int>(progress * 100.0f)));
+            u.Label(x + size * 2.2f + 10.0f * s, y + 8.0f * s, 11.0f, kMuted, "~" + Distance(k.distance));
+            continue;
+        }
+        if (!hover) continue;
+        FocusCorners(u, x, y, size * 1.8f, kInk, 3.6f * s);
+        FocusCorners(u, x, y, size * 1.8f, k.weak ? kMuted : kVoid, 1.5f * s);
+        const float tx = x + size * 1.8f + 10.0f * s;
+        u.Label(tx, y - 16.0f * s, 12.5f, k.weak ? kMuted : kVoid, "SILUETA  ~" + Distance(k.distance));
+        if (k.weak) {
+            u.Label(tx, y + 1.0f * s, 11.0f, kMuted, Format("Señal débil: pide escáner de nivel %d", k.needTier));
+        } else {
+            u.Label(tx, y + 1.0f * s, 11.0f, kText, "Clic: enfocar");
+            if (u.in.clicked) u.actions.push_back({HudActionType::FocusSilhouette, k.id});
+        }
+    }
+}
+
+// Al declararse un punto de interes, su marca lo anuncia unos segundos con un anillo que se abre.
+void InterestFlash(const Ui& u, const GameSession& g, const Camera& camera, int id, double age) {
+    if (id < 0 || age < 0.0 || age > 3.0) return;
+    for (const Anomaly& a : g.Anomalies()) {
+        if (a.id != id) continue;
+        const ScreenPoint p = camera.WorldToScreen(g.AnomalyPosition(a));
+        if (!p.visible) return;
+        const float s = u.s, fade = static_cast<float>(1.0 - age / 3.0);
+        const float grow = static_cast<float>(std::min(age / 0.6, 1.0));
+        u.d->AddCircle(ImVec2(p.x, p.y), (14.0f + 46.0f * grow) * s, Rgba(204, 150, 255, 0.8f * fade * (1.0f - grow * 0.6f)), 0, 2.0f * s);
+        u.Center(p.x, p.y - 44.0f * s, 15.0f, WithAlpha(kYellow, fade), "PUNTO DE INTERÉS");
+        u.Center(p.x, p.y + 30.0f * s, 11.5f, WithAlpha(kText, fade), a.name);
+        return;
+    }
+}
+
 // El holograma: una esfera vista desde la nave. El centro es hacia donde mira la camara; lo de
 // delante se pinta lleno y lo de detras hueco y apagado. La rejilla es la del plano del sistema,
 // asi que gira cuando gira la nave. Abajo, el proyector que lo emite.
@@ -5482,6 +5623,16 @@ void GameHud::Prepare(SDL_GPUCommandBuffer* cmd) {
     const GameSession& g = *session_;
 
     // Lo que senala el tutorial: solo en vuelo y sin una ventana grande encima.
+    // Un punto de interes nuevo se anuncia en pantalla (InterestFlash). Al cargar o al cambiar de
+    // partida la cuenta salta sin que nadie haya enfocado nada: entonces solo se toma nota.
+    if (g.InterestCount() != interestSeen_) {
+        if (interestSeen_ >= 0 && g.InterestCount() == interestSeen_ + 1) {
+            interestShown_ = g.Interest();
+            interestAt_ = input_.clock;
+        }
+        interestSeen_ = g.InterestCount();
+    }
+
     const TargetRef noTarget;
     const bool guiding = input_.screen == HudScreen::Playing && g.Phase() == GamePhase::Flying && !g.OnFoot() && !input_.atlas.open && !input_.analysis && !input_.workshop;
     const Guidance guide = guiding ? g.Conversation().Guide(g, target_ ? *target_ : noTarget) : Guidance{};
@@ -5510,6 +5661,8 @@ void GameHud::Prepare(SDL_GPUCommandBuffer* cmd) {
         TurnRing(u, g, *camera_, w, h);
         SunPointers(u, g, *camera_, w, h);
         EchoPointer(u, g, *camera_, w, h);
+        Silhouettes(u, g, *camera_, w, h);
+        InterestFlash(u, g, *camera_, interestShown_, input_.clock - interestAt_);
         holo::CameraGizmo(u, *camera_, w, h, (16.0f + kMiniWidth + 24.0f) * s, h * 0.5f + 60.0f * s);
         MiniHeader(u, g, w);
 
@@ -5551,6 +5704,8 @@ void GameHud::Prepare(SDL_GPUCommandBuffer* cmd) {
         TurnRing(u, g, *camera_, w, h);
         SunPointers(u, g, *camera_, w, h);
         EchoPointer(u, g, *camera_, w, h);
+        Silhouettes(u, g, *camera_, w, h);
+        InterestFlash(u, g, *camera_, interestShown_, input_.clock - interestAt_);
         holo::CameraGizmo(u, *camera_, w, h, (14.0f + kLeftWidth + 24.0f) * s, h * 0.5f + 60.0f * s);
 
         Compass(u, g, target_, w);

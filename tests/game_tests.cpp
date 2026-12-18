@@ -2212,7 +2212,17 @@ static void TestScanner() {
     CHECK(!g.Scanning());
     CHECK(!ruin->revealed);
 
-    // Dentro del alcance aparece, y sigue en la lista aunque nos alejemos.
+    // Desde lejos tampoco hay silueta que buscar.
+    const auto silhouette = [&]() -> const Silhouette* {
+        static Silhouette found;
+        for (const Silhouette& k : g.Silhouettes())
+            if (k.id == ruin->id) return &(found = k);
+        return nullptr;
+    };
+    CHECK(silhouette() == nullptr);
+    CHECK(!g.StartSilhouetteFocus(ruin->id));
+
+    // Dentro del alcance el barrido ya no la revela: dice que hay una silueta y hay que buscarla.
     CHECK(g.JumpTo(target, g.ScanRange() * 0.6));
     Run(g, 1.0);
     g.Ship().energy = rules.ship.energy;
@@ -2221,10 +2231,75 @@ static void TestScanner() {
     CHECK(g.Scanning());  // el barrido dura 30 s reales, sin depender de la aceleracion del tiempo
     Run(g, 2.0);
     CHECK(!g.Scanning());
+    CHECK(!ruin->revealed && !listed());
+    CHECK(g.LastScan().find("silueta") != std::string::npos);
+
+    // La silueta esta donde esta la estructura, mas nitida cuanto mas cerca, y no sale en el radar.
+    const Silhouette* shape = silhouette();
+    CHECK(shape != nullptr);
+    if (!shape) return;
+    CHECK(Length(shape->position - g.AnomalyPosition(*ruin)) < 1.0 && !shape->weak);
+    CHECK(shape->clarity > 0.0 && shape->clarity < 1.0);
+    const double farClarity = shape->clarity;
+
+    // Un clic encima la enfoca: gasta energia, dura unos segundos reales y no pide la nave quieta.
+    const double before = g.Ship().energy;
+    CHECK(g.Apply(Order(CommandType::FocusSilhouette, ruin->id)));
+    CHECK(g.SilhouetteFocusing() && g.SilhouetteFocusTarget() == ruin->id);
+    CHECK(std::abs(before - g.Ship().energy - rules.scanner.focusEnergy) < 1e-6);
+    CHECK(!g.StartSilhouetteFocus(ruin->id));  // no se apila
+    CHECK(g.SilhouetteFocusPosition().has_value());
+    g.SetThrottle(0.3);
+    Run(g, rules.scanner.focusSeconds * 0.5);
+    CHECK(g.SilhouetteFocusing() && !ruin->revealed);
+    CHECK(g.SilhouetteFocusProgress() > 0.3 && g.SilhouetteFocusProgress() < 0.7);
+    const int declared = g.InterestCount();
+    Run(g, rules.scanner.focusSeconds * 0.5 + 0.2);
+    g.HoldPosition();
+    // Al terminar queda declarada punto de interes: revelada, en la lista y lista para fijarla.
+    CHECK(!g.SilhouetteFocusing());
     CHECK(ruin->revealed);
     CHECK(g.RevealedStructures() == 1);
+    CHECK(g.InterestCount() == declared + 1 && g.Interest() == ruin->id);
+    CHECK(silhouette() == nullptr);
     Run(g, 1.0);
     CHECK(listed());
+
+    // De cerca, mas nitida. Cancelar devuelve el control sin revelar nada.
+    for (Anomaly& a : g.Anomalies())
+        if (a.id == ruin->id) a.revealed = false;
+    CHECK(g.JumpTo(target, g.ScanRange() * 0.05));
+    Run(g, 1.0);
+    g.CancelAutopilot();
+    shape = silhouette();
+    CHECK(shape != nullptr && shape->clarity > farClarity);
+    g.Ship().energy = rules.ship.energy;
+    CHECK(g.StartSilhouetteFocus(ruin->id));
+    CHECK(g.Apply(Order(CommandType::FocusSilhouette, -1)) && !g.SilhouetteFocusing());
+    Run(g, rules.scanner.focusSeconds + 0.5);
+    CHECK(!ruin->revealed);
+
+    // Sin energia no hay enfoque, y lo que pide mas nivel tampoco se enfoca.
+    g.Ship().energy = rules.scanner.focusEnergy * 0.5;
+    CHECK(!g.StartSilhouetteFocus(ruin->id));
+    g.Ship().energy = rules.ship.energy;
+    const_cast<Anomaly*>(ruin)->signature = 3;
+    shape = silhouette();
+    CHECK(shape != nullptr && shape->weak && shape->needTier == 3);
+    CHECK(!g.StartSilhouetteFocus(ruin->id));
+    const_cast<Anomaly*>(ruin)->signature = 1;
+
+    // Si se aleja de mas mientras enfoca, se pierde.
+    CHECK(g.StartSilhouetteFocus(ruin->id));
+    g.Ship().position = g.AnomalyPosition(*ruin) + Vec3d{g.ScanRange() * rules.scanner.focusSlack * 1.2, 0.0, 0.0};
+    Run(g, 0.2);
+    CHECK(!g.SilhouetteFocusing() && !ruin->revealed);
+    CHECK(g.JumpTo(target, g.ScanRange() * 0.5));
+    Run(g, 1.0);
+    g.CancelAutopilot();
+    CHECK(g.StartSilhouetteFocus(ruin->id));
+    Run(g, rules.scanner.focusSeconds + 0.5);
+    CHECK(ruin->revealed);
 
     // El alcance crece con el nivel, y lo mejor escondido pide mas nivel.
     const double first = g.ScanRange();
@@ -2390,6 +2465,21 @@ static bool ScanHere(GameSession& g) {
     return !g.Scanning();
 }
 
+// Radar manual: la silueta de esa anomalia, si se ve desde aqui.
+static bool SeesSilhouette(const GameSession& g, int id) {
+    for (const Silhouette& k : g.Silhouettes())
+        if (k.id == id && !k.weak) return true;
+    return false;
+}
+
+// Enfoca la silueta como un clic encima y espera a que termine. Devuelve si la declaro punto de interes.
+static bool FocusHere(GameSession& g, const Anomaly& a) {
+    g.Ship().energy = g.Rules().ship.energy;
+    if (!g.Apply(Order(CommandType::FocusSilhouette, a.id))) return false;
+    Run(g, g.Rules().scanner.focusSeconds + 0.5);
+    return !g.SilhouetteFocusing() && a.revealed && g.Interest() == a.id;
+}
+
 static double AngleDegrees(const Vec3d& a, const Vec3d& b) { return std::acos(std::clamp(Dot(Normalize(a), Normalize(b)), -1.0, 1.0)) * 180.0 / kPi; }
 
 static void TestColdEcho() {
@@ -2424,6 +2514,8 @@ static void TestColdEcho() {
         const double fromOrbit = Length(g.AnomalyPosition(*ruin) - g.Ship().position);
         CHECK(fromOrbit < g.ScanRange());
         CHECK(ScanHere(g));
+        CHECK(!ruin->revealed && SeesSilhouette(g, ruin->id));  // el barrido avisa; se encuentra a mano
+        CHECK(FocusHere(g, *ruin));
         CHECK(ruin->revealed && g.RevealedStructures() == 1);
         std::printf("  semilla %u: estructura a %.2f UA de la estrella y %.1f UA de la salida; desde la orbita, %.2f UA\n", seed, fromCenter / au, fromStart / au, fromOrbit / au);
     }
@@ -2481,7 +2573,8 @@ static void TestColdEcho() {
     CHECK(first.error > 0.0);
     std::printf("  pista con nivel 1: %.2f UA (de verdad %.2f), %.1f grados de error, zona de %.2f UA\n", first.distance / au, Length(truth) / au, offBy, first.error / au);
 
-    // Siguiendo la pista se llega: unos pocos saltos hasta el punto marcado, barriendo cada vez.
+    // Siguiendo la pista se llega: unos pocos saltos hasta el punto marcado. Alli se busca la silueta;
+    // si no se ve, otro barrido da una pista nueva.
     int hops = 0;
     while (!ruin->revealed && hops < 4 && g.EchoPosition()) {
         ShipControls nudge;  // un toque de mando saca de la orbita que dejo el salto
@@ -2492,7 +2585,8 @@ static void TestColdEcho() {
         g.Ship().position = *g.EchoPosition();
         g.HoldPosition();
         Run(g, 0.5);
-        CHECK(ScanHere(g));
+        if (SeesSilhouette(g, ruin->id)) CHECK(FocusHere(g, *ruin));
+        else CHECK(ScanHere(g));
         ++hops;
     }
     CHECK(ruin->revealed);
@@ -2856,13 +2950,24 @@ static void TestTutorialGuide() {
     CHECK(guide().highlight == Highlight::WheelUse && guide().blockers.empty());
     CHECK(g.Interact(target));
     passes(power + 1);
-    // 9: la estructura. Sin pista, el escaner; con pista, la marca del radar y su distancia.
+    // 9: la estructura. Con su silueta a la vista, buscarla y enfocarla; sin pista, el escaner; con
+    // pista, la marca del radar y su distancia.
     read();
     CHECK(talk.Tag() == kStructureStep);
-    CHECK(HasBlocker(guide(), "Pista: aún no"));
     Anomaly* ruin = FirstStructure(g);
     CHECK(ruin != nullptr);
     if (!ruin) return;
+    if (SeesSilhouette(g, ruin->id)) CHECK(guide().highlight == Highlight::Silhouette && HasBlocker(guide(), "Silueta al alcance"));
+    else CHECK(HasBlocker(guide(), "Pista: aún no"));
+    CHECK(g.JumpTo({Kind::Anomaly, 0, ruin->id}, g.ScanRange() * 0.5));
+    g.CancelAutopilot();
+    Run(g, 0.5);
+    CHECK(guide().highlight == Highlight::Silhouette && HasBlocker(guide(), "Silueta al alcance"));
+    g.Ship().energy = g.Rules().ship.energy;
+    CHECK(g.StartSilhouetteFocus(ruin->id));
+    CHECK(HasBlocker(guide(), "Enfocando la silueta"));
+    g.CancelSilhouetteFocus();
+    CHECK(!g.SilhouetteFocusing() && !ruin->revealed);
     CHECK(g.JumpTo({Kind::Anomaly, 0, ruin->id}, g.EchoRange() * 1.5));
     g.CancelAutopilot();
     g.HoldPosition();

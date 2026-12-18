@@ -160,6 +160,7 @@ enum class CommandType : int {
     AnswerCommand,    // value: 1 acepta el mando que le han ofrecido, 0 lo rechaza
     Eat,              // come en el comedor de su nave. value: 1 = desde cualquier punto (pruebas)
     Sleep,            // duerme en un camarote de su nave. value: 1 = desde cualquier punto (pruebas)
+    FocusSilhouette,  // value: id de la anomalia cuya silueta se enfoca; -1 cancela el enfoque
     Count
 };
 
@@ -234,6 +235,19 @@ struct EchoHint {
     double error = 0;        // km: radio de la zona donde puede estar
     int weak = 0;            // ecos de firma superior al nivel: solo dan "senal debil", sin rumbo
     int needTier = 0;        // el nivel que pide el mas fuerte de ellos
+};
+
+// Una silueta: algo frio y sin revelar dentro del alcance del escaner. No sale en los sensores ni en
+// el radar: se adivina en pantalla, en su sitio, y hay que buscarla mirando alrededor. clarity va de 0
+// (al borde del alcance) a 1 (de cerca); weak, si pide mas nivel de escaner del que hay.
+struct Silhouette {
+    int id = -1;             // la anomalia
+    eps::Vec3d position;     // en el mundo
+    double distance = 0;     // km
+    double clarity = 0;
+    double radius = 0;       // km: el tamano de lo que hay alli
+    bool weak = false;
+    int needTier = 0;        // el nivel que pide si es debil
 };
 
 // Orientacion de una camara que mira hacia forward (no hace falta que sea unitaria), sin alabeo:
@@ -375,6 +389,10 @@ struct Vessel {
     EchoHint echo;
     int echoTarget = -1;        // la anomalia de la pista: al revelarse, la pista se borra
     int scansDone = 0;          // cambia el error de la pista de un barrido a otro
+    int silhouetteFocus = -1;       // la anomalia cuya silueta se esta enfocando, o -1
+    double silhouetteProgress = 0;   // de 0 a 1: el enfoque dura ScannerRules::focusSeconds reales
+    int interest = -1;          // el ultimo punto de interes declarado (id de anomalia)
+    int interestCount = 0;      // sube con cada uno: la interfaz lo nota y lo fija como objetivo
     int exploring = -1;
 };
 
@@ -832,6 +850,18 @@ public:
     const EchoHint& Echo() const { return vessel_->echo; }
     std::optional<eps::Vec3d> EchoPosition() const;  // el punto estimado, en el mundo; nada sin pista
     bool EchoGuaranteed() const;  // el tutorial esta en el paso de la estructura: pista exacta
+    // Radar manual: lo frio dentro del alcance se ve como silueta. Un clic encima la enfoca (gasta
+    // focusEnergy y dura focusSeconds reales, sin parar la nave) y, al terminar, la declara punto de
+    // interes: queda revelada, sale en los sensores y la interfaz la fija como objetivo.
+    std::vector<Silhouette> Silhouettes() const;
+    bool StartSilhouetteFocus(int anomalyId);
+    void CancelSilhouetteFocus();
+    bool SilhouetteFocusing() const { return vessel_->silhouetteFocus >= 0; }
+    int SilhouetteFocusTarget() const { return vessel_->silhouetteFocus; }
+    double SilhouetteFocusProgress() const { return vessel_->silhouetteProgress; }
+    std::optional<eps::Vec3d> SilhouetteFocusPosition() const;  // donde esta lo que se enfoca; nada sin enfoque
+    int Interest() const { return vessel_->interest; }
+    int InterestCount() const { return vessel_->interestCount; }
 
     // Perder la nave.
     GamePhase Phase() const { return vessel_->phase; }
@@ -1113,6 +1143,7 @@ private:
     void UpdateDrones(double seconds, double hours);
     void SyncDrones();                       // un dron por puesto de cada bahia que funcione
     void UpdateScan(double realSeconds);
+    void UpdateSilhouetteFocus(double realSeconds);
     void ListenForEcho(double range);
     void UpdateContacts();
     void RefreshContacts();

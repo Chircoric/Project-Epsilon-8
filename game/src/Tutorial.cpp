@@ -162,6 +162,7 @@ HighlightTarget Locate(Highlight h) {
         case Highlight::PinnedContact: return panel("Objetivo fijado");
         case Highlight::HybridButton: return panel("Híbrida");
         case Highlight::EchoMarker: return {W::Marker, nullptr, WheelOption::Count, "Pista del escáner"};
+        case Highlight::Silhouette: return {W::Marker, nullptr, WheelOption::Count, "Silueta: clic encima"};
     }
     return {};
 }
@@ -425,12 +426,25 @@ std::vector<DialogueStep> MakeTutorial() {
                    {kAi, "Detecto rastros de algo muy antiguo en este sistema, pero está frío: los sensores normales no lo ven."},
                    {kAi, "El escáner lo oye como un eco, aunque no alcance a resolverlo."},
                    {kAi, "Escanee quieta o en órbita. El eco dará su rumbo y su distancia: lo marcaré en el radar y en pantalla."},
-                   {kAi, "Acérquese a la marca y repita el barrido hasta encontrarlo."}};
-        s.objective = "Encuentra la estructura con el escáner";
+                   {kAi, "Al alcance del escáner se adivina su silueta, pero no saldrá en el radar: tendrá que buscarla usted."},
+                   {kAi, "Gire la vista con el botón derecho y, cuando la vea, haga clic encima para enfocarla."}};
+        s.objective = "Encuentra la estructura: busca su silueta y enfócala";
         s.highlight = Highlight::EchoMarker;
         s.tag = kStructureStep;
         s.done = [](S g) { return g.RevealedStructures() > 0; };
         s.guide = [](S g, T, G out) {
+            if (g.SilhouetteFocusing()) {
+                out.blockers.push_back("Enfocando la silueta: " + std::to_string(static_cast<int>(g.SilhouetteFocusProgress() * 100.0)) + " %");
+                out.highlight = Highlight::None;
+                return;
+            }
+            // Una silueta al alcance: buscarla y enfocarla, sin barrido.
+            for (const Silhouette& shape : g.Silhouettes()) {
+                if (shape.weak) continue;
+                out.blockers.push_back("Silueta al alcance, a " + Km(shape.distance) + ": botón derecho para mirar alrededor y clic encima");
+                out.highlight = Highlight::Silhouette;
+                return;
+            }
             const std::optional<eps::Vec3d> echo = g.EchoPosition();
             if (!echo) {
                 out.blockers.push_back("Pista: aún no hay (escáner)");
@@ -439,7 +453,7 @@ std::vector<DialogueStep> MakeTutorial() {
             }
             const double distance = Length(*echo - g.Ship().position);
             const bool near = distance <= g.ScanRange();
-            out.blockers.push_back("Pista: a " + Km(distance) + (near ? ", al alcance: repita el barrido" : ", acérquese a la marca y repita"));
+            out.blockers.push_back("Pista: a " + Km(distance) + (near ? ", al alcance: repita el barrido" : ", acérquese a la marca y busque su silueta"));
             if (near) ScanGuide(g, out);
         };
         t.push_back(std::move(s));

@@ -763,6 +763,12 @@ int Run(Options options) {
             double headYaw = 0.0, headPitch = 0.0;
             Quatd smoothed;   // orientacion que sigue la camara
             bool cameraReady = false;
+            // Radar manual: al enfocar una silueta la vista sale al frente de la nave, mira hacia ella y
+            // se acerca como un telescopio; al acabar vuelve sola a la de siempre.
+            double focusBlend = 0.0;  // 0 = camara de siempre, 1 = la del enfoque
+            Quatd focusLook;          // hacia donde mira la del enfoque (la ultima, para volver)
+            Vec3d focusDirection{0, 0, 1};
+            int interestSeen = -1;    // GameSession::InterestCount() ya atendido
             Vec3d warpUp{0, 1, 0};  // eje de las lineas de la curvatura
             // La camara se aparta en proporcion a la nave: la maqueta mide 0,55 km de proa al centro.
             const double shipScale = std::max(rules.ship.bow / 0.55, 1.0);
@@ -1630,6 +1636,7 @@ int Run(Options options) {
                     case T::Drive: session.Apply(Order(C::SetDrive, a.value)); break;
                     case T::GiveCommand: session.Apply(Order(C::GiveCommand, a.value, a.index)); break;
                     case T::AnswerCommand: session.Apply(Order(C::AnswerCommand, a.value)); break;
+                    case T::FocusSilhouette: session.Apply(Order(C::FocusSilhouette, a.value)); break;
                     case T::Go: session.Apply(Order(C::Autopilot, target)); break;
                     case T::Stop: session.Apply(Order(C::CancelAutopilot)); break;
                     case T::Mine:  // drones: al objetivo, o de vuelta si ya trabajan
@@ -2368,6 +2375,48 @@ int Run(Options options) {
                 const Vec3d offset = chase.ToMatrix().TransformDirection(Vec3d{0.0, -reach * 0.26, -reach});
                 camera.SetPosition(center + offset);
                 camera.SetOrientation(Quatf::Cast(chase * Quatd::FromAxisAngle({1, 0, 0}, -(std::atan(0.26) + 0.08))));
+                // Radar manual: enfocando una silueta, la camara pasa delante de la proa (para que el
+                // casco no tape), mira hacia ella y cierra el campo hasta 5 aumentos segun avanza el
+                // enfoque. Entra y sale en un tercio de segundo, mezclando posicion y giro.
+                {
+                    // Solo con la camara de persecucion: a pie, en la silla del modo realista o en el menu, no.
+                    const bool chaseView = alive && ui.screen == HudScreen::Playing && !session.OnFoot() &&
+                                           !(session.Mode() == GameModeId::Realistic && session.PlayerCount() <= 1);
+                    const std::optional<Vec3d> focusAt = chaseView ? session.SilhouetteFocusPosition() : std::nullopt;
+                    if (focusAt && Length(*focusAt - ship.position) > 1.0) {
+                        focusDirection = Normalize(*focusAt - ship.position);
+                        focusLook = CameraLooking(focusDirection);
+                    }
+                    const double goal = focusAt ? 1.0 : 0.0;
+                    focusBlend += (goal - focusBlend) * (1.0 - std::exp(-realSeconds / 0.12));
+                    if (std::abs(goal - focusBlend) < 1e-3) focusBlend = goal;
+                    if (!chaseView) focusBlend = 0.0;
+                    if (focusBlend > 0.0) {
+                        const double b = focusBlend * focusBlend * (3.0 - 2.0 * focusBlend);  // suave al entrar y al salir
+                        const Vec3d eye = ship.position + focusDirection * (rules.ship.bow * 2.0 + 0.3);
+                        camera.SetPosition(camera.Position() + (eye - camera.Position()) * b);
+                        Quatd from = Quatd::Cast(camera.Orientation()), to = focusLook;
+                        if (from.x * to.x + from.y * to.y + from.z * to.z + from.w * to.w < 0.0) to = Quatd{-to.x, -to.y, -to.z, -to.w};
+                        Quatd blend;
+                        blend.x = from.x + (to.x - from.x) * b;
+                        blend.y = from.y + (to.y - from.y) * b;
+                        blend.z = from.z + (to.z - from.z) * b;
+                        blend.w = from.w + (to.w - from.w) * b;
+                        camera.SetOrientation(Quatf::Cast(blend.Normalized()));
+                        const double zoom = 1.0 + 4.0 * b * std::clamp(session.SilhouetteFocusing() ? session.SilhouetteFocusProgress() * 1.4 : 1.0, 0.0, 1.0);
+                        camera.SetViewport(width, height, static_cast<float>(width * 0.5 * zoom), kNearPlaneKm);
+                    }
+                }
+                // Recien declarado un punto de interes, se fija como objetivo: Ir lleva a el. Al cargar
+                // o al cambiar de partida la cuenta salta sin enfoque: solo se toma nota.
+                if (session.InterestCount() != interestSeen) {
+                    if (interestSeen >= 0 && session.InterestCount() == interestSeen + 1) {
+                        for (const Anomaly& a : session.Anomalies())
+                            if (a.id == session.Interest() && a.revealed) target = {Kind::Anomaly, a.system, a.id};
+                        sounds.Play(UiSound::Confirm);
+                    }
+                    interestSeen = session.InterestCount();
+                }
                 // En el menu la nave no se ve: la camara se aparta y, como un telescopio en la
                 // Tierra, sigue la nebulosa entera, lejos, con un vaiven lento de seguimiento.
                 layer.SetTelescope(ui.screen == HudScreen::Menu, menuBackdrop != kNoTexture);

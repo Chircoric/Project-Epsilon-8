@@ -157,6 +157,8 @@ Se escriben con F1 dentro del juego, o se pasan con `--cmd`. Cada uno deja su re
 | `dano <zona> <casco>` | Golpea una zona del casco. Sin nada, lista las zonas |
 | `blindaje <n>`, `maniobra <n>`, `computador <n>` | Fija ese nivel |
 | `escaner` | Lanza un barrido. Con un número, fija su nivel |
+| `siluetas` | Lista las siluetas al alcance: id, nombre, distancia, nitidez y si son débiles |
+| `enfocar [id]` | Enfoca la silueta más cercana que se pueda (o esa), como un clic encima. `enfocar -1` cancela |
 | `sondeo` | Radio del sistema, alcance y radio de eco del escáner, distancia en UA de la nave y de la estrella a cada anomalía fría del sistema (con su firma y si está revelada), y la pista del último barrido. Al empezar todavía no hay pista: los `--cmd` corren antes del primer barrido |
 | `nivel <parte> <n>` | Fija un nivel: `escaner`, `blindaje`, `maniobra`, `computador`, `armas`, `enlace`, `arena`, `plasma`, `em`, `conos`, `amor`, `agua`, `hielo`, `nitrogeno`, `radiadores` |
 | `emisores <n>` | Fija los emisores de energía negativa |
@@ -408,7 +410,7 @@ epsilon_game.exe --frames 6500 --no-vsync --mode 2 --no-tutorial --save prueba.s
 Desde la órbita de la estrella la encuentra («1 anomalías nuevas»):
 
 ```bash
-epsilon_game.exe --frames 6500 --no-vsync --mode 2 --no-tutorial --save prueba.sav --screenshot estructura.png --cmd "saltar estrella" --cmd escaner
+epsilon_game.exe --frames 6500 --no-vsync --mode 2 --no-tutorial --save prueba.sav --screenshot estructura.png --cmd "saltar estrella" --cmd enfocar
 ```
 
 **Partida de una versión anterior.** El juego la rechaza y el menú lo dice en rojo bajo los botones. La versión actual es la 12 (el tutorial reorganizado). Para probarlo, copia una partida y cambia la cabecera a `EPSILON-NEBULOSA 11` recalculando la suma (FNV-1a de 64 bits de todo lo anterior a la línea `suma`); luego:
@@ -434,7 +436,7 @@ Escáner con la nave en marcha: señala Espacio y dice «Mando a cero: no» y «
 | El modo minimalista, en el paso de la central | `--interfaz minimalista --cmd revelar --cmd "tutorial 7" --cmd "objetivo estrella"` |
 | La pista de la estructura, marcada en el radar | `--frames 6500 --no-vsync --cmd "tutorial 9" --cmd escaner` |
 
-**Tutorial entero sin modo creativo.** Una sola ejecución, con `--cmd-at` (cada paso nuevo empieza leyendo sus líneas: `tutorial N` las salta). Ritmo medido, a ×60, a ~140 FPS: R, 1 s; frenar, 8 s; barrido, 30 s; Ir al planeta, 45 s; Ir a la estrella, 60 s; Usar en la central, 20 s; barrido de la estructura, 30 s; Ir a la estructura, 50 s; explorarla, 120 s. El eco exacto del paso 9 sale en el primer barrido desde la órbita de la estrella. Un `escaner` mientras la ruta asistida sigue en curso falla: «El barrido exige la nave quieta». Para ver la Híbrida junto a la estructura: `--frames 2600 --cmd "tutorial 11" --cmd "emisores 1" --cmd "aparecer estructura 400000" --cmd ir`.
+**Tutorial entero sin modo creativo.** Una sola ejecución, con `--cmd-at` (cada paso nuevo empieza leyendo sus líneas: `tutorial N` las salta). Ritmo medido, a ×60, a ~140 FPS: R, 1 s; frenar, 8 s; barrido, 30 s; Ir al planeta, 45 s; Ir a la estrella, 60 s; Usar en la central, 20 s; enfoque de la silueta de la estructura, 3 s; Ir a la estructura, 50 s; explorarla, 120 s. El eco exacto del paso 9 sale en el primer barrido desde la órbita de la estrella. Un `escaner` mientras la ruta asistida sigue en curso falla: «El barrido exige la nave quieta». Para ver la Híbrida junto a la estructura: `--frames 2600 --cmd "tutorial 11" --cmd "emisores 1" --cmd "aparecer estructura 400000" --cmd ir`.
 
 Para ver las líneas del diálogo, `tutorial N leer`. Cada línea necesita dos clics con `--cursor`: uno la completa y otro pasa a la siguiente. El cuadro está hacia (800, 570) a 1600 × 900.
 
