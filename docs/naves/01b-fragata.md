@@ -141,13 +141,13 @@ La normal ya existe y **no se rehace** (apartado 8 de la familia: si cambian las
 
 1. **En `nave_epsilon.blend`:** `hp_torreta_7` con su base, y el extra `base = "ligera"` en los siete anclajes. Exportar con los extras activados.
 2. **Persianas de acero** del ventanal de la cabina, con un guion como `ventanal_mando.py` (piezas propias que el juego solo dibuja en combate).
-3. **Ligera y pesada** (**decidido el 2026-12-17**): `assets/modelos/fragata/construir_fragata.py`, un guion sin interfaz que reutiliza las funciones de `nave_lib` (el texto interno de `nave_epsilon.blend`) con una tabla de parámetros por variante, como `construir_corveta.py`. Exporta `fragata_ligera.gltf` y `fragata_pesada.gltf` a `game/assets/modelos/`. Es la excepción a «un guion por clase»: la normal sigue siendo el `.blend` hecho a mano.
+3. **Ligera y pesada** (**decidido el 2026-12-17**): `assets/modelos/fragata/construir_fragata.py`, un guion sin interfaz que reutiliza las funciones de `nave_lib` (el texto interno de `nave_epsilon.blend`) con una tabla de parámetros por variante, como `construir_corveta.py`. Exporta `fragata_ligera.gltf` y `fragata_pesada.gltf` a `game/assets/modelos/`. Es la excepción a «un guion por clase»: la normal sigue siendo el `.blend` hecho a mano. **Primera pasada hecha (2026-12-17):** el guion reutiliza la geometría misma de la nave inicial (no solo `nave_lib`), escalada a 0,8 y 1,267, con lo propio de cada variante: la ligera sin cúpula inferior; la pesada con 9 anclajes, barbetas en las ranuras 5 y 6, costillas en los tanques y faldón cerámico. **Siluetas propias (2026-12-18):** la ligera, esbelta, con un anillo, tres tanques y cuello y cabeza finos; la pesada, con la cabeza en herradura (cabina central unida al cuello y parachoques en bloques, forma aún por cerrar), seis motores y cuatro radiadores en X (9 anclajes). Detalle y pendientes en `assets/modelos/fragata/LEEME.md`.
 4. **Minera:** `fragata_minera.gltf`, con el mismo guion, tres muelles de drones y `hp_hangar_1` a `3`.
 5. **Interior:** armería, almacén, reposo temporal y camarote colectivo como módulos de `construir_interior.py`, con el estilo del pasillo de referencia; cápsulas; la recreativa horneada para el juego.
 6. Texturas: las de la nave (`casco_blanco`, `anillo_blanco`, `casco_puente`, `ventanas`…), ya en `game/assets/modelos/texturas/`.
 
 **Pruebas y capturas que lo dan por bueno:**
-- La ligera mide 1200 m ±2 % y la pesada 1900 m ±2 %; las 15 zonas tienen piezas.
+- La ligera mide 1264 m y la pesada 2032 m (la nave inicial escalada: mide 1591 m para una clase de 1,5 km); las 15 zonas tienen piezas.
 - Anclajes: 6 en la ligera, 7 en la normal, 9 en la pesada (2 de base pesada) y 3 hangares y 4 torretas en la minera.
 - Capturas desde proa, popa, perfil y planta de cada variante, y del puente con las persianas cerradas, con `--screenshot` (ver `docs/pruebas.md`).
 - A pie: del puente a las cápsulas sin chocar, a ×0,80, dentro del temporizador.
